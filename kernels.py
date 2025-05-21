@@ -11,11 +11,9 @@
 
 from scipy.integrate import simpson
 import numpy as np
-from field_functions import LaserField, find_zero_crossings, find_extrema_positions, create_pulse, get_momentum_grid, meshgrid
-from field_functions import integrate_oscillating_function_numexpr as IOF
-from __init__ import soft_window
+from field_functions import find_zero_crossings, find_extrema_positions, create_pulse, get_momentum_grid, meshgrid
+from field_functions import integrate_oscillating_function_jit as IOF
 from numba import njit, typed, types, prange
-import matplotlib.pyplot as plt
 import json
 # from numba.core import types
 # from numba.typed import Dict
@@ -28,15 +26,17 @@ import json
 
 
 @njit(fastmath=False, cache=True)
-def Kernel_f_term(EFp, EFm, term1, term2, Ti, params):
+def Kernel_f_term(EFp, EFm, term0, term1, term2, Ti, params):
     t0,t1,t2=params['t0'],params['t1'],params['t2']
     t3=params['t3']
     t4=params['t4']
+    t5=params['t5']
     tau=params['tau']
-    return t0*((1+0j)*EFp*EFm)**t4*(np.pi/(Ti+1j*tau))**(1.5+t3)*tau**(2.5+t3)*(1j/(Ti+1j*tau)-4*t1*term1+4*Ti**2/(Ti+1j*tau)**2*t2*term2)
+    return (1j*np.pi)**1.5*t0*EFp*EFm*term0**(2.5+t3)*(2-4*t1*(term1/term0)**t4-4*t2*(term2*term0*Ti**2)**t5)
+    
 
 @njit(fastmath=False, cache=True)
-def Kernel_phase_term(term1, term2, DelAbar, DelA2bar, E2diff, Ti, params):
+def Kernel_phase_term(term0,term1, term2, DelAbar, DelA2bar, E2diff, Ti, params):
     E_g = params['E_g']
     αPol = params['αPol']
     tau=params['tau']
@@ -48,7 +48,7 @@ def Kernel_phase_term(term1, term2, DelAbar, DelA2bar, E2diff, Ti, params):
     # 1j*(Ti*(2*E_g+DelA2bar-DelAbar**2) + 3*np.pi/4 + αPol * E2diff/2 ) -  tau*(e1*term1) is UNTOUCHED
     # term2 is zero in QS case so changes there are irrelevant
     
-    return 1j*(Ti*(2*E_g+DelA2bar-DelAbar**2) + (1.5+t3)*np.pi/2 + αPol * E2diff/2 ) -  tau*(e1*term1+e2*term2*Ti/(Ti+1j*tau))
+    return 1j*(Ti*(2*E_g+DelA2bar-DelAbar**2) + αPol * E2diff/2 ) -  tau*(e1*term1+e2*term2*Ti/(Ti+1j*tau))-3j*np.pi/4
 
 @njit(parallel=True, fastmath=False, cache=True)
 def Kernel_jit_helper(tar, Tar, params, EF, EF2, VP, intA, intA2, dT, N, n, nmin, Ti_ar):
@@ -80,27 +80,25 @@ def Kernel_jit_helper(tar, Tar, params, EF, EF2, VP, intA, intA2, dT, N, n, nmin
             if tp>=0 and tp<EF.size and tm>=0 and tm<EF.size:
                 VPt = VP[tj]
                 T= Ti*dT
+                tau=params['tau']
                 if T!=0.:
                     E2diff=EF2[tp]-EF2[tm]
                     term1 = (VP[tp] - VP[tm])**2/4
                     # xi2=0
                     DelAbar = (intA[tp] - intA[tm])/2/T 
                     term2 = (VP[tp]/2 + VP[tm]/2-DelAbar)**2
-                    DelA2bar = (intA2[tp] - intA2[tm])/2/T+VPt**2-2*VPt*DelAbar
-                    DelAbar = DelAbar - VPt
-                    # phase0[i, j] =  1j*(T*(2*E_g+DelA2bar-DelAbar**2) + 3*np.pi/4 + αPol * E2diff/2 ) -  tau*(e1*term1+term2*T/(T+1j*tau))
-                    # f0[i, j] = t0*EF[tp]*EF[tm]*(np.pi/(T+1j*tau))**1.5*tau**2.5*(1j/(T+1j*tau)-4*t1*term1+4*T**2/(T+1j*tau)**2*t2*term2)# *(1j/(T+1j*tau)-4*t1*term1+4*t2*term2)*tau**2.5# 
-                    phase0[i, j] = Kernel_phase_term(term1, term2, DelAbar, DelA2bar, E2diff, T, params)
-                    f0[i, j] = Kernel_f_term(EF[tp], EF[tm], term1, term2, T, params)
-                    #
+                    DelA2bar = (intA2[tp] - intA2[tm])/2/T#+VPt**2-2*VPt*DelAbar
+                    #DelAbar = DelAbar - VPt
+                    term0=1j/(T+1j*tau)
                 else:
-                    t0=params['t0']
-                    t3=params['t3']
-                    t4=params['t4']
-                    f0[i, j] =  t0*((1+0j)*EF[tp]*EF[tm])**t4*(np.pi/1j)**(1.5+t3)
-                    phase0[i, j] = 1j*(np.pi/2)*(1.5+t3)
-                    # f0[i, j] =  Kernel_f_term(EF[tp], EF[tm], 0, 0, T, params)
-                    # phase0[i, j] = Kernel_phase_term(0, 0, 0, 0, 0, T, params)
+                    E2diff=0
+                    term1 = 0
+                    DelAbar = 0
+                    term2 = 0
+                    DelA2bar = 0
+                    term0=1/tau
+                phase0[i, j] = Kernel_phase_term(term0,term1, term2, DelAbar, DelA2bar, E2diff, T, params)
+                f0[i, j] = Kernel_f_term(EF[tp], EF[tm], term0, term1, term2, T, params)
     return f0, phase0
 
 @njit(parallel=True, fastmath=False, cache=True)
@@ -139,12 +137,14 @@ def exact_SFA_jit_helper(tar, Tar, params, EF, EF2, VP, intA, intA2, dT, N, n, n
                 VP_p=VP[tp]-VPt
                 VP_m=VP[tm]-VPt
                 f_t_1= (pz+VP_p)*(pz+VP_m)/(p**2+VP_p**2+2*pz*VP_p+2*E_g)**3/(p**2+VP_m**2+2*pz*VP_m+2*E_g)**3
-                G1_T_p=np.trapz(f_t_1*np.exp(1j*pz*DelA)*np.sin(theta), Theta_grid)#IOF(p_grid,f_t_1,phase_t)
-                # G1_T=IOF(p_grid,G1_T_p*window*p_grid**2,p_grid**2*T)
+                G1_T_p=np.trapz(f_t_1*np.exp(1j*pz*DelA)*np.sin(theta), Theta_grid)
                 G1_T=np.trapz(G1_T_p*window*p_grid**2*np.exp(1j*p_grid**2*T), p_grid)
+                # G1_T_p = IOF(p_grid,f_t_1,phase_t)
+                # G1_T=IOF(p_grid,G1_T_p*window*p_grid**2,p_grid**2*T)
+                DelA = DelA + 2 * VPt * T
                 phase0[i, j]  = (intA2[tp] - intA2[tm])/2 +2*E_g*T + T*VPt**2-VPt*DelA
                 f0[i, j] = EF[tp]*EF[tm]*2**9 *(2*E_g)**2.5/np.pi*G1_T
-    return f0, phase0
+    return f0, phase0*1j
 
 def Kernel_jit(t_grid, T_grid, laser_field, param_dict, kernel_type="GASFIR"):
     """ return the kernel(t_grid,T_grid) for a given laser field computed with provided parameters using a jit optimized implementation
@@ -202,7 +202,6 @@ def Kernel_jit(t_grid, T_grid, laser_field, param_dict, kernel_type="GASFIR"):
         return None, None
     return f0, phase0
 
-
 def IonRate(t_grid, laser_field, param_dict, dT, kernel_type="GASFIR"):
     """ return the ionization rate for a define pulse computed with provided parameters 
     Args:
@@ -221,6 +220,7 @@ def IonRate(t_grid, laser_field, param_dict, dT, kernel_type="GASFIR"):
     T_grid=np.arange(0, tau_injection+dT, dT, dtype=np.float64)
     f, phase=Kernel_jit(t_grid, T_grid, laser_field, param_dict, kernel_type=kernel_type)
     rate=2*np.real(IOF(T_grid, f, phase))
+    #rate=2*np.real(np.trapz(f*np.exp(phase), x=T_grid, axis=0))
     # the factor two is to account for the fact that the kernel 
     # is symmetric in T and we integrate from 0 to inf
     return np.array(rate)
@@ -248,16 +248,17 @@ def QSRate(field, param_dict):
     cond=(field>0)
     field=field[cond]
     
-    T_saddle = 1j*(-e1*field*tau + np.sqrt(field**2*(αPol+e1**2*tau**2) + 2*E_g))/field
+    T_saddle = 1j*(-e1*tau + np.sqrt(αPol+e1**2*tau**2 + 2*E_g/field**2))
     
     E2diff=2*field**2*T_saddle
     term1 = (-2*field*T_saddle)**2/4
     DelAbar = 0
     term2 = 0
     DelA2bar = (field*T_saddle)**2/3
-    
+    term0=1j/(T_saddle+1j*tau)
+    # saddle_contribution=np.sqrt(np.pi/(e1*tau-1j*T_saddle))/field
     saddle_contribution=np.sqrt(np.pi/field/np.sqrt(2 * E_g + field**2 * (e1**2 * tau**2 + αPol)))
-    tmp[cond] = np.exp(Kernel_phase_term(term1, term2, DelAbar, DelA2bar, E2diff, T_saddle, params))*Kernel_f_term(field, field, term1, term2, T_saddle, params)*saddle_contribution
+    tmp[cond] = np.exp(Kernel_phase_term(term0, term1, term2, DelAbar, DelA2bar, E2diff, T_saddle, params))*Kernel_f_term(field, field, term0, term1, term2, T_saddle, params)*saddle_contribution
     rate=np.real(tmp)
     assert np.all(abs(np.imag(rate))<=1e-10)
     return rate
@@ -320,6 +321,9 @@ def IonProb(laser_field, param_dict, dt=2., dT=0.25, filterTreshold=0.0, kernel_
     if np.any(np.array(laser_field.get_central_wavelength())<140):
         dt=0.5
         dT=0.25
+    
+    elif kernel_type=="exact_SFA":
+        dt=np.ceil(laser_field.get_central_wavelength()/400)
     t_grid=np.arange(-tau_injection,tau_injection+dt, dt)
     
     if filterTreshold > 0:
