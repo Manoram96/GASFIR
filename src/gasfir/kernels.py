@@ -11,8 +11,8 @@
 
 from scipy.integrate import simpson
 import numpy as np
-from src.gasfir.field_functions import find_zero_crossings, find_extrema_positions, create_pulse, get_momentum_grid, meshgrid
-from src.gasfir.field_functions import integrate_oscillating_function_jit as IOF
+from .field_functions import find_zero_crossings, find_extrema_positions, create_pulse, get_momentum_grid, meshgrid
+from .field_functions import integrate_oscillating_function_jit as IOF
 from numba import njit, typed, types, prange
 import json
 # from numba.core import types
@@ -317,7 +317,7 @@ def QSProb(laser_field, param_dict, dt=2):
     t_min, t_max = laser_field.get_time_interval()
     t_grid = np.arange(t_min, t_max+dt, dt)
     tmp = QSRate(t_grid, laser_field, param_dict)
-    return np.double(simpson(tmp, x=t_grid, axis=-1, even='simpson'))
+    return np.double(simpson(tmp, x=t_grid, axis=-1))
 
 def IonProb(laser_field, param_dict, dt=2., dT=0.25, filterTreshold=0.0, kernel_type="GASFIR", ret_Rate=False):
     """ return the ionization probability for the defined pulse computed with provided parameters 
@@ -360,11 +360,11 @@ def IonProb(laser_field, param_dict, dt=2., dT=0.25, filterTreshold=0.0, kernel_
             zeroCr=zeroCr[::-1]
         t_grid=np.arange(np.floor(zeroCr[zeroCr<extr[0]][-1]), np.ceil(zeroCr[zeroCr>extr[-1]][0])+dt, dt, dtype=np.float64)
     rate=IonRate(t_grid, laser_field, param_dict, dT, kernel_type=kernel_type)
-    # return 1-np.exp(-np.double(simpson(rate, x=t_grid, axis=-1, even='simpson')))
+    # return 1-np.exp(-np.double(simpson(rate, x=t_grid, axis=-1)))
     if ret_Rate:
-        return 1-np.exp(-np.double(simpson(rate, x=t_grid, axis=-1, even='simpson'))), (t_grid, rate)
+        return 1-np.exp(-np.double(simpson(rate, x=t_grid, axis=-1))), (t_grid, rate)
     else:
-        return 1-np.exp(-np.double(simpson(rate, x=t_grid, axis=-1, even='simpson')))
+        return 1-np.exp(-np.double(simpson(rate, x=t_grid, axis=-1)))
 
 
 

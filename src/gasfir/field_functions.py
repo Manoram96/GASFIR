@@ -459,6 +459,12 @@ class LaserField:
             return None
         return np.linspace(t_min, t_max, npoint)
     
+    def get_tGrid_dt(self, dt=1):
+        t_min, t_max = self.get_time_interval()
+        if t_min is None or t_max is None:
+            return None
+        return np.arange(t_min, t_max+dt, dt)
+    
     def reset(self, cache_results=True):
         self.__number_of_pulses = 0
         self.__omega0_list = []
