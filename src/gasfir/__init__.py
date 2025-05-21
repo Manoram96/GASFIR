@@ -34,7 +34,10 @@ def IonRate(medium_name=None, laser_field=None, t_grid=None, *args, **kwargs):
         **kwargs: Additional keyword arguments for the IonRate function.
 
     Returns:
-        float: The ionization rate.
+        if t_grid is None:
+            tuple: The time grid and the ionization rate.
+        else:
+            float: The ionization rate, interpolated to the provided time grid.
     """
     return _calculate_probability("IonRate", medium_name, laser_field, t_grid, *args, **kwargs)
 

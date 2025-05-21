@@ -51,39 +51,39 @@ GasFIR is a Python-based tool designed to retrieve ionization rates from probabi
 
 
 ## API Reference
-
-### `IonProb(laser_field, gas_name)`
-- **Description**: Computes the ionization probability for a given gas and laser field.
+### `IonProb(medium_name=None, laser_field=None)`
+- **Description**: Computes the ionization probability for a given gas and laser field. If no parameters are provided, the function prompts the user for input.
 - **Parameters**:
-  - `laser_field`: A laser field object created using `create_pulse`.
-  - `gas_name` (str): The name of the gas (e.g., `"H"` for hydrogen).
+  - `laser_field`: A laser field object created using `create_pulse`. If not provided, the function prompts the user to create a laser pulse.
+  - `gas_name` (str): The name of the gas (e.g., `"H"` for hydrogen). If not provided, the function prompts the user for the medium's name from a list of available mediums
 - **Returns**: A float representing the ionization probability.
 
 ---
 
-### `IonRate(laser_field, gas_name)`
-- **Description**: Computes the ionization rate for a given gas and laser field.
+### `IonRate(medium_name=None, laser_field=None, t_grid=None)`
+- **Description**: Computes the ionization rate for a given gas and laser field. If no parameters are provided, the function prompts the user for input.
 - **Parameters**:
-  - `laser_field`: A laser field object created using `create_pulse`.
-  - `gas_name` (str): The name of the gas (e.g., `"H"` for hydrogen).
-- **Returns**: A float representing the ionization rate.
+  - `laser_field`: A laser field object created using `create_pulse`. If not provided, the function prompts the user to create a laser pulse.
+  - `gas_name` (str): The name of the gas (e.g., `"H"` for hydrogen). If not provided, the function prompts the user for the medium's name from a list of available mediums.
+  - `t_grid` (float): Time grid in atomic units. If not provided, it returns a tuple with `t_grid` and `rate`; else, it returns just the `rate`.
+- **Returns**: A float representing the ionization rate or a tuple with `t_grid` and `rate`.
 
 ---
 
-### `QSProb(laser_field, gas_name)`
-- **Description**: Computes the quasi-static ionization probability for a given gas and laser field.
+### `QSProb(medium_name=None, laser_field=None)`
+- **Description**: Computes the quasi-static ionization probability for a given gas and laser field. If no parameters are provided, the function prompts the user for input.
 - **Parameters**:
-  - `laser_field`: A laser field object created using `create_pulse`.
-  - `gas_name` (str): The name of the gas (e.g., `"H"` for hydrogen).
+  - `laser_field`: A laser field object created using `create_pulse`. If not provided, the function prompts the user to create a laser pulse.
+  - `gas_name` (str): The name of the gas (e.g., `"H"` for hydrogen). If not provided, the function prompts the user for the medium's name from a list of available mediums
 - **Returns**: A float representing the quasi-static ionization probability.
 
 ---
 
-### `QSRate(laser_field, gas_name)`
-- **Description**: Computes the quasi-static ionization rate for a given gas and laser field.
+### `QSRate(medium_name=None, laser_field=None)`
+- **Description**: Computes the quasi-static ionization rate for a given gas and laser field. If no parameters are provided, the function prompts the user for input.
 - **Parameters**:
-  - `laser_field`: A laser field object created using `create_pulse`.
-  - `gas_name` (str): The name of the gas (e.g., `"H"` for hydrogen).
+  - `laser_field`: A laser field object created using `create_pulse`. If not provided, the function prompts the user to create a laser pulse.
+  - `gas_name` (str): The name of the gas (e.g., `"H"` for hydrogen). If not provided, the function prompts the user for the medium's name from a list of available mediums
 - **Returns**: A float representing the quasi-static ionization rate.
 
 ---

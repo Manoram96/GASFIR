@@ -227,7 +227,7 @@ def Kernel_jit(t_grid, T_grid, laser_field, param_dict, kernel_type="GASFIR"):
         return None, None
     return f0, phase0
 
-def IonRate(t_grid, laser_field, param_dict, dT=0.25, kernel_type="GASFIR"):
+def IonRate(t_grid, laser_field, param_dict, dT=0.25, kernel_type="GASFIR", ret_tgrid=False):
     """ return the ionization rate for a define pulse computed with provided parameters 
     Args:
         t_grid (np.ndarray): the grid of moment of ionization   
@@ -251,6 +251,7 @@ def IonRate(t_grid, laser_field, param_dict, dT=0.25, kernel_type="GASFIR"):
         t_grid=np.array(json.loads(t_grid), dtype=np.float64)
     elif t_grid is None:
         t_grid = laser_field.get_tGrid_dt(dt=1)
+        ret_tgrid=True
     else:
         t_grid=np.array(t_grid, dtype=np.float64)
     if np.all(np.diff(t_grid)%dT!=0):
@@ -266,7 +267,10 @@ def IonRate(t_grid, laser_field, param_dict, dT=0.25, kernel_type="GASFIR"):
         #rate=2*np.real(np.trapz(f*np.exp(phase), x=T_grid, axis=0))
         # the factor two is to account for the fact that the kernel 
         # is symmetric in T and we integrate from 0 to inf
-        return np.array(rate)
+        if ret_tgrid:
+            return t_grid, np.array(rate)
+        else:
+            return np.array(rate)
 
 
 #@njit(parallel=True,fastmath = False, cache=True)
