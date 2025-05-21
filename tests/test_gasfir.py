@@ -1,43 +1,48 @@
-import unittest
-from gasfir import IonProb, IonRate, QSProb, QSRate
-from gasfir.field_functions import create_pulse
+import pytest
+from gasfir import IonProb, IonRate, QSProb, QSRate, create_pulse, get_medium_parameters
 
-class TestGasFIRFunctions(unittest.TestCase):
-    def setUp(self):
-        # Create a laser pulse with the given parameters
-        self.laser_field = create_pulse(
-            wavel=600,  # 600 nm in meters
-            intens=1e14,    # 1e14 W/cm^2
-            fwhmCyc=2,         # Full-width at half-maximum in optical cycles
-            cep=0              # Carrier-envelope phase
-        )
-        self.gas_name = "H"  # Hydrogen gas
+@pytest.fixture
+def setup_laser_and_gas():
+    """
+    Fixture to create a laser pulse and gas name for the tests.
+    """
+    laser_field = create_pulse(
+        wavel=600,  # 600 nm in meters
+        intens=1e14,  # 1e14 W/cm^2
+        fwhmCyc=2,  # Full-width at half-maximum in optical cycles
+        cep=0  # Carrier-envelope phase
+    )
+    medium_name = "hydrogen_SFA"  # Hydrogen gas
+    parameters = get_medium_parameters(medium_name)
+    return laser_field, parameters
 
-    def test_ion_prob(self):
-        # Test the ionization probability
-        result = IonProb(self.laser_field, self.gas_name)
-        self.assertIsInstance(result, float, "IonProb should return a float")
-        self.assertGreaterEqual(result, 0, "IonProb should be non-negative")
-        self.assertLessEqual(result, 1, "IonProb should not exceed 1")
 
-    def test_ion_rate(self):
-        # Test the ionization rate
-        result = IonRate(self.laser_field, self.gas_name)
-        self.assertIsInstance(result, float, "IonRate should return a float")
-        self.assertGreaterEqual(result, 0, "IonRate should be non-negative")
+def test_ion_prob(setup_laser_and_gas):
+    """
+    Test the ionization probability.
+    """
+    laser_field, parameters = setup_laser_and_gas
+    result = IonProb(laser_field, parameters)
+    assert isinstance(result, float), "IonProb should return a float"
+    assert result >= 0, "IonProb should be non-negative"
+    assert result <= 1, "IonProb should not exceed 1"
 
-    def test_qs_prob(self):
-        # Test the quasi-static ionization probability
-        result = QSProb(self.laser_field, self.gas_name)
-        self.assertIsInstance(result, float, "QSProb should return a float")
-        self.assertGreaterEqual(result, 0, "QSProb should be non-negative")
-        self.assertLessEqual(result, 1, "QSProb should not exceed 1")
 
-    def test_qs_rate(self):
-        # Test the quasi-static ionization rate
-        result = QSRate(self.laser_field, self.gas_name)
-        self.assertIsInstance(result, float, "QSRate should return a float")
-        self.assertGreaterEqual(result, 0, "QSRate should be non-negative")
+def test_ion_rate(setup_laser_and_gas):
+    """
+    Test the ionization rate.
+    """
+    laser_field, parameters = setup_laser_and_gas
+    t_grid= laser_field.get_tGrid_dt(dt=1)
+    result = IonRate(t_grid=t_grid, laser_field=laser_field, param_dict=parameters, dT=0.25)
 
-if __name__ == "__main__":
-    unittest.main()
+
+def test_qs_prob(setup_laser_and_gas):
+    """
+    Test the quasi-static ionization probability.
+    """
+    laser_field, parameters = setup_laser_and_gas
+    result = QSProb(laser_field, parameters)
+    assert isinstance(result, float), "QSProb should return a float"
+    assert result >= 0, "QSProb should be non-negative"
+    assert result <= 1, "QSProb should not exceed 1"

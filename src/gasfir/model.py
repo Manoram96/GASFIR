@@ -1,8 +1,8 @@
-import src.gasfir.kernels as kern
+from . import kernels as kern
 import numpy as np
-from src.gasfir.field_functions import LaserField
+from .field_functions import LaserField
 from lmfit import Model
-from src.gasfir.field_functions import create_pulse
+from .field_functions import create_pulse
 
 IonProb=np.vectorize(kern.IonProb)
 IonRate=np.vectorize(kern.IonRate, otypes=[np.ndarray])

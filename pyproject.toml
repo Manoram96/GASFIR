@@ -11,7 +11,9 @@ authors = [
 ]
 dependencies = [
     "numpy",
-    "numba"
+    "numba",
+    "scipy",
+    
 ]
 classifiers = [
     "Programming Language :: Python :: 3",
