@@ -1,5 +1,6 @@
 # GASFIR
-
+A package for diabatic ionization probability and rates.
+For comparison, the quasi-static limit of the same can be obtained.
 
 
 ## Getting started

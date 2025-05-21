@@ -11,8 +11,8 @@
 
 from scipy.integrate import simpson
 import numpy as np
-from field_functions import find_zero_crossings, find_extrema_positions, create_pulse, get_momentum_grid, meshgrid
-from field_functions import integrate_oscillating_function_jit as IOF
+from src.gasfir.field_functions import find_zero_crossings, find_extrema_positions, create_pulse, get_momentum_grid, meshgrid
+from src.gasfir.field_functions import integrate_oscillating_function_jit as IOF
 from numba import njit, typed, types, prange
 import json
 # from numba.core import types
@@ -27,6 +27,23 @@ import json
 
 @njit(fastmath=False, cache=True)
 def Kernel_f_term(EFp, EFm, term0, term1, term2, Ti, params):
+    """ return the pre-exponential factor of the kernel for a given laser field computed with provided parameters using a jit optimized implementation
+    Args:
+        EFp (float64): Electric field at t+Ti
+        EFm (float64): Electric field at t-Ti
+        term0 (float64): 1/(T+1j*tau)
+        term1 (float64): xi1=(A(t+Ti)-A(t-Ti))**2/4
+        term2 (float64): xi2=(A(t+Ti)/2 + A(t-Ti)/2-A_bar)**2
+        Ti (float64): time before and after moment of ionization
+        params: dictionary containing the parameters for the kernel
+        t0 (float64): Normalization factor
+        tau: (float64): time constant related to smearing of Gaussian
+        t1 (float64): multiplier of xi1**2 in the numerator
+        t2 (float64): multiplier of xi2**2 in the numerator
+        t3 (float64): power of the denominator related to long ranged Coulomb effects
+        t4 (float64): power of the xi1 term in the numerator
+        t5 (float64): power of the xi2 term in the numerator
+        """
     t0,t1,t2=params['t0'],params['t1'],params['t2']
     t3=params['t3']
     t4=params['t4']
@@ -37,12 +54,29 @@ def Kernel_f_term(EFp, EFm, term0, term1, term2, Ti, params):
 
 @njit(fastmath=False, cache=True)
 def Kernel_phase_term(term0,term1, term2, DelAbar, DelA2bar, E2diff, Ti, params):
+    """ return the complex argument of the exponential function of the kernel for a given laser field computed with provided parameters using a jit optimized implementation
+    Args:
+        term0 (float64): 1/(T+1j*tau)
+        term1 (float64): xi1=(A(t+Ti)-A(t-Ti))**2/4
+        term2 (float64): xi2=(A(t+Ti)/2 + A(t-Ti)/2-A_bar)**2
+        DelAbar (float64): (A(t+Ti)-A(t-Ti))/2
+        DelA2bar (float64): (A(t+Ti)**2-A(t-Ti)**2)/4
+        E2diff (float64): E^2(t+Ti)-E^2(t-Ti)
+        Ti (float64): time before and after moment of ionization
+        params: dictionary containing the parameters for the kernel
+        tau: (float64): time constant related to smearing of Gaussian
+        E_g (float64): band gap or the Ionization potential, may be tunable
+        αPol (float64): Polarization computed analytically to account for stark shift- not necessary
+        e1 (float64): exponential factor responsible for decay wrt term1
+        e2 (float64): exponential factor responsible for decay wrt term2
+    Returns:
+        float64: the complex argument of the exponential function
+    """
     E_g = params['E_g']
     αPol = params['αPol']
     tau=params['tau']
     e1 = params['e1']
     e2 = params['e2']
-    t3= params['t3']
     
     # for QS function, nothing needs to be updated as long as 
     # 1j*(Ti*(2*E_g+DelA2bar-DelAbar**2) + 3*np.pi/4 + αPol * E2diff/2 ) -  tau*(e1*term1) is UNTOUCHED
@@ -64,7 +98,7 @@ def Kernel_jit_helper(tar, Tar, params, EF, EF2, VP, intA, intA2, dT, N, n, nmin
         dT (float64): step size of dense arrays used for EF, EF2 etc
         n (int64): number of steps of dT needed to reach next t[i+1]
         Ti_ar (np.ndarray): indices of time array T for which the values of kernel will actually be stored. 
-
+        params: dictionary containing the parameters for the kernel
     Returns:
         f0 (np.ndarray, shape=(T_grid.size, t_grid.size)): 2d grid to store pre-exponential
         phase0 (np.ndarray, shape=(T_grid.size, t_grid.size)):2d grid storing complex agument of the exponential function
@@ -151,18 +185,9 @@ def Kernel_jit(t_grid, T_grid, laser_field, param_dict, kernel_type="GASFIR"):
     Args:
         t_grid (np.ndarray): the grid of moment of ionization   
         T_grid (np.ndarray): array time T before and after time t that affects that moment of ionization 
-        laser_field: an object of LaserField
-        param_dict:dictionnary containing the following keys:-
-        e1 (float64): exponential factor responsible for decay wrt xi1**2
-        e2 (float64): exponential factor responsible for decay wrt (A_bar-xi2)**2
-        a0 (float64): Normalization factor
-        a1 (float64): gamma, related to tuning the gaussian width
-        a2 (float64): 1/(1-a2*1j*T/a1/2)  in denominators
-        a3 (float64): power of the denominator
-        x1 (float64): xi1**2 prefactor in numerator
-        x2 (float64): xi2**2 prefactor in numerator
-        E_g (float64): band gap or the Ionization potential
-        αPol (float64): Polarization computed analytically to account for stark shift
+        laser_field: an object of LaserField that defined the pulse
+        param_dict:dictionnary containing the retreived parameters from the gasfir package
+        kernel_type (str): type of kernel to be used, either "exact_SFA" or "GASFIR"
     Returns:
         np.ndarray, shape=(T_grid.size, t_grid.size): the kernel"""
     t=t_grid
@@ -227,7 +252,7 @@ def IonRate(t_grid, laser_field, param_dict, dT, kernel_type="GASFIR"):
 
 
 #@njit(parallel=True,fastmath = False, cache=True)
-def QSRate(field, param_dict):
+def QSfield(field, param_dict):
     """ return the ionization rate for a define pulse computed with provided parameters  
     Args:
         field (float64/np.ndarray): the grid of electric field strengths
@@ -264,7 +289,7 @@ def QSRate(field, param_dict):
     return rate
 
 #@njit(parallel=True,fastmath = False, cache=True)
-def analyticalRate(t_grid, laser_field,param_dict):
+def QSRate(t_grid, laser_field,param_dict):
     """ return the ionization rate for a define pulse computed with provided parameters 
      
     Args:
@@ -277,10 +302,10 @@ def analyticalRate(t_grid, laser_field,param_dict):
 
     
     field = np.abs(laser_field.Electric_Field(t_grid))
-    return QSRate(field, param_dict)
+    return QSfield(field, param_dict)
 
 #@njit(parallel=True,fastmath = False, cache=True)
-def analyticalProb(laser_field, param_dict, dt=2):
+def QSProb(laser_field, param_dict, dt=2):
     """ return the ionization rate for a define pulse computed with provided parameters 
      
     Args:
@@ -291,7 +316,7 @@ def analyticalProb(laser_field, param_dict, dt=2):
         float64: the ionization probability for given pulse"""
     t_min, t_max = laser_field.get_time_interval()
     t_grid = np.arange(t_min, t_max+dt, dt)
-    tmp = analyticalRate(t_grid, laser_field, param_dict)
+    tmp = QSRate(t_grid, laser_field, param_dict)
     return np.double(simpson(tmp, x=t_grid, axis=-1, even='simpson'))
 
 def IonProb(laser_field, param_dict, dt=2., dT=0.25, filterTreshold=0.0, kernel_type="GASFIR", ret_Rate=False):
@@ -299,22 +324,17 @@ def IonProb(laser_field, param_dict, dt=2., dT=0.25, filterTreshold=0.0, kernel_
     Note: by default this function filters out the t_grid such that |E(t_grid)|>=1% of max(E(t_grid)) 
     Args:
         laser_field: an object of LaserField
-        param_dict:dictionnary containing the following keys:-
-        e1 (float64): exponential factor responsible for decay wrt xi1**2
-        e2 (float64): exponential factor responsible for decay wrt (A_bar-xi2)**2
-        a0 (float64): Normalization factor
-        a1 (float64): gamma, related to tuning the gaussian width
-        a2 (float64): 1/(1-a2*1j*T/a1/2)  in denominators
-        a3 (float64): power of the denominator
-        x1 (float64): xi1**2 prefactor in numerator
-        x2 (float64): xi2**2 prefactor in numerator
-        E_g (float64): band gap or the Ionization potential
-        αPol (float64): Polarization computed analytically to account for stark shift
+        param_dict:dictionnary  of reetrieved parameters from the gasfir package
         dt (float64): time steps at which ion. rate is computed
-        dT (float64): time step make it smaller if computations not converged
-
+        dT (float64): time steps at which kernel is computed to integrate over the for the rates
+        filterTreshold (float64): threshold to filter out the t_grid such that |E(t_grid)|>=1% of max(E(t_grid)) # use ONLY if necessary
+        kernel_type (str): type of kernel to be used, either "exact_SFA" or "GASFIR"
     Returns:
-        float64: the ionization probability for given pulse"""
+    if ret_Rate is False:
+        float64: the ionization probability for given pulse
+    if ret_Rate is True:
+        tuple: (float64, tuple): the ionization probability for given pulse, (t_grid, rate)
+    """
         
     t_min, t_max = laser_field.get_time_interval()
     tau_injection=int(max(abs(t_min), abs(t_max)))+1

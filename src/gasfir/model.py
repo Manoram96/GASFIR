@@ -1,13 +1,13 @@
-import kernels as kern
+import src.gasfir.kernels as kern
 import numpy as np
-from field_functions import LaserField
+from src.gasfir.field_functions import LaserField
 from lmfit import Model
-from field_functions import create_pulse
+from src.gasfir.field_functions import create_pulse
 
 IonProb=np.vectorize(kern.IonProb)
 IonRate=np.vectorize(kern.IonRate, otypes=[np.ndarray])
 def model_unified(params, data, function=None):
-    from field_functions import LaserField
+    from src.gasfir.field_functions import LaserField
     try:
         params=params.valuesdict()
     except:
@@ -23,9 +23,9 @@ def model_unified(params, data, function=None):
         Function_to_fit=np.repeat(function, len(data))
     
     if np.any(Function_to_fit == "Log_QSRate"):
-        model = np.log(kern.QSRate(data.field.to_numpy(), param_dict=params))
+        model = np.log(kern.QSfield(data.field.to_numpy(), param_dict=params))
     elif np.any(Function_to_fit == "QSRate"):
-        model = kern.QSRate(data.field.to_numpy(), param_dict=params)
+        model = kern.QSfield(data.field.to_numpy(), param_dict=params)
     else:
         pulses=data.pulses
         if np.any(Function_to_fit == "Kernel"):
