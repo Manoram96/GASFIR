@@ -82,7 +82,7 @@ warn_unreachable = true
 
 [tool.pytest.ini_options]
 minversion = "7.0"
-addopts = "-ra -q --cov=gasfir"
+addopts = "-ra -q"
 testpaths = [
     "tests",
 ]

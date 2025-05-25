@@ -33,6 +33,8 @@ from .kernels import (
     QSProb,
 )
 
+from ._parameter_store import get_parameters
+
 __all__ = [
     "AtomicUnits",
     "LaserField",
@@ -42,6 +44,7 @@ __all__ = [
     "IonProb", 
     "QSRate",
     "QSProb",
+    "get_parameters",
 ]
 
 
