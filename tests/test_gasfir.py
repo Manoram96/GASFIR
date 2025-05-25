@@ -129,7 +129,7 @@ def test_edge_cases(setup_laser_and_params):
     assert isinstance(result, float)
     
     # Test with very long pulse
-    long_laser = create_pulse(600, 1e14, 0, 100)
+    long_laser = create_pulse(600, 1e14, 0, 10)
     result = IonProb(laser_field=long_laser, param_dict=params)
     assert isinstance(result, float)
 

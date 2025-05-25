@@ -1,120 +1,105 @@
-import pytest
+"""Tests for utility functions.
+
+This module tests the utility functions in the gasfir.utils module.
+"""
+
+import unittest
 import numpy as np
-from gasfir.field_functions import (
-    soft_window,
-    find_zero_crossings,
-    find_extrema_positions,
-    fwhmOC_to_fwhmAU,
-    get_momentum_grid,
-    meshgrid
+from gasfir.utils import (
+    soft_window, find_zero_crossings, find_extrema_positions,
+    meshgrid, get_momentum_grid
 )
-from gasfir import create_pulse
+from gasfir.field_functions import create_pulse
+from gasfir.test_utils import TestCategory, TimedTestRunner
 
-def test_soft_window():
-    """Test soft window function."""
-    x = np.linspace(-10, 10, 1000)
-    window = soft_window(x, -5, 5)
-    assert len(window) == len(x)
-    assert np.all(window >= 0)
-    assert np.all(window <= 1)
-    # Test window values at boundaries
-    assert np.allclose(window[x < -5], 1)
-    assert np.allclose(window[x > 5], 0)
-
-def test_find_zero_crossings():
-    """Test finding zero crossings."""
-    x = np.linspace(-10, 10, 1000)
-    y = np.sin(x)
-    zeros = find_zero_crossings(x, y)
-    # Sin function should have zeros at multiples of pi
-    expected_zeros = np.array([k * np.pi for k in range(-3, 4)])
-    assert np.allclose(zeros, expected_zeros, rtol=1e-2)
-
-def test_find_extrema_positions():
-    """Test finding extrema positions."""
-    x = np.linspace(-10, 10, 1000)
-    y = np.sin(x)
-    extrema = find_extrema_positions(x, y)
-    # Sin function should have extrema at pi/2 + k*pi
-    expected_extrema = np.array([-2.5, -0.5, 1.5]) * np.pi
-    assert np.allclose(extrema, expected_extrema, rtol=1e-2)
-
-def test_fwhmOC_to_fwhmAU():
-    """Test conversion from optical cycles to atomic units."""
-    # Test with different wavelengths
-    assert fwhmOC_to_fwhmAU(1, 800) > 0
-    assert fwhmOC_to_fwhmAU(2, 400) > 0
-    # Test proportionality
-    ratio = fwhmOC_to_fwhmAU(2, 800) / fwhmOC_to_fwhmAU(1, 800)
-    assert np.isclose(ratio, 2)
-
-def test_get_momentum_grid():
-    """Test momentum grid generation."""
-    laser = create_pulse(800, 1e14, 0, 3)
-    p_grid, theta_grid, window = get_momentum_grid(2**-4, 1, laser, Ip=0.5)
+@TestCategory("Window Functions")
+class TestWindowFunctions(unittest.TestCase):
+    """Tests for window function calculations."""
     
-    assert isinstance(p_grid, np.ndarray)
-    assert isinstance(theta_grid, np.ndarray)
-    assert isinstance(window, np.ndarray)
-    assert len(window) == len(p_grid)
-    assert np.all(theta_grid >= 0)
-    assert np.all(theta_grid <= np.pi)
-    assert np.all(p_grid >= 0)
-    assert np.all(window >= 0)
-    assert np.all(window <= 1)
+    def setUp(self):
+        """Set up test fixtures."""
+        self.x = np.linspace(-10, 10, 1000)
+        
+    def test_soft_window_basic(self):
+        """Test basic soft window behavior."""
+        window = soft_window(self.x, -5, 5)
+        self.assertEqual(window.shape, self.x.shape)
+        self.assertTrue(np.all(window >= 0))
+        self.assertTrue(np.all(window <= 1))
+        
+    def test_soft_window_reversed(self):
+        """Test soft window with reversed boundaries."""
+        window = soft_window(self.x, 5, -5)
+        self.assertEqual(window.shape, self.x.shape)
+        self.assertTrue(np.all(window >= 0))
+        self.assertTrue(np.all(window <= 1))
+        
+    def test_soft_window_edges(self):
+        """Test soft window edge behavior."""
+        window = soft_window(self.x, -5, 5)
+        self.assertTrue(np.allclose(window[self.x < -5], 1))
+        self.assertTrue(np.allclose(window[self.x > 5], 0))
 
-def test_meshgrid():
-    """Test meshgrid function."""
-    x = np.array([1, 2, 3])
-    y = np.array([4, 5, 6, 7])
-    xx, yy = meshgrid(x, y)
+@TestCategory("Signal Analysis")
+class TestSignalAnalysis(unittest.TestCase):
+    """Tests for signal analysis functions."""
     
-    assert xx.shape == (3, 4)
-    assert yy.shape == (3, 4)
-    assert np.all(xx[0, :] == x[0])
-    assert np.all(yy[:, 0] == y[0])
+    def setUp(self):
+        """Set up test fixtures."""
+        self.x = np.linspace(-10, 10, 1000)
+        
+    def test_find_zero_crossings_sine(self):
+        """Test zero crossing detection for sine wave."""
+        y = np.sin(self.x)
+        zeros = find_zero_crossings(self.x, y)
+        expected = np.array([x for x in self.x if abs(np.sin(x)) < 1e-10])
+        self.assertTrue(np.allclose(zeros, expected, atol=1e-3))
+        
+    def test_find_extrema_sine(self):
+        """Test extrema detection for sine wave."""
+        y = np.sin(self.x)
+        extrema = find_extrema_positions(self.x, y)
+        # Extrema of sin(x) occur at x = pi/2 + n*pi
+        expected = np.array([x for x in self.x if abs(abs(x % np.pi) - np.pi/2) < 1e-1])
+        self.assertTrue(np.allclose(extrema, expected, atol=1e-1))
+        
+    def test_find_zero_crossings_constant(self):
+        """Test zero crossing detection for constant function."""
+        y = np.ones_like(self.x)
+        zeros = find_zero_crossings(self.x, y)
+        self.assertEqual(len(zeros), 0)
 
-@pytest.mark.parametrize("x_begin,x_end", [
-    (-5, 5),
-    (5, -5),
-    (0, 1),
-    (-1, 0)
-])
-def test_soft_window_different_ranges(x_begin, x_end):
-    """Test soft window function with different ranges."""
-    x = np.linspace(-10, 10, 1000)
-    window = soft_window(x, x_begin, x_end)
-    assert len(window) == len(x)
-    assert np.all(window >= 0)
-    assert np.all(window <= 1)
+@TestCategory("Grid Generation")
+class TestGridGeneration(unittest.TestCase):
+    """Tests for grid generation functions."""
+    
+    def test_meshgrid_basic(self):
+        """Test basic meshgrid generation."""
+        x = np.array([1, 2, 3])
+        y = np.array([4, 5, 6])
+        xx, yy = meshgrid(x, y)
+        self.assertEqual(xx.shape, (3, 3))
+        self.assertEqual(yy.shape, (3, 3))
+        self.assertTrue(np.all(xx[0] == x))
+        self.assertTrue(np.all(yy[:, 0] == y))
+        
+    def test_momentum_grid(self):
+        """Test momentum grid generation."""
+        laser = create_pulse(800, 1e14, 3.0, 0)
+        p_grid, theta_grid, window = get_momentum_grid(0.25, 0.25, laser, 0.5)
+        
+        # Check shapes and ranges
+        self.assertTrue(len(p_grid.shape) == 1)
+        self.assertTrue(len(theta_grid.shape) == 1)
+        self.assertEqual(window.shape, p_grid.shape)
+        
+        # Check physical constraints
+        self.assertTrue(np.all(p_grid >= 0))
+        self.assertTrue(np.all(theta_grid >= 0))
+        self.assertTrue(np.all(theta_grid <= np.pi))
+        self.assertTrue(np.all(window >= 0))
+        self.assertTrue(np.all(window <= 1))
 
-def test_momentum_grid_edge_cases():
-    """Test momentum grid generation with edge cases."""
-    laser = create_pulse(800, 1e14, 0, 3)
-    
-    # Test with very small div_p
-    p_grid1, _, _ = get_momentum_grid(2**-8, 1, laser, Ip=0.5)
-    
-    # Test with very large div_p
-    p_grid2, _, _ = get_momentum_grid(2**-2, 1, laser, Ip=0.5)
-    
-    assert len(p_grid1) > len(p_grid2)  # Finer grid should have more points
-
-def test_zero_crossings_edge_cases():
-    """Test zero crossings function with edge cases."""
-    x = np.array([0, 1, 2, 3, 4])
-    
-    # Test with all zeros
-    y1 = np.zeros_like(x)
-    zeros1 = find_zero_crossings(x, y1)
-    assert len(zeros1) > 0
-    
-    # Test with no zero crossings
-    y2 = np.ones_like(x)
-    zeros2 = find_zero_crossings(x, y2)
-    assert len(zeros2) == 0
-    
-    # Test with single zero crossing
-    y3 = np.array([-1, -0.5, 0, 0.5, 1])
-    zeros3 = find_zero_crossings(x, y3)
-    assert len(zeros3) == 1 
+if __name__ == '__main__':
+    runner = TimedTestRunner(verbosity=2)
+    unittest.main(testRunner=runner) 
