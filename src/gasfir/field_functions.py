@@ -1,77 +1,146 @@
+"""Field functions for laser pulse calculations.
 
-# Copyright (c) 2024 Manoram Agarwal
-#
-# -*- coding:utf-8 -*-
-# @Script: field_functions.py
-# @Author: Manoram Agarwal
-# @Email: manoram.agarwal@mpq.mpg.de
-# @Create At: 2024-07-19 14:49:04
-# @Description: This python file contains all functions required to define the vector potential and the electric field. Additional functions like the integration of the vector potential are also defined.
+This module provides classes and functions to define and manipulate laser pulses.
+It includes functionality for calculating vector potentials, electric fields,
+and various integrals needed for ionization calculations.
 
+The main class is LaserField which represents a laser pulse with configurable
+parameters like wavelength, intensity, CEP, and envelope shape.
 
-from numba import njit, prange
-import numexpr as ne
+Typical usage example:
+    laser = LaserField()
+    laser.add_pulse(800, 1e14, 0, 30)  # 800nm, 1e14 W/cm2, CEP=0, 30fs FWHM
+    t = np.linspace(-100, 100, 1000)
+    E = laser.Electric_Field(t)
+"""
+
+from typing import Dict, List, Optional, Tuple, Union
 import numpy as np
+import numpy.typing as npt
+from numba import njit, prange
 
 
 class AtomicUnits:
-    meter = 5.2917720859e-11 # atomic unit of length in meters
-    nm = 5.2917721e-2 # atomic unit of length in nanometres
-    second = 2.418884328e-17 # atomic unit of time in seconds
-    fs = 2.418884328e-2 # atomic unit of time in femtoseconds
-    Joule = 4.359743935e-18 # atomic unit of energy in Joules
-    eV = 27.21138383 # atomic unit of energy in electronvolts
-    Volts_per_meter = 5.142206313e+11 # atomic unit of electric field in V/m
-    Volts_per_Angstrom = 51.42206313 # atomic unit of electric field in V/Angström
-    speed_of_light = 137.035999 # vacuum speed of light in atomic units
-    Coulomb = 1.60217646e-19 # atomic unit of electric charge in Coulombs
-    PW_per_cm2_au = 0.02849451308 # PW/cm^2 in atomic units
+    """Constants in atomic units.
+    
+    This class provides conversion factors between SI units and atomic units,
+    as well as fundamental constants in atomic units.
+    """
+    
+    meter: float = 5.2917720859e-11  # atomic unit of length in meters
+    nm: float = 5.2917721e-2  # atomic unit of length in nanometres
+    second: float = 2.418884328e-17  # atomic unit of time in seconds
+    fs: float = 2.418884328e-2  # atomic unit of time in femtoseconds
+    Joule: float = 4.359743935e-18  # atomic unit of energy in Joules
+    eV: float = 27.21138383  # atomic unit of energy in electronvolts
+    Volts_per_meter: float = 5.142206313e+11  # atomic unit of electric field in V/m
+    Volts_per_Angstrom: float = 51.42206313  # atomic unit of electric field in V/Angström
+    speed_of_light: float = 137.035999  # vacuum speed of light in atomic units
+    Coulomb: float = 1.60217646e-19  # atomic unit of electric charge in Coulombs
+    PW_per_cm2_au: float = 0.02849451308  # PW/cm^2 in atomic units
 
 
 @njit()
-def soft_window(x_grid, x_begin, x_end):
-    """ Compute a soft window.
+def soft_window(
+    x_grid: npt.NDArray[np.float64],
+    x_begin: float,
+    x_end: float
+) -> npt.NDArray[np.float64]:
+    """Compute a soft window function.
 
-    Given a vector 'x_grid' and two numbers ('x_begin'and 'x_end'),
-    the function returns a vector that contains a 'soft window',
-    which gradually changes from 1 at x=x_begin to 0 at x=x_end,
-    being constant outside of this range. The value of 'x_begin'
-    is allowed to be larger than that of 'x_end'.
+    Creates a window function that smoothly transitions from 1 to 0 between
+    x_begin and x_end. The window is constant outside this range.
+
+    Args:
+        x_grid: Array of x values
+        x_begin: Start point of transition
+        x_end: End point of transition, can be smaller than x_begin
+
+    Returns:
+        Array containing window values at each x point
     """
     window = np.zeros(len(x_grid))
-    # determine the indices where the window begins and ends
     x_min = min((x_begin, x_end))
     x_max = max((x_begin, x_end))
+    
+    # Find transition region indices
     u = np.nonzero(x_grid < x_min)[0]
     i1 = min((u[-1] + 1, len(x_grid))) if len(u) > 0 else 0
     u = np.nonzero(x_grid > x_max)[0]
     i2 = u[0] if len(u) > 0 else len(x_grid)
-    # evaluate the window function
+    
+    # Compute window values
     if x_begin <= x_end:
         window[:i1] = 1
         if i2 > i1:
-            window[i1:i2] = \
-                np.cos(np.pi/2.0 * (x_grid[i1:i2]-x_min) / (x_max - x_min))**2
+            window[i1:i2] = np.cos(
+                np.pi/2.0 * (x_grid[i1:i2]-x_min) / (x_max - x_min)
+            )**2
     else:
         window[i2:] = 1
         if i2 > i1:
-            window[i1:i2] = \
-                np.sin(np.pi/2.0 * (x_grid[i1:i2]-x_min) / (x_max - x_min))**2
+            window[i1:i2] = np.sin(
+                np.pi/2.0 * (x_grid[i1:i2]-x_min) / (x_max - x_min)
+            )**2
     return window
 
 
+@njit(fastmath=True, cache=True)
+def cosN_vector_potential(
+    t: Union[float, npt.NDArray[np.float64]],
+    A0: float,
+    w0: float,
+    tau: float,
+    cep: float,
+    N: int
+) -> Union[float, npt.NDArray[np.float64]]:
+    """Calculate vector potential for a cosN envelope pulse.
 
-@njit(fastmath = False,cache = True)
-def cosN_vector_potential(t, A0, w0, tau, cep, N):
-    return - A0 * np.cos(0.5*np.pi*t/tau)**N * np.sin(w0*t-cep)
+    Args:
+        t: Time point(s)
+        A0: Peak vector potential amplitude
+        w0: Central frequency
+        tau: Pulse duration
+        cep: Carrier-envelope phase
+        N: Power of cosine envelope
 
-@njit(fastmath = False,cache = True)
-def cosN_electric_field(t, A0, w0, tau, cep, N):
+    Returns:
+        Vector potential value(s)
+    """
+    return -A0 * np.cos(0.5*np.pi*t/tau)**N * np.sin(w0*t-cep)
+
+
+@njit(fastmath=True, cache=True)
+def cosN_electric_field(
+    t: Union[float, npt.NDArray[np.float64]],
+    A0: float,
+    w0: float,
+    tau: float,
+    cep: float,
+    N: int
+) -> Union[float, npt.NDArray[np.float64]]:
+    """Calculate electric field for a cosN envelope pulse.
+
+    Args:
+        t: Time point(s)
+        A0: Peak vector potential amplitude
+        w0: Central frequency
+        tau: Pulse duration
+        cep: Carrier-envelope phase
+        N: Power of cosine envelope
+
+    Returns:
+        Electric field value(s)
+    """
     x = w0 * t - cep
     y = 0.5 * np.pi*t / tau
-    return A0*(np.cos(y))**(N-1) * (w0*np.cos(x)*np.cos(y) - (N*np.pi*np.sin(x)*np.sin(y))/(2.*tau))
+    return A0*(np.cos(y))**(N-1) * (
+        w0*np.cos(x)*np.cos(y) - (N*np.pi*np.sin(x)*np.sin(y))/(2.*tau)
+    )
 
-def cos8_int_A(t, A0, w0, tau, cep):
+
+@njit(fastmath = True, cache = True)
+def cos8_int_A(t: Union[float, npt.NDArray[np.float64]], A0: float, w0: float, tau: float, cep: float):
     " calculate the cumulative integral of A(t) for the cos8 envelope "
     x = w0 * t - cep
     theta = w0 * tau
@@ -90,19 +159,34 @@ def cos8_int_A(t, A0, w0, tau, cep):
         np.sin((4*np.pi*t)/tau)/(16*np.pi**2 - theta2))))/128.
     return result
 
-# @njit(parallel=True, fastmath = False,cache = True)
-def cos8_int_A2(t, A0, w0, tau, cep):
-    " calculate the cumulative integral of A^2(t) for the cos8 envelope "
+@njit(fastmath=True, cache=True)
+def cos8_int_A2(t: Union[float, npt.NDArray[np.float64]], A0: float, w0: float, tau: float, cep: float) -> Union[float, npt.NDArray[np.float64]]:
+    """Calculate the cumulative integral of A^2(t) for the cos8 envelope.
+    
+    Optimized version for Numba compilation.
+    
+    Args:
+        t: Time point(s)
+        A0: Peak vector potential amplitude
+        w0: Central frequency
+        tau: Pulse duration
+        cep: Carrier-envelope phase
+        
+    Returns:
+        Integrated value of A^2
+    """
     t = np.asarray(t)
     x = w0 * t - cep
     theta = w0 * tau
-    thetaOverPi = theta / np.pi
+    thetaOverPi = theta / np.pi    
+    
+    # Pre-calculate common terms    
     denominator = (-4 + thetaOverPi)*(-3 + thetaOverPi)*(-2 + thetaOverPi)*(-1 + thetaOverPi)* \
       (1 + thetaOverPi)*(2 + thetaOverPi)*(3 + thetaOverPi)*(4 + thetaOverPi)* \
         (-7 + 2*thetaOverPi)*(-5 + 2*thetaOverPi)*(-3 + 2*thetaOverPi)* \
          (-1 + 2*thetaOverPi)*(1 + 2*thetaOverPi)*(3 + 2*thetaOverPi)* \
           (5 + 2*thetaOverPi)*(7 + 2*thetaOverPi)*w0
-    c = np.zeros((18, t.size))
+    c = np.zeros_like(t, dtype=np.float64)
     c[0, :] =(-638512875*(-2*(cep + x) + np.sin(2*(cep + theta)) + np.sin(2*x)))/2048.
     c[1, :] =(14175*(720720*np.pi + 7*np.sin(2*x - (8*np.pi*t)/tau) + 128*np.sin(2*x - (7*np.pi*t)/tau) + 1120*np.sin(2*x - (6*np.pi*t)/tau) + 6272*np.sin(2*x - (5*np.pi*t)/tau) + 25480*np.sin(2*x - (4*np.pi*t)/tau) + 81536*np.sin(2*x - (3*np.pi*t)/tau) + 224224*np.sin(2*x - (2*np.pi*t)/tau) + 640640*np.sin(2*x - (np.pi*t)/tau) - 224224*np.sin(2*(x + (np.pi*t)/tau)) - 640640*np.sin(2*x + (np.pi*t)/tau) - 81536*np.sin(2*x + (3*np.pi*t)/tau) - 25480*np.sin(2*x + (4*np.pi*t)/tau) - 6272*np.sin(2*x + (5*np.pi*t)/tau) - 1120*np.sin(2*x + (6*np.pi*t)/tau) - 128*np.sin(2*x + (7*np.pi*t)/tau) - 7*np.sin(2*x + (8*np.pi*t)/tau) + 1281280*np.sin((np.pi*t)/tau) + 448448*np.sin((2*np.pi*t)/tau) + 163072*np.sin((3*np.pi*t)/tau) + 50960*np.sin((4*np.pi*t)/tau) + 12544*np.sin((5*np.pi*t)/tau) + 2240*np.sin((6*np.pi*t)/tau) + 256*np.sin((7*np.pi*t)/tau) + 14*np.sin((8*np.pi*t)/tau)))/(16384.*np.pi)
     c[2, :] =(135*(-1849417284*t*w0 + 924708642*np.sin(2*x) + 735*np.sin(2*x - (8*np.pi*t)/tau) + 15360*np.sin(2*x - (7*np.pi*t)/tau) + 156800*np.sin(2*x - (6*np.pi*t)/tau) + 1053696*np.sin(2*x - (5*np.pi*t)/tau) + 5350800*np.sin(2*x - (4*np.pi*t)/tau) + 22830080*np.sin(2*x - (3*np.pi*t)/tau) + 94174080*np.sin(2*x - (2*np.pi*t)/tau) + 538137600*np.sin(2*x - (np.pi*t)/tau) + 94174080*np.sin(2*(x + (np.pi*t)/tau)) + 538137600*np.sin(2*x + (np.pi*t)/tau) + 22830080*np.sin(2*x + (3*np.pi*t)/tau) + 5350800*np.sin(2*x + (4*np.pi*t)/tau) + 1053696*np.sin(2*x + (5*np.pi*t)/tau) + 156800*np.sin(2*x + (6*np.pi*t)/tau) + 15360*np.sin(2*x + (7*np.pi*t)/tau) + 735*np.sin(2*x + (8*np.pi*t)/tau)))/(65536.*np.pi**2)
@@ -126,7 +210,7 @@ def cos8_int_A2(t, A0, w0, tau, cep):
         numerator = theta * numerator + c[i, :]
     return A0**2 * numerator / denominator
 
-# @njit(parallel=True, fastmath = False,cache = True)
+@njit(fastmath = True, cache = True)
 def cos8_int_E2(t, A0, w0, tau, cep):
     " calculate the cumulative integral of E^2(t) for the cos8 envelope "
     t = np.asarray(t)
@@ -248,54 +332,6 @@ def integrate_oscillating_function_jit(X, f, phi, phase_step_threshold=1e-3):
         result[i]=np.sum(Z*dx)
     return result
 
-
-
-def integrate_oscillating_function_numexpr(X, f, phi, phase_step_threshold=1e-3):
-    r""" The function evaluates \int dx f(x) exp[i phi(x)] using an algorithm
-    suitable for integrating quickly oscillating functions.
-
-    Parameters
-    ----------
-    X: a vector of sorted x-values;
-    f: either a vector or a matrix where each column contains
-        the values of a function f(x);
-    phi: either a vector or a matrix where each column contains
-        the values of a real-valued phase phi(x);
-    phase_step_threshold (float): a small positive number; the formula that
-        approximates the integration of an oscillating function over a
-        small interval contains phi(x+dx)-phi(x) in the denominator;
-        this parameter prevents divisions by very small numbers.
-
-    Returns
-    -------
-    result: a row vector where elements correspond to the columns in
-      'f' and 'phi'.
-    """
-
-    # check that the input data is OK
-    assert(X.shape[0] == f.shape[0])
-    assert(X.shape[0] == phi.shape[0])
-    assert(np.all(np.imag(phi)) == 0)
-    # evaluate the integral(s)
-    dx = X[1:] - X[:-1]
-    f1 = f[:-1, ...]
-    f2 = f[1:, ...]
-    phi1=phi[1:, ...]
-    phi2=phi[:-1, ...]
-    df = ne.evaluate("f2 - f1")
-    f_sum=ne.evaluate("f2+f1")
-    dphi = ne.evaluate("phi1-phi2")
-    #phi_sum= ne.evaluate("0.5*1j*(phi1 + phi2)")
-    s = np.ones((f.ndim), dtype=int)
-    s[0] = dx.size
-    Z = dx.reshape(s)
-    Z=ne.evaluate("Z*exp(0.5*1j*(phi1 + phi2))")
-    del phi1, phi2
-    #absdphi=abs(dphi)
-    Z=ne.evaluate("where(abs(dphi).real < phase_step_threshold, Z * (0.5 * f_sum + 0.125*1j * dphi * df), Z / dphi**2 * (exp(0.5*1j * dphi) * (df - 1j*f2*dphi)-(df - 1j*f1*dphi) / exp(0.5*1j * dphi)))")
-    return ne.evaluate("sum(Z, axis=0)")
-
-
 ### the following are a set of function for an experimental high order oscillating function integral scheme ###
 ## as of right now, it is not used in the code and remains unoptimized ##
 @njit(fastmath = False)
@@ -403,54 +439,106 @@ def integrate_oscillating_function_splined(X, f, phi, phase_step_threshold=1e-3)
 
 
 class LaserField:
+    """Class representing a laser pulse with configurable parameters.
+    
+    This class provides methods to define and calculate various properties
+    of laser pulses, including vector potentials, electric fields, and
+    their integrals.
 
-    def __init__(self, cache_results=True):
-        self.reset(cache_results)
-    
-    def get_number_of_pulses(self):
-        return self.__number_of_pulses
-    
-    def get_central_wavelength(self):
-        au = AtomicUnits()
-        lam= [(2*np.pi*au.speed_of_light/i*au.nm) for i in self.__omega0_list]
-        return np.array(lam)
+    Attributes:
+        cache_results: Whether to cache computed results
+        _pulses: List of pulse parameters
+        _cache: Dictionary storing cached results
+    """
 
-    def add_pulse(self, central_wavelength, peak_intensity, CEP, FWHM, envelope_N=8, t0=0.0):
+    def __init__(self, cache_results: bool = True):
+        """Initialize LaserField.
+
+        Args:
+            cache_results: Whether to cache computed results
+        """
+        self._pulses = []
+        self._cache = {}
+        self.cache_results = cache_results
+
+    def add_pulse(
+        self,
+        central_wavelength: float,
+        peak_intensity: float,
+        CEP: float,
+        FWHM: float,
+        envelope_N: int = 8,
+        t0: float = 0.0
+    ) -> None:
+        """Add a new pulse to the field.
+
+        Args:
+            central_wavelength: Central wavelength in nm
+            peak_intensity: Peak intensity in W/cm^2
+            CEP: Carrier-envelope phase in radians
+            FWHM: Full width at half maximum in fs
+            envelope_N: Power of cosine envelope (default: 8)
+            t0: Time offset (default: 0.0)
+        """
         au = AtomicUnits()
-        self.__number_of_pulses += 1
-        w0 = 2*np.pi*au.speed_of_light / (central_wavelength / au.nm)
-        self.__omega0_list.append(w0)
-        self.__A0_list.append(np.sqrt(peak_intensity/1e15 * 0.02849451308 / w0**2))
-        self.__CEP_list.append(CEP)
-        self.__FWHM_list.append(FWHM)
-        self.__t0_list.append(t0)
-        self.__envelope_N_list.append(envelope_N)
-        self.__tau_list.append(np.pi*FWHM/(4*np.arccos(2**(-1/(2*envelope_N)))))
-    
-    def get_ponderomotive_energy(self):
-        if self.__number_of_pulses <= 0:
+        w0 = 2*np.pi*au.speed_of_light / (central_wavelength / au.nm) # angular frequency   
+        A0 = np.sqrt(peak_intensity/1e15 * 0.02849451308 / w0**2) # amplitude
+        tau = np.pi*FWHM/(4*np.arccos(2**(-1/(2*envelope_N)))) # duration
+        self._pulses.append((w0, A0, CEP, tau, envelope_N, t0))
+
+    def get_ponderomotive_energy(self) -> float:
+        """Calculate ponderomotive energy.
+
+        Returns:
+            Ponderomotive energy in atomic units
+        """
+        if not self._pulses:
             return 0.0
         Up=0.0
         Up = max(self.Vector_potential(self.get_tgrid()))**2/4
         return Up
-    def get_initial_KE_energy(self, Ip):
-        if self.__number_of_pulses <= 0:
+
+    def get_initial_KE_energy(self, Ip: float) -> float:
+        """Calculate initial kinetic energy.
+
+        Args:
+            Ip: Ionization potential in atomic units
+
+        Returns:
+            Initial kinetic energy in atomic units
+        """
+        if not self._pulses:
             return 0.0
         initKE=[]
-        for i in range(self.__number_of_pulses):
-            nPhoton=int(Ip / (self.__omega0_list[i] ))+1
-            initKE.append(nPhoton* self.__omega0_list[i] - Ip)
+        for i in range(len(self._pulses)):
+            nPhoton=int(Ip / (self._pulses[i][0] ))+1
+            initKE.append(nPhoton* self._pulses[i][0] - Ip)
         return np.mean(initKE)
-    def get_total_energy(self, Ip):
+
+    def get_total_energy(self, Ip: float) -> float:
+        """Calculate total energy.
+
+        Args:
+            Ip: Ionization potential in atomic units
+
+        Returns:
+            Total energy in atomic units
+        """
         return self.get_initial_KE_energy(Ip) + self.get_ponderomotive_energy()
-    def get_time_interval(self):
-        if self.__number_of_pulses <= 0:
+
+    def get_time_interval(self) -> Tuple[float, float]:
+        """Get time interval containing the pulse.
+
+        Returns:
+            Tuple of (start_time, end_time) in atomic units
+        """
+        if not self._pulses:
             return((None, None))
-        t_min = self.__t0_list[0] - self.__tau_list[0]
-        t_max = self.__t0_list[0] + self.__tau_list[0]
-        for i in range(1, self.__number_of_pulses):
-            t_min = min(t_min, self.__t0_list[i] - self.__tau_list[i])
-            t_max = max(t_max, self.__t0_list[i] + self.__tau_list[i])
+        t_min = self._pulses[0][5] - self._pulses[0][3]
+        t_max = self._pulses[0][5] + self._pulses[0][3]
+        for i in range(1, len(self._pulses)):
+            t_min = min(t_min, self._pulses[i][5] - self._pulses[i][3])
+            t_max = max(t_max, self._pulses[i][5] + self._pulses[i][3])
         return (t_min, t_max)
     
     def get_tgrid(self, npoint=1000):
@@ -466,15 +554,9 @@ class LaserField:
         return np.arange(t_min, t_max+dt, dt)
     
     def reset(self, cache_results=True):
-        self.__number_of_pulses = 0
-        self.__omega0_list = []
-        self.__A0_list = []
-        self.__CEP_list = []
-        self.__FWHM_list = []
-        self.__t0_list = []
-        self.__envelope_N_list = []
-        self.__tau_list = []
-        self.__cache_results = cache_results
+        self._pulses = []
+        self._cache = {}
+        self.cache_results = cache_results
         self.__cached_t_for_A = None
         self.__cached_A = None
         self.__cached_t_for_E = None
@@ -486,139 +568,117 @@ class LaserField:
         self.__cached_t_for_int_E2 = None
         self.__cached_int_E2 = None
 
-
     def Vector_potential(self, t):
         t = np.asarray(t)
-        if self.__cache_results == True:
+        if self.cache_results == True:
             if self.__cached_t_for_A is None or not(np.array_equal(t, self.__cached_t_for_A)):
                 self.__cached_t_for_A = t.copy()
             elif not(self.__cached_A is None):
                 return self.__cached_A
-        # print("LaserField.Vector_potential: calculating from scratch:", ) # DEBUGGING
+        
         Field = np.zeros(t.size)
-        if self.__number_of_pulses <= 0:
+        if not self._pulses:
             return Field
-        for i in range(self.__number_of_pulses):
-            w0 = self.__omega0_list[i]
-            A0 = self.__A0_list[i]
+            
+        for w0, A0, cep, tau, N, t0 in self._pulses:
             if A0 == 0:
                 continue
-            tau = self.__tau_list[i]
-            N = self.__envelope_N_list[i]
-            tt = t - self.__t0_list[i]
-            cep = self.__CEP_list[i]
-            Field += np.where(np.abs(tt) < tau, cosN_vector_potential(tt, A0, w0, tau, cep, N), 0)
-        if self.__cache_results == True:
+            Field += _compute_vector_potential_core(t, w0, A0, cep, tau, N, t0)
+            
+        if self.cache_results == True:
             self.__cached_A = Field.copy()
         return Field
 
     def Electric_Field(self, t):
         t = np.asarray(t)
-        if self.__cache_results == True:
+        if self.cache_results == True:
             if self.__cached_t_for_E is None or not(np.array_equal(t, self.__cached_t_for_E)):
                 self.__cached_t_for_E = t.copy()
             elif not(self.__cached_E is None):
                 return self.__cached_E
+                
         Field = np.zeros(t.size)
-        if self.__number_of_pulses <= 0:
+        if not self._pulses:
             return Field
-        for i in range(self.__number_of_pulses):
-            w0 = self.__omega0_list[i]
-            A0 = self.__A0_list[i]
+            
+        for w0, A0, cep, tau, N, t0 in self._pulses:
             if A0 == 0:
                 continue
-            tau = self.__tau_list[i]
-            N = self.__envelope_N_list[i]
-            tt = t - self.__t0_list[i]
-            cep = self.__CEP_list[i]
-            Field += np.where(np.abs(tt) < tau, cosN_electric_field(tt, A0, w0, tau, cep, N), 0)
-        if self.__cache_results == True:
+            Field += _compute_electric_field_core(t, w0, A0, cep, tau, N, t0)
+            
+        if self.cache_results == True:
             self.__cached_E = Field.copy()
         return Field
 
     def int_A(self, t):
-        " calculate the cumulative integral of A(t) "
         t = np.asarray(t)
-        if self.__cache_results == True:
+        if self.cache_results == True:
             if self.__cached_t_for_int_A is None or not(np.array_equal(t, self.__cached_t_for_int_A)):
                 self.__cached_t_for_int_A = t.copy()
             elif not(self.__cached_int_A is None):
                 return self.__cached_int_A
+                
         result = np.zeros(t.size)
-        # print("LaserField.int_A: calculating from scratch") # DEBUGGING
-        if self.__number_of_pulses <= 0:
+        if not self._pulses:
             return result
-        for i in range(self.__number_of_pulses):
-            w0 = self.__omega0_list[i]
-            A0 = self.__A0_list[i]
+            
+        for w0, A0, cep, tau, N, t0 in self._pulses:
             if A0 == 0:
                 continue
-            tau = self.__tau_list[i]
-            assert(self.__envelope_N_list[i] == 8)
-            tt = t - self.__t0_list[i]
-            cep = self.__CEP_list[i]
-            result += np.where(np.abs(tt) < tau, cos8_int_A(tt, A0, w0, tau, cep), 0)
-            result[tt >= tau] += cos8_int_A(tau, A0, w0, tau, cep)
-        if self.__cache_results == True:
+            assert(N == 8)
+            result += _compute_int_A_core(t, w0, A0, cep, tau, N, t0)
+            
+        if self.cache_results == True:
             self.__cached_int_A = result.copy()
         return result
-    
+
     def int_A2(self, t):
-        " calculate the cumulative integral of A^2(t) "
         t = np.asarray(t)
-        if self.__cache_results == True:
+        if self.cache_results == True:
             if self.__cached_t_for_int_A2 is None or not(np.array_equal(t, self.__cached_t_for_int_A2)):
                 self.__cached_t_for_int_A2 = t.copy()
             elif not(self.__cached_int_A2 is None):
                 return self.__cached_int_A2
+                
         result = np.zeros(t.size)
-        # print("LaserField.int_A2: calculating from scratch") # DEBUGGING
-        if self.__number_of_pulses <= 0:
+        if not self._pulses:
             return result
-        for i in range(self.__number_of_pulses):
-            w0 = self.__omega0_list[i]
-            A0 = self.__A0_list[i]
+            
+        for w0, A0, cep, tau, N, t0 in self._pulses:
             if A0 == 0:
                 continue
-            tau = self.__tau_list[i]
-            assert(self.__envelope_N_list[i] == 8)
-            tt = t - self.__t0_list[i]
-            cep = self.__CEP_list[i]
-            result += np.where(np.abs(tt) < tau, cos8_int_A2(tt, A0, w0, tau, cep), 0)
-            result[tt >= tau] += cos8_int_A2(tau, A0, w0, tau, cep)
-        if self.__cache_results == True:
+            assert(N == 8)
+            result += _compute_int_A2_core(t, w0, A0, cep, tau, N, t0)
+            
+        if self.cache_results == True:
             self.__cached_int_A2 = result.copy()
         return result
-    
-    def int_E2(self, t) :
-        " calculate the cumulative integral of E^2(t) "
+
+    def int_E2(self, t):
         t = np.asarray(t)
-        if self.__cache_results == True:
+        if self.cache_results == True:
             if self.__cached_t_for_int_E2 is None or not(np.array_equal(t, self.__cached_t_for_int_E2)):
                 self.__cached_t_for_int_E2 = t.copy()
             elif not(self.__cached_int_E2 is None):
                 return self.__cached_int_E2
+                
         result = np.zeros(t.size)
-        # print("LaserField.int_E2: calculating from scratch") # DEBUGGING
-        if self.__number_of_pulses <= 0:
+        if not self._pulses:
             return result
-        for i in range(self.__number_of_pulses):
-            w0 = self.__omega0_list[i]
-            A0 = self.__A0_list[i]
+            
+        for w0, A0, cep, tau, N, t0 in self._pulses:
             if A0 == 0:
                 continue
-            tau = self.__tau_list[i]
-            assert(self.__envelope_N_list[i] == 8)
-            tt = t - self.__t0_list[i]
-            cep = self.__CEP_list[i]
-            result += np.where(np.abs(tt) < tau, cos8_int_E2(tt, A0, w0, tau, cep), 0)
-            result[tt >= tau] += cos8_int_E2(tau, A0, w0, tau, cep)
-        if self.__cache_results == True:
+            assert(N == 8)
+            result += _compute_int_E2_core(t, w0, A0, cep, tau, N, t0)
+            
+        if self.cache_results == True:
             self.__cached_int_E2 = result.copy()
         return result
+
     def w0(self):
-        return self.__omega0_list
-    
+        return [w0 for w0, _, _, _, _, _ in self._pulses]
+
 @njit()
 def meshgrid(x, y):
     xx = np.empty(shape=(x.size, y.size), dtype=x.dtype)
@@ -675,3 +735,71 @@ def ret_pulse_from_pandas_table(data):
         return pulses
     else:
         raise ValueError("The dataframe does not contain the required columns. Try modifying dataFrame or ret_pulse_from_pandas_table function to correctly inherit pulse duration")
+
+@njit(fastmath=True, cache=True)
+def _compute_vector_potential_core(t: np.ndarray, w0: float, A0: float, cep: float, tau: float, N: int, t0: float) -> np.ndarray:
+    """Numba-optimized core computation for vector potential."""
+    tt = t - t0
+    mask = np.abs(tt) < tau
+    result = np.zeros_like(t, dtype=np.float64)
+    
+    for i in range(len(t)):
+        if mask[i]:
+            result[i] = cosN_vector_potential(tt[i], A0, w0, tau, cep, N)
+    
+    return result
+
+@njit(fastmath=True, cache=True)
+def _compute_electric_field_core(t: np.ndarray, w0: float, A0: float, cep: float, tau: float, N: int, t0: float) -> np.ndarray:
+    """Numba-optimized core computation for electric field."""
+    tt = t - t0
+    mask = np.abs(tt) < tau
+    result = np.zeros_like(t, dtype=np.float64)
+    
+    for i in range(len(t)):
+        if mask[i]:
+            result[i] = cosN_electric_field(tt[i], A0, w0, tau, cep, N)
+    
+    return result
+
+@njit(fastmath=True, cache=True)
+def _compute_int_A_core(t: np.ndarray, w0: float, A0: float, cep: float, tau: float, N: int, t0: float) -> np.ndarray:
+    """Numba-optimized core computation for integrated vector potential."""
+    tt = t - t0
+    result = np.zeros_like(t, dtype=np.float64)
+    
+    for i in range(len(t)):
+        if abs(tt[i]) < tau:
+            result[i] = cos8_int_A(tt[i], A0, w0, tau, cep)
+        elif tt[i] >= tau:
+            result[i] = cos8_int_A(tau, A0, w0, tau, cep)
+    
+    return result
+
+@njit(fastmath=True, cache=True)
+def _compute_int_A2_core(t: np.ndarray, w0: float, A0: float, cep: float, tau: float, N: int, t0: float) -> np.ndarray:
+    """Numba-optimized core computation for integrated squared vector potential."""
+    tt = t - t0
+    result = np.zeros_like(t, dtype=np.float64)
+    
+    for i in range(len(t)):
+        if abs(tt[i]) < tau:
+            result[i] = cos8_int_A2(tt[i], A0, w0, tau, cep)
+        elif tt[i] >= tau:
+            result[i] = cos8_int_A2(tau, A0, w0, tau, cep)
+    
+    return result
+
+@njit(fastmath=True, cache=True)
+def _compute_int_E2_core(t: np.ndarray, w0: float, A0: float, cep: float, tau: float, N: int, t0: float) -> np.ndarray:
+    """Numba-optimized core computation for integrated squared electric field."""
+    tt = t - t0
+    result = np.zeros_like(t, dtype=np.float64)
+    
+    for i in range(len(t)):
+        if abs(tt[i]) < tau:
+            result[i] = cos8_int_E2(tt[i], A0, w0, tau, cep)
+        elif tt[i] >= tau:
+            result[i] = cos8_int_E2(tau, A0, w0, tau, cep)
+    
+    return result

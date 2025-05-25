@@ -1,10 +1,48 @@
-from .field_functions import create_pulse
-from .parameters import get_medium_parameters, medium_parameters
-from . import kernels
+"""GASFIR: General Approximator for Strong Field Ionization Rates.
 
-# GASFIR package initialization
+This package provides tools for calculating ionization rates and probabilities
+in atoms and molecules under strong laser fields.
 
-__all__ = ["IonProb", "IonRate", "QSProb", "QSRate", "QSfield", "create_pulse", "get_medium_parameters"]
+The package implements three different methods:
+1. GASFIR (Gaussian Smoothed Field Ionization Rates)
+2. Exact SFA (Strong Field Approximation)
+3. QS (Quasi-Static)
+
+Example:
+    >>> from gasfir import LaserField
+    >>> from gasfir.kernels import IonRate, IonProb
+    >>> laser = LaserField()
+    >>> laser.add_pulse(800, 1e14, 0, 30)  # 800nm, 1e14 W/cm2, CEP=0, 30fs
+    >>> params = {'E_g': 0.5, 'tau': 1.0, ...}
+    >>> prob = IonProb(laser, params)
+"""
+
+__version__ = "0.1.0"
+
+from .field_functions import (
+    AtomicUnits,
+    LaserField,
+    create_pulse,
+    fwhmOC_to_fwhmAU,
+)
+
+from .kernels import (
+    IonRate,
+    IonProb,
+    QSRate,
+    QSProb,
+)
+
+__all__ = [
+    "AtomicUnits",
+    "LaserField",
+    "create_pulse",
+    "fwhmOC_to_fwhmAU",
+    "IonRate",
+    "IonProb", 
+    "QSRate",
+    "QSProb",
+]
 
 
 def IonProb(medium_name=None, laser_field=None, *args, **kwargs): 

@@ -15,9 +15,36 @@ from .field_functions import find_zero_crossings, find_extrema_positions, create
 from .field_functions import integrate_oscillating_function_jit as IOF
 from numba import njit, typed, types, prange
 import json
-# from numba.core import types
-# from numba.typed import Dict
+from typing import Dict, List, Optional, Tuple, Union
+import numpy.typing as npt
+from ._parameter_store import get_parameters, _write_parameters
 
+"""Kernel functions for computing ionization rates and probabilities.
+
+This module provides functions to compute ionization rates and probabilities using
+different kernel methods. The kernels are used to model the ionization process in
+atoms and molecules under strong laser fields.
+
+The module implements three different methods:
+1. GASFIR (General Approximator for Strong Field Ionization Rates)
+2. Exact SFA (Strong Field Approximation)
+3. QS (Quasi-Static)
+
+Parameters can be obtained either by using pre-defined values for common gases
+through get_parameters() or by specifying custom values.
+
+Typical usage example:
+    laser = LaserField()
+    laser.add_pulse(800, 1e14, 0, 30)
+    
+    # Using pre-defined parameters
+    params = get_parameters("Hydrogen")
+    rates = IonRate(t_grid, laser, params)
+    
+    # Using custom parameters
+    custom_params = {'E_g': 0.5, 'tau': 1.0, ...}
+    rates = IonRate(t_grid, laser, custom_params)
+"""
 
 ########################
 
@@ -26,55 +53,83 @@ import json
 
 
 @njit(fastmath=False, cache=True)
-def Kernel_f_term(EFp, EFm, term0, term1, term2, Ti, params):
-    """ return the pre-exponential factor of the kernel for a given laser field computed with provided parameters using a jit optimized implementation
+def Kernel_f_term(
+    EFp: float,
+    EFm: float,
+    term0: complex,
+    term1: float,
+    term2: float,
+    Ti: float,
+    params: Dict[str, float]
+) -> complex:
+    """Compute the pre-exponential factor of the kernel.
+
     Args:
-        EFp (float64): Electric field at t+Ti
-        EFm (float64): Electric field at t-Ti
-        term0 (float64): 1/(T+1j*tau)
-        term1 (float64): xi1=(A(t+Ti)-A(t-Ti))**2/4
-        term2 (float64): xi2=(A(t+Ti)/2 + A(t-Ti)/2-A_bar)**2
-        Ti (float64): time before and after moment of ionization
-        params: dictionary containing the parameters for the kernel
-        t0 (float64): Normalization factor
-        tau: (float64): time constant related to smearing of Gaussian
-        t1 (float64): multiplier of xi1**2 in the numerator
-        t2 (float64): multiplier of xi2**2 in the numerator
-        t3 (float64): power of the denominator related to long ranged Coulomb effects
-        t4 (float64): power of the xi1 term in the numerator
-        t5 (float64): power of the xi2 term in the numerator
-        """
-    t0,t1,t2=params['t0'],params['t1'],params['t2']
-    t3=params['t3']
-    t4=params['t4']
-    t5=params['t5']
-    tau=params['tau']
-    return (1j*np.pi)**1.5*t0*EFp*EFm*term0**(2.5+t3)*(2-4*t1*(term1/term0)**t4-4*t2*(term2*term0*Ti**2)**t5)
+        EFp: Electric field at t+Ti
+        EFm: Electric field at t-Ti
+        term0: Complex term = 1j/(T+1j*tau)
+        term1: xi1=(A(t+Ti)-A(t-Ti))**2/4
+        term2: xi2=(A(t+Ti)/2 + A(t-Ti)/2-A_bar)**2
+        Ti: Time before and after moment of ionization
+        params: Dictionary containing the kernel parameters:
+            t0: Normalization factor
+            tau: Time constant related to smearing of Gaussian
+            t1: Multiplier of xi1**2 in numerator
+            t2: Multiplier of xi2**2 in numerator
+            t3: Power of denominator (Coulomb effects)
+            t4: Power of xi1 term in numerator
+            t5: Power of xi2 term in numerator
+
+    Returns:
+        Complex value representing the pre-exponential factor
+    """
+    t0 = params['t0']
+    t1 = params['t1']
+    t2 = params['t2']
+    t3 = params['t3']
+    t4 = params['t4']
+    t5 = params['t5']
+    tau = params['tau']
+    
+    return (1j*np.pi)**1.5 * t0 * EFp * EFm * term0**(2.5+t3) * (
+        2 - 4*t1*(term1/term0)**t4 - 4*t2*(term2*term0*Ti**2)**t5
+    )
     
 
 @njit(fastmath=False, cache=True)
-def Kernel_phase_term(term0,term1, term2, DelAbar, DelA2bar, E2diff, Ti, params):
-    """ return the complex argument of the exponential function of the kernel for a given laser field computed with provided parameters using a jit optimized implementation
+def Kernel_phase_term(
+    term0: complex,
+    term1: float,
+    term2: float,
+    DelAbar: float,
+    DelA2bar: float,
+    E2diff: float,
+    Ti: float,
+    params: Dict[str, float]
+) -> complex:
+    """Compute the complex argument of the exponential function of the kernel.
+
     Args:
-        term0 (float64): 1/(T+1j*tau)
-        term1 (float64): xi1=(A(t+Ti)-A(t-Ti))**2/4
-        term2 (float64): xi2=(A(t+Ti)/2 + A(t-Ti)/2-A_bar)**2
-        DelAbar (float64): (A(t+Ti)-A(t-Ti))/2
-        DelA2bar (float64): (A(t+Ti)**2-A(t-Ti)**2)/4
-        E2diff (float64): E^2(t+Ti)-E^2(t-Ti)
-        Ti (float64): time before and after moment of ionization
-        params: dictionary containing the parameters for the kernel
-        tau: (float64): time constant related to smearing of Gaussian
-        E_g (float64): band gap or the Ionization potential, may be tunable
-        αPol (float64): Polarization computed analytically to account for stark shift- not necessary
-        e1 (float64): exponential factor responsible for decay wrt term1
-        e2 (float64): exponential factor responsible for decay wrt term2
+        term0: Complex term = 1j/(T+1j*tau)
+        term1: xi1=(A(t+Ti)-A(t-Ti))**2/4
+        term2: xi2=(A(t+Ti)/2 + A(t-Ti)/2-A_bar)**2
+        DelAbar: (A(t+Ti)-A(t-Ti))/2
+        DelA2bar: (A(t+Ti)**2-A(t-Ti)**2)/4
+        E2diff: E^2(t+Ti)-E^2(t-Ti)
+        Ti: Time before and after moment of ionization
+        params: Dictionary containing the kernel parameters:
+            E_g: Band gap or ionization potential
+            αPol: Polarization for Stark shift
+            tau: Time constant for Gaussian smearing
+            e1: Exponential decay factor for term1
+            e2: Exponential decay factor for term2
+
     Returns:
-        float64: the complex argument of the exponential function
+        Complex value representing the phase term
     """
     E_g = params['E_g']
     αPol = params['αPol']
-    tau=params['tau']
+    tau = params['tau']
     e1 = params['e1']
     e2 = params['e2']
     
@@ -227,22 +282,37 @@ def Kernel_jit(t_grid, T_grid, laser_field, param_dict, kernel_type="GASFIR"):
         return None, None
     return f0, phase0
 
-def IonRate(t_grid, laser_field, param_dict, dT=0.25, kernel_type="GASFIR", ret_tgrid=False):
-    """ return the ionization rate for a define pulse computed with provided parameters 
+def IonRate(
+    t_grid: npt.NDArray[np.float64],
+    laser_field: 'LaserField',
+    param_dict: Dict[str, float],
+    dT: float = 0.25,
+    kernel_type: str = "GASFIR",
+    ret_tgrid: bool = False
+) -> Union[npt.NDArray[np.float64], Tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]]:
+    """Compute ionization rates for a defined pulse.
+
     Args:
-        t_grid (np.ndarray): the grid of moment of ionization   
-        laser_field: an object of LaserField
-        param_dict:dictionnary containing the following keys:-
+        t_grid: Time grid for ionization moments
+        laser_field: LaserField object defining the pulse
+        param_dict: Dictionary containing kernel parameters
+        dT: Time step for integration (default: 0.25)
+        kernel_type: Type of kernel to use ("GASFIR" or "exact_SFA")
+        ret_tgrid: Whether to return the time grid (default: False)
 
     Returns:
-        np.ndarray, shape=(t_grid.size): the ionization rates for given time grid
+        If ret_tgrid is False:
+            Array of ionization rates at each time point
+        If ret_tgrid is True:
+            Tuple of (time grid, ionization rates)
+
     Notes:
-        if t_grid is None, the function will get the time grid from the laser field spaced dt=1
-        if t_grid is a string from pandas data, it will be converted to a numpy array
-        if t_grid is a list, it will be converted to a numpy array
-        if t_grid is a numpy array, it will be used as is
-        if the provided grid is such that np.diff(t_grid)%dT!=0, the function will create a new grid with the same start and end points as t_grid but spaced by dT and the rate for provided grid will be interpolated. This is necessary to ensure that all functons can be correctly precomputed at nodes of t+/-T"""
-    
+        The function handles various input formats for t_grid:
+        - None: Uses laser field's default time grid
+        - pandas Series: Converts to numpy array
+        - list: Converts to numpy array
+        - numpy array: Used as is
+    """
     t_min, t_max = laser_field.get_time_interval()
     tau_injection=max(abs(t_min), abs(t_max))
     T_grid=np.arange(0, tau_injection+dT, dT, dtype=np.float64)
@@ -341,23 +411,32 @@ def QSProb(laser_field, param_dict, dt=2):
     tmp = QSRate(t_grid, laser_field, param_dict)
     return np.double(simpson(tmp, x=t_grid, axis=-1))
 
-def IonProb(laser_field, param_dict, dt=2., dT=0.25, filterTreshold=0.0, kernel_type="GASFIR", ret_Rate=False):
-    """ return the ionization probability for the defined pulse computed with provided parameters 
-    Note: by default this function filters out the t_grid such that |E(t_grid)|>=1% of max(E(t_grid)) 
+def IonProb(
+    laser_field: 'LaserField',
+    param_dict: Dict[str, float],
+    dt: float = 2.0,
+    dT: float = 0.25,
+    filterTreshold: float = 0.0,
+    kernel_type: str = "GASFIR",
+    ret_Rate: bool = False
+) -> Union[float, Tuple[float, npt.NDArray[np.float64]]]:
+    """Compute ionization probability for a defined pulse.
+
     Args:
-        laser_field: an object of LaserField
-        param_dict:dictionnary  of reetrieved parameters from the gasfir package
-        dt (float64): time steps at which ion. rate is computed
-        dT (float64): time steps at which kernel is computed to integrate over the for the rates
-        filterTreshold (float64): threshold to filter out the t_grid such that |E(t_grid)|>=1% of max(E(t_grid)) # use ONLY if necessary
-        kernel_type (str): type of kernel to be used, either "exact_SFA" or "GASFIR"
+        laser_field: LaserField object defining the pulse
+        param_dict: Dictionary containing kernel parameters
+        dt: Time step for rate calculation (default: 2.0)
+        dT: Time step for kernel integration (default: 0.25)
+        filterTreshold: Threshold for filtering rates (default: 0.0)
+        kernel_type: Type of kernel to use ("GASFIR" or "exact_SFA")
+        ret_Rate: Whether to return rates array (default: False)
+
     Returns:
-    if ret_Rate is False:
-        float64: the ionization probability for given pulse
-    if ret_Rate is True:
-        tuple: (float64, tuple): the ionization probability for given pulse, (t_grid, rate)
+        If ret_Rate is False:
+            Total ionization probability
+        If ret_Rate is True:
+            Tuple of (probability, (t_grid, rates array))
     """
-        
     t_min, t_max = laser_field.get_time_interval()
     tau_injection=int(max(abs(t_min), abs(t_max)))+1
     if np.any(np.array(laser_field.get_central_wavelength())<140):

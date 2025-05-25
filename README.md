@@ -1,112 +1,192 @@
-# GASFIR: Ionization Rate Retrieval Tool
+# GASFIR: General Approximator for Strong Field Ionization Rates
 
-GasFIR is a Python-based tool designed to retrieve ionization rates from probabilities. It provides a framework for calculating ionization probabilities and rates based on user-defined electric fields. Once the ionization parameters are retrieved, they are saved and packaged into a pip-installable Python package, allowing users to easily compute ionization rates without needing to recompute the underlying parameters.
+GASFIR is a Python package for calculating ionization rates and probabilities in atoms and molecules under strong laser fields. It implements three different methods:
+
+1. GASFIR (General Approximator for Strong Field Ionization Rates)
+2. Exact SFA (Strong Field Approximation)
+3. QS (Quasi-Static)
 
 ## Features
 
-- **Ionization Rate Retrieval**:
-  - Retrieve ionization rates directly from probabilities.
-  - Save retrieved parameters for reuse in a pip package.
-
-- **Electric Field Input**:
-  - Accept user-defined electric fields as input for ionization calculations.
-  - Compute ionization probabilities and rates based on the provided fields.
-
-- **Precomputed Parameters**:
-  - Access ionization rates directly from the pip package using retrieved parameters.
-
-- **User-Friendly API**:
-  - Functions like `IonProb`, `IonRate`, `QSProb`, and `QSRate` allow users to compute ionization probabilities and rates with minimal setup.
+- Calculate ionization rates and probabilities for arbitrary laser pulses
+- Pre-defined parameters for common atomic, molecular gases and solids 
+- Support for multiple pulse configurations
+- Efficient computation using Numba JIT compilation
+- Caching of intermediate results for better performance
+- Comprehensive API for laser field manipulation
+- Unit conversions between SI and atomic units
 
 ## Installation
 
-1. Clone the repository:
-   ```bash
-   git clone https://gitlab.mpcdf.mpg.de/gaf/gasfir.git
-   cd gasfir
+```bash
+pip install gasfir
+```
 
-## Usage
-1. Example: Computing Ionization Rates
-    ```python
-    # Create a laser pulse
-    laser_field = create_pulse(
-        wavel=600,  # Wavelength in nm
-        intens=1e14,  # Intensity in W/cm^2
-        fwhmCyc=2,  # Full-width at half-maximum in optical cycles
-        cep=0  # Carrier-envelope phase
-    )
+## Quick Start
 
-    # Compute the ionization rate for hydrogen gas
-    gas_name = "H"
-    rate = IonRate(laser_field, gas_name)
-    print(f"Ionization Rate: {rate}") 
+```python
+import numpy as np
+from gasfir import LaserField
+from gasfir.kernels import IonRate, IonProb, get_parameters
 
-2. Example: Computing Ionization Probabilities
-    ```python
-    from gasfir import IonProb
+# Create a laser pulse
+laser = LaserField()
+laser.add_pulse(
+    central_wavelength=800,  # nm
+    peak_intensity=1e14,     # W/cm^2
+    CEP=0,                   # rad
+    FWHM=30,                 # fs
+    envelope_N=8             # cos^N envelope
+)
 
-    # Use the same laser field as above
-    probability = IonProb(laser_field, gas_name)
-    print(f"Ionization Probability: {probability}")'''
+# Method 1: Use pre-defined parameters for a specific medium
+params = get_parameters("Hydrogen")  # or "Helium", "Neon", etc.
 
+# Method 2: Define custom parameters
+custom_params = {
+    'E_g': 0.5,      # Ionization potential (a.u.)
+    'tau': 1.0,      # Time constant for Gaussian smearing
+    't0': 1.0,       # Normalization factor
+    't1': 0.1,       # xi1 term multiplier
+    't2': 0.1,       # xi2 term multiplier
+    't3': 0.5,       # Denominator power
+    't4': 1.0,       # xi1 power
+    't5': 1.0,       # xi2 power
+    'αPol': 0.0,     # Polarizability
+    'e1': 1.0,       # Exponential decay for term1
+    'e2': 1.0        # Exponential decay for term2
+}
+
+# Calculate ionization probability
+prob = IonProb(laser, params)
+print(f"Ionization probability: {prob:.2e}")
+
+# Calculate ionization rates
+t = np.linspace(-100, 100, 1000)  # Time grid in atomic units
+rates = IonRate(t, laser, params)
+```
 
 ## API Reference
-### `IonProb(medium_name=None, laser_field=None)`
-- **Description**: Computes the ionization probability for a given gas and laser field. If no parameters are provided, the function prompts the user for input.
-- **Parameters**:
-  - `laser_field`: A laser field object created using `create_pulse`. If not provided, the function prompts the user to create a laser pulse.
-  - `gas_name` (str): The name of the gas (e.g., `"H"` for hydrogen). If not provided, the function prompts the user for the medium's name from a list of available mediums
-- **Returns**: A float representing the ionization probability.
 
----
+### LaserField Class
 
-### `IonRate(medium_name=None, laser_field=None, t_grid=None)`
-- **Description**: Computes the ionization rate for a given gas and laser field. If no parameters are provided, the function prompts the user for input.
-- **Parameters**:
-  - `laser_field`: A laser field object created using `create_pulse`. If not provided, the function prompts the user to create a laser pulse.
-  - `gas_name` (str): The name of the gas (e.g., `"H"` for hydrogen). If not provided, the function prompts the user for the medium's name from a list of available mediums.
-  - `t_grid` (float): Time grid in atomic units. If not provided, it returns a tuple with `t_grid` and `rate`; else, it returns just the `rate`.
-- **Returns**: A float representing the ionization rate or a tuple with `t_grid` and `rate`.
+The main class for defining laser pulses and calculating their properties.
 
----
+```python
+class LaserField:
+    def __init__(self, cache_results=True):
+        """Initialize laser field with optional caching."""
+        
+    def add_pulse(self, central_wavelength, peak_intensity, CEP, FWHM, 
+                 envelope_N=8, t0=0.0):
+        """Add a new pulse to the field.
+        
+        Args:
+            central_wavelength: Central wavelength in nm
+            peak_intensity: Peak intensity in W/cm^2
+            CEP: Carrier-envelope phase in radians
+            FWHM: Full width at half maximum in fs
+            envelope_N: Power of cosine envelope (default: 8)
+            t0: Time offset (default: 0.0)
+        """
+        
+    def Vector_potential(self, t):
+        """Calculate vector potential at given time(s)."""
+        
+    def Electric_Field(self, t):
+        """Calculate electric field at given time(s)."""
+```
 
-### `QSProb(medium_name=None, laser_field=None)`
-- **Description**: Computes the quasi-static ionization probability for a given gas and laser field. If no parameters are provided, the function prompts the user for input.
-- **Parameters**:
-  - `laser_field`: A laser field object created using `create_pulse`. If not provided, the function prompts the user to create a laser pulse.
-  - `gas_name` (str): The name of the gas (e.g., `"H"` for hydrogen). If not provided, the function prompts the user for the medium's name from a list of available mediums
-- **Returns**: A float representing the quasi-static ionization probability.
+### Kernel Functions
 
----
+```python
+def IonRate(t_grid, laser_field, param_dict, dT=0.25, 
+           kernel_type="GASFIR", ret_tgrid=False):
+    """Calculate ionization rates.
+    
+    Args:
+        t_grid: Time grid for ionization moments
+        laser_field: LaserField object
+        param_dict: Dictionary of kernel parameters
+        dT: Time step for integration
+        kernel_type: "GASFIR" or "exact_SFA"
+        ret_tgrid: Whether to return time grid
+    
+    Returns:
+        Array of ionization rates
+    """
 
-### `QSRate(medium_name=None, laser_field=None)`
-- **Description**: Computes the quasi-static ionization rate for a given gas and laser field. If no parameters are provided, the function prompts the user for input.
-- **Parameters**:
-  - `laser_field`: A laser field object created using `create_pulse`. If not provided, the function prompts the user to create a laser pulse.
-  - `gas_name` (str): The name of the gas (e.g., `"H"` for hydrogen). If not provided, the function prompts the user for the medium's name from a list of available mediums
-- **Returns**: A float representing the quasi-static ionization rate.
+def IonProb(laser_field, param_dict, dt=2.0, dT=0.25,
+           filterTreshold=0.0, kernel_type="GASFIR", ret_Rate=False):
+    """Calculate total ionization probability.
+    
+    Args:
+        laser_field: LaserField object
+        param_dict: Dictionary of kernel parameters
+        dt: Time step for rate calculation
+        dT: Time step for kernel integration
+        filterTreshold: Threshold for filtering rates
+        kernel_type: "GASFIR" or "exact_SFA"
+        ret_Rate: Whether to return rates array
+    
+    Returns:
+        Total ionization probability
+    """
+```
 
----
+## Parameter Dictionary
 
-### `create_pulse(wavel, intens, fwhmCyc, cep)`
-- **Description**: Creates a laser pulse object to be used as input for ionization calculations.
-- **Parameters**:
-  - `wavel` (float): Wavelength of the laser in nm.
-  - `intens` (float): Intensity of the laser in W/cm².
-  - `fwhmCyc` (float): Full-width at half-maximum in optical cycles.
-  - `cep` (float): Carrier-envelope phase.
-- **Returns**: A laser field object.    
+The parameters can be obtained in two ways:
 
-## Testing
-1. Run the test suite:
-   ```bash
-   pytest tests/
-   ```
+1. Using pre-defined parameters for common gases:
+```python
+params = get_parameters("Hydrogen")  # or "Helium", "Neon", etc.
+```
+
+2. Defining custom parameters:
+
+| Parameter | Description | Typical Value |
+|-----------|-------------|---------------|
+| E_g | Ionization potential (a.u.) | 0.5 |
+| tau | Time constant for Gaussian smearing | 1.0 |
+| t0 | Normalization factor | 1.0 |
+| t1 | xi1 term multiplier | 0.1 |
+| t2 | xi2 term multiplier | 0.1 |
+| t3 | Denominator power | 0.5 |
+| t4 | xi1 power | 1.0 |
+| t5 | xi2 power | 1.0 |
+| αPol | Polarizability | 0.0 |
+| e1 | Exponential decay for term1 | 1.0 |
+| e2 | Exponential decay for term2 | 1.0 |
+
+### Available Media
+
+The following media have pre-defined parameters:
+- Hydrogen
+- Helium
+- Neon
+- Argon
+- Krypton
+- Xenon
+(More can be added based on experimental data)
+
 ## Contributing
-Contributions are welcome! Please open an issue or submit a pull request for any bugs, features, or improvements.
+
+Contributions are welcome! Please feel free to submit a Pull Request.
 
 ## License
-This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
 
-## Acknowledgments
-- This project is inspired by the need for correct diabatic ionization rate calculations in high-intensity laser physics.
+This project is licensed under the MIT License - see the LICENSE file for details.
+
+## Citation
+
+If you use GASFIR in your research, please cite:
+
+```bibtex
+@article{gasfir2024,
+    author = {Agarwal, Manoram},
+    title = {GASFIR: General Approximator for Strong Field Ionization Rates},
+    year = {2024},
+    journal = {In preparation}
+}
+```
