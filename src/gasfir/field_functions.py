@@ -460,6 +460,17 @@ class LaserField:
         self._pulses = []
         self._cache = {}
         self.cache_results = cache_results
+        # Initialize cache variables
+        self._cached_t_for_A = None
+        self._cached_A = None
+        self._cached_t_for_E = None
+        self._cached_E = None
+        self._cached_t_for_int_A = None
+        self._cached_int_A = None
+        self._cached_t_for_int_A2 = None
+        self._cached_int_A2 = None
+        self._cached_t_for_int_E2 = None
+        self._cached_int_E2 = None
 
     def add_pulse(
         self,
@@ -485,6 +496,15 @@ class LaserField:
         A0 = np.sqrt(peak_intensity/1e15 * 0.02849451308 / w0**2) # amplitude
         tau = np.pi*FWHM/(4*np.arccos(2**(-1/(2*envelope_N)))) # duration
         self._pulses.append((w0, A0, CEP, tau, envelope_N, t0))
+    def get_central_wavelength(self) -> float:
+        """Get the central wavelength of the pulse.
+
+        Returns:
+            Central wavelength in nm
+        """
+        au = AtomicUnits()
+        return [2*np.pi*au.speed_of_light/(pulse[0])*au.nm for pulse in self._pulses]
+
 
     def get_ponderomotive_energy(self) -> float:
         """Calculate ponderomotive energy.
@@ -557,24 +577,24 @@ class LaserField:
         self._pulses = []
         self._cache = {}
         self.cache_results = cache_results
-        self.__cached_t_for_A = None
-        self.__cached_A = None
-        self.__cached_t_for_E = None
-        self.__cached_E = None
-        self.__cached_t_for_int_A = None
-        self.__cached_int_A = None
-        self.__cached_t_for_int_A2 = None
-        self.__cached_int_A2 = None
-        self.__cached_t_for_int_E2 = None
-        self.__cached_int_E2 = None
+        self._cached_t_for_A = None
+        self._cached_A = None
+        self._cached_t_for_E = None
+        self._cached_E = None
+        self._cached_t_for_int_A = None
+        self._cached_int_A = None
+        self._cached_t_for_int_A2 = None
+        self._cached_int_A2 = None
+        self._cached_t_for_int_E2 = None
+        self._cached_int_E2 = None
 
     def Vector_potential(self, t):
         t = np.asarray(t)
         if self.cache_results == True:
-            if self.__cached_t_for_A is None or not(np.array_equal(t, self.__cached_t_for_A)):
-                self.__cached_t_for_A = t.copy()
-            elif not(self.__cached_A is None):
-                return self.__cached_A
+            if self._cached_t_for_A is None or not(np.array_equal(t, self._cached_t_for_A)):
+                self._cached_t_for_A = t.copy()
+            elif not(self._cached_A is None):
+                return self._cached_A
         
         Field = np.zeros(t.size)
         if not self._pulses:
@@ -586,16 +606,16 @@ class LaserField:
             Field += _compute_vector_potential_core(t, w0, A0, cep, tau, N, t0)
             
         if self.cache_results == True:
-            self.__cached_A = Field.copy()
+            self._cached_A = Field.copy()
         return Field
 
     def Electric_Field(self, t):
         t = np.asarray(t)
         if self.cache_results == True:
-            if self.__cached_t_for_E is None or not(np.array_equal(t, self.__cached_t_for_E)):
-                self.__cached_t_for_E = t.copy()
-            elif not(self.__cached_E is None):
-                return self.__cached_E
+            if self._cached_t_for_E is None or not(np.array_equal(t, self._cached_t_for_E)):
+                self._cached_t_for_E = t.copy()
+            elif not(self._cached_E is None):
+                return self._cached_E
                 
         Field = np.zeros(t.size)
         if not self._pulses:
@@ -607,16 +627,16 @@ class LaserField:
             Field += _compute_electric_field_core(t, w0, A0, cep, tau, N, t0)
             
         if self.cache_results == True:
-            self.__cached_E = Field.copy()
+            self._cached_E = Field.copy()
         return Field
 
     def int_A(self, t):
         t = np.asarray(t)
         if self.cache_results == True:
-            if self.__cached_t_for_int_A is None or not(np.array_equal(t, self.__cached_t_for_int_A)):
-                self.__cached_t_for_int_A = t.copy()
-            elif not(self.__cached_int_A is None):
-                return self.__cached_int_A
+            if self._cached_t_for_int_A is None or not(np.array_equal(t, self._cached_t_for_int_A)):
+                self._cached_t_for_int_A = t.copy()
+            elif not(self._cached_int_A is None):
+                return self._cached_int_A
                 
         result = np.zeros(t.size)
         if not self._pulses:
@@ -629,16 +649,16 @@ class LaserField:
             result += _compute_int_A_core(t, w0, A0, cep, tau, N, t0)
             
         if self.cache_results == True:
-            self.__cached_int_A = result.copy()
+            self._cached_int_A = result.copy()
         return result
 
     def int_A2(self, t):
         t = np.asarray(t)
         if self.cache_results == True:
-            if self.__cached_t_for_int_A2 is None or not(np.array_equal(t, self.__cached_t_for_int_A2)):
-                self.__cached_t_for_int_A2 = t.copy()
-            elif not(self.__cached_int_A2 is None):
-                return self.__cached_int_A2
+            if self._cached_t_for_int_A2 is None or not(np.array_equal(t, self._cached_t_for_int_A2)):
+                self._cached_t_for_int_A2 = t.copy()
+            elif not(self._cached_int_A2 is None):
+                return self._cached_int_A2
                 
         result = np.zeros(t.size)
         if not self._pulses:
@@ -651,16 +671,16 @@ class LaserField:
             result += _compute_int_A2_core(t, w0, A0, cep, tau, N, t0)
             
         if self.cache_results == True:
-            self.__cached_int_A2 = result.copy()
+            self._cached_int_A2 = result.copy()
         return result
 
     def int_E2(self, t):
         t = np.asarray(t)
         if self.cache_results == True:
-            if self.__cached_t_for_int_E2 is None or not(np.array_equal(t, self.__cached_t_for_int_E2)):
-                self.__cached_t_for_int_E2 = t.copy()
-            elif not(self.__cached_int_E2 is None):
-                return self.__cached_int_E2
+            if self._cached_t_for_int_E2 is None or not(np.array_equal(t, self._cached_t_for_int_E2)):
+                self._cached_t_for_int_E2 = t.copy()
+            elif not(self._cached_int_E2 is None):
+                return self._cached_int_E2
                 
         result = np.zeros(t.size)
         if not self._pulses:
@@ -673,7 +693,7 @@ class LaserField:
             result += _compute_int_E2_core(t, w0, A0, cep, tau, N, t0)
             
         if self.cache_results == True:
-            self.__cached_int_E2 = result.copy()
+            self._cached_int_E2 = result.copy()
         return result
 
     def w0(self):
