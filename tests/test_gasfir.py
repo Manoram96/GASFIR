@@ -16,23 +16,10 @@ def setup_laser_and_params():
         fwhmCyc=2,  # Full-width at half-maximum in optical cycles
         cep=0  # Carrier-envelope phase
     )
-    
-    # Example parameters for testing
-    params = {
-        'E_g': 0.5,      # Ionization potential
-        'αPol': 0.0,     # Polarizability
-        'tau': 1.0,      # Time constant
-        'e1': 1.0,       # Exponential decay factor 1
-        'e2': 0.0,       # Exponential decay factor 2
-        't0': 1.0,       # Normalization factor
-        't1': 1.0,       # Multiplier of xi1
-        't2': 1.0,       # Multiplier of xi2
-        't3': 1.0,       # Power of denominator
-        't4': 1.0,       # Power of xi1 term
-        't5': 1.0,       # Power of xi2 term
-        'div_p': 2**-4,  # Momentum grid division
-        'div_theta': 1   # Angle grid division
-    }
+    params = get_parameters("Hydrogen_SFA")
+    params['div_p'] = 2**-4
+    params['div_theta'] = 1
+
     return laser_field, params
 
 def test_ion_prob_basic(setup_laser_and_params):
