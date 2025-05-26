@@ -13,12 +13,10 @@ from scipy.integrate import simpson
 import numpy as np
 from .field_functions import create_pulse
 from .utils import find_zero_crossings, find_extrema_positions, get_momentum_grid, meshgrid
-from .field_functions import integrate_oscillating_function_jit as IOF
+from .utils import integrate_oscillating_function_jit as IOF
 from numba import njit, typed, types, prange
-import json
 from typing import Dict, List, Optional, Tuple, Union
 import numpy.typing as npt
-from ._parameter_store import get_parameters, _write_parameters
 
 """Kernel functions for computing ionization rates and probabilities.
 
