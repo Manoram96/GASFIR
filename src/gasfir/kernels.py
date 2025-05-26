@@ -251,7 +251,7 @@ def Kernel_jit(t_grid, T_grid, laser_field, param_dict, kernel_type="GASFIR"):
     t_min, t_max = laser_field.get_time_interval()
     tau_injection=max(abs(t_min), abs(t_max))
     # print(dt, dT)
-    assert dt%dT==0, "dt should be a multiple of dT"
+    assert np.isclose(dt % dT, 0, atol=1e-8), f"dt should be approximately a multiple of dT, got dt={dt}, dT={dT}, dt%dT={dt%dT}"
     n=int(dt//dT)
     N=int(tau_injection//dT)+1
     # nmax=int(t[-1]//dT)
@@ -323,7 +323,7 @@ def IonRate(
         ret_tgrid=True
     else:
         t_grid=np.array(t_grid, dtype=np.float64)
-    if np.all(np.diff(t_grid)%dT!=0):
+    if not np.all(np.diff(t_grid)%dT==0):
         user_grid=t_grid
         t_grid = np.arange(user_grid[0], user_grid[-1]+dT*4, dT*4)
         t_grid = np.unique(t_grid)
@@ -418,7 +418,7 @@ def IonProb(
     filterTreshold: float = 0.0,
     kernel_type: str = "GASFIR",
     ret_Rate: bool = False
-) -> Union[float, Tuple[float, npt.NDArray[np.float64]]]:
+) -> Union[float, Tuple[float, Tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]]]:
     """Compute ionization probability for a defined pulse.
 
     Args:
@@ -442,9 +442,7 @@ def IonProb(
         dt=0.5
         dT=0.25
     
-    elif kernel_type=="exact_SFA":
-        dt=np.ceil(laser_field.get_central_wavelength()/400)
-    t_grid=np.arange(-tau_injection,tau_injection+dt, dt)
+    t_grid=np.arange(t_min,t_max+dt, dt)
     
     if filterTreshold > 0:
         ### filter out the t_grid such that |E(t_grid)|>=1% of max(E(t_grid)) ###

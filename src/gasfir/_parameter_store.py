@@ -14,6 +14,19 @@ _PARAMS_FILE = _PACKAGE_DIR / 'data' / 'parameters.json'
 
 # Default parameters that are always available
 _DEFAULT_PARAMETERS = {
+    'hydrogen_SFA': {
+    'E_g': 0.5,
+    'αPol': 0,
+    'tau': 3.4538586435213667,
+    'e1': 2.021418071036015,
+    'e2': 0.6307711596454734,
+    't0': 6,
+    't1': 0.5,
+    't2': 1.6256603186480567,
+    't3': 0,
+    't4': 1,
+    't5': 1,
+    },
     'Hydrogen': {
         'E_g': 0.5,      # Ionization potential (a.u.)
         'tau': 1.0,      # Time constant for Gaussian smearing
@@ -149,11 +162,12 @@ def get_parameters(medium_name: Optional[str] = None) -> Union[Dict[str, float],
     if medium_name is None:
         return list(_PARAMETERS.keys())
     
-    if medium_name not in _PARAMETERS:
-        available = list(_PARAMETERS.keys())
-        raise ValueError(f"Unknown medium: {medium_name}. Available media are: {available}")
-    
-    return _PARAMETERS[medium_name].copy()
+    # Make key lookup case-insensitive
+    for key in _PARAMETERS:
+        if key.lower() == medium_name.lower():
+            return _PARAMETERS[key].copy()
+    available = list(_PARAMETERS.keys())
+    raise ValueError(f"Unknown medium: {medium_name.lower()}. Available media are: {available}")
 
 def _write_parameters(new_parameters: Dict[str, Dict[str, float]]) -> None:
     """Add new parameters to the store and save them to disk.

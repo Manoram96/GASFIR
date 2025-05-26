@@ -8,8 +8,7 @@ and other helper functions.
 from typing import Dict, List, Optional, Tuple, Union
 import numpy as np
 import numpy.typing as npt
-from numba import njit, prange
-from .field_functions import LaserField
+from numba import njit
 
 @njit()
 def soft_window(

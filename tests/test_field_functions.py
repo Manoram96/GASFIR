@@ -34,7 +34,7 @@ class TestLaserFieldComputations(unittest.TestCase):
     
     def setUp(self):
         """Set up test fixtures."""
-        self.laser = create_pulse(800, 1e14, 3.0, 0)
+        self.laser = create_pulse(800, 1e14, 0.0, 3.0)
         self.t = np.linspace(-100, 100, 1000)
         
     def test_electric_field(self):
