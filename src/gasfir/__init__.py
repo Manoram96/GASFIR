@@ -22,6 +22,7 @@ __version__ = "0.1.0"
 from .field_functions import (
     AtomicUnits,
     LaserField,
+    PulseFitter,
     create_pulse,
     fwhmOC_to_fwhmAU,
 )
@@ -34,11 +35,19 @@ from .kernels import (
 )
 
 
-from ._parameter_store import get_parameters
+from ._parameter_store import (
+    get_parameters,
+    _save_parameters
+)
+
+from .fitting import (
+    residual_P
+)
 
 __all__ = [
     "AtomicUnits",
     "LaserField",
+    "PulseFitter",
     "create_pulse",
     "fwhmOC_to_fwhmAU",
     "IonRate",
@@ -46,6 +55,7 @@ __all__ = [
     "QSRate",
     "QSProb",
     "get_parameters",
+    "residual_P"
 ]
 
 

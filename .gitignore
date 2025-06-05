@@ -1,0 +1,38 @@
+# Node.js
+node_modules/
+npm-debug.log
+
+# Python
+__pycache__/
+src/gasfir/__pychache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.ipynb
+# Virtual environments
+env/
+venv/
+
+# Java
+*.class
+*.jar
+*.war
+*.ear
+target/
+
+# macOS
+.DS_Store
+
+# Windows
+Thumbs.db
+ehthumbs.db
+
+# Logs
+logs/
+*.log
+
+# IDEs
+.idea/
+.vscode/
+*.sublime-workspace
+*.sublime-project

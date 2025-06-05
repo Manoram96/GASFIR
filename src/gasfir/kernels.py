@@ -11,7 +11,7 @@
 
 from scipy.integrate import simpson
 import numpy as np
-from .field_functions import create_pulse
+from .field_functions import create_pulse, LaserField
 from .utils import find_zero_crossings, find_extrema_positions, get_momentum_grid, meshgrid
 from .utils import integrate_oscillating_function_jit as IOF
 from numba import njit, typed, types, prange
@@ -90,8 +90,8 @@ def Kernel_f_term(
     t5 = params['t5']
     tau = params['tau']
     
-    return (1j*np.pi)**1.5 * t0 * EFp * EFm * term0**(2.5+t3) * (
-        2 - 4*t1*(term1/term0)**t4 - 4*t2*(term2*term0*Ti**2)**t5
+    return (1j*np.pi)**1.5 * t0 * EFp * EFm * term0**(1.5+t3) * (
+        2*term0 - 4*t1*term1**t4 - 4*t2*(term2*term0**2*Ti**2)**t5
     )
     
 
@@ -249,7 +249,7 @@ def Kernel_jit(t_grid, T_grid, laser_field, param_dict, kernel_type="GASFIR"):
     dt=min(np.round(np.diff(t),4)) # rounding just to remove any numerical artifact
     dT=min(np.diff(T))#/2
     t_min, t_max = laser_field.get_time_interval()
-    tau_injection=max(abs(t_min), abs(t_max))
+    tau_injection=int(max(abs(t_min), abs(t_max)))+1
     # print(dt, dT)
     assert np.isclose(dt % dT, 0, atol=1e-8), f"dt should be approximately a multiple of dT, got dt={dt}, dT={dT}, dt%dT={dt%dT}"
     n=int(dt//dT)
@@ -313,7 +313,7 @@ def IonRate(
         - numpy array: Used as is
     """
     t_min, t_max = laser_field.get_time_interval()
-    tau_injection=max(abs(t_min), abs(t_max))
+    tau_injection=int(max(abs(t_min), abs(t_max)))+1
     T_grid=np.arange(0, tau_injection+dT, dT, dtype=np.float64)
 
     if type(t_grid) is str:
@@ -442,7 +442,7 @@ def IonProb(
         dt=0.5
         dT=0.25
     
-    t_grid=np.arange(t_min,t_max+dt, dt)
+    t_grid=np.arange(int(t_min),int(t_max)+dt, dt)
     
     if filterTreshold > 0:
         ### filter out the t_grid such that |E(t_grid)|>=1% of max(E(t_grid)) ###

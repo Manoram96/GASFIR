@@ -29,95 +29,29 @@ _DEFAULT_PARAMETERS = {
     },
     'Hydrogen': {
         'E_g': 0.5,      # Ionization potential (a.u.)
-        'tau': 1.0,      # Time constant for Gaussian smearing
-        't0': 1.0,       # Normalization factor
-        't1': 0.1,       # xi1 term multiplier
-        't2': 0.1,       # xi2 term multiplier
-        't3': 0.5,       # Denominator power
+        'tau': 26.40017944003932,      # Time constant for Gaussian smearing
+        't0': 73933.95485604955,       # Normalization factor
+        't1': 0.5,       # xi1 term multiplier
+        't2': -0.297048163524384,       # xi2 term multiplier
+        't3': 1.4011554367453924,       # Denominator power
         't4': 1.0,       # xi1 power
         't5': 1.0,       # xi2 power
         'αPol': 0.0,     # Polarizability
-        'e1': 1.0,       # Exponential decay for term1
-        'e2': 1.0        # Exponential decay for term2
+        'e1': 0.32292202282452787,       # Exponential decay for term1
+        'e2': 0.544449985337883        # Exponential decay for term2
     },
-    'Helium': {
-        'E_g': 0.904,    # 24.59 eV
-        'tau': 1.0,
-        't0': 1.0,
-        't1': 0.1,
-        't2': 0.1,
-        't3': 0.5,
-        't4': 1.0,
-        't5': 1.0,
-        'αPol': 1.383,   # Static polarizability
-        'e1': 1.0,
-        'e2': 1.0
-    },
-    'Neon': {
-        'E_g': 0.793,    # 21.56 eV
-        'tau': 1.0,
-        't0': 1.0,
-        't1': 0.1,
-        't2': 0.1,
-        't3': 0.5,
-        't4': 1.0,
-        't5': 1.0,
-        'αPol': 2.67,    # Static polarizability
-        'e1': 1.0,
-        'e2': 1.0
-    },
-    'Argon': {
-        'E_g': 0.579,    # 15.76 eV
-        'tau': 1.0,
-        't0': 1.0,
-        't1': 0.1,
-        't2': 0.1,
-        't3': 0.5,
-        't4': 1.0,
-        't5': 1.0,
-        'αPol': 11.08,   # Static polarizability
-        'e1': 1.0,
-        'e2': 1.0
-    },
-    'Krypton': {
-        'E_g': 0.515,    # 14.00 eV
-        'tau': 1.0,
-        't0': 1.0,
-        't1': 0.1,
-        't2': 0.1,
-        't3': 0.5,
-        't4': 1.0,
-        't5': 1.0,
-        'αPol': 16.74,   # Static polarizability
-        'e1': 1.0,
-        'e2': 1.0
-    },
-    'Xenon': {
-        'E_g': 0.446,    # 12.13 eV
-        'tau': 1.0,
-        't0': 1.0,
-        't1': 0.1,
-        't2': 0.1,
-        't3': 0.5,
-        't4': 1.0,
-        't5': 1.0,
-        'αPol': 27.32,   # Static polarizability
-        'e1': 1.0,
-        'e2': 1.0
-    },
-    'Silicon': {
-        'E_g': 0.165,    # 4.5 eV (indirect band gap)
-        'tau': 1.0,
-        't0': 1.0,
-        't1': 0.1,
-        't2': 0.1,
-        't3': 0.5,
-        't4': 1.0,
-        't5': 1.0,
-        'αPol': 37.3,    # Static polarizability
-        'e1': 1.0,
-        'e2': 1.0
-    }
+    "SiO2_ulmic": {
+        'E_g': 0.3191603593942995, 
+        'αPol': 0.0, 
+        'tau': 10.070953688792564, 
+        'e1': 2.6941272580154525, 
+        'e2': -0.6037314166858246, 
+        't0': 0.10371111901502238, 
+        't1': 1.1716903563252634, 
+        't2': -0.8498225526500995, 
+        't3': 1, 
+        't4': 1.0, 
+        't5': 1.0}
 }
 
 def _ensure_data_dir():

@@ -14,10 +14,11 @@ Typical usage example:
     E = laser.Electric_Field(t)
 """
 
-from typing import Dict, List, Optional, Tuple, Union
+from typing import Tuple, Union
 import numpy as np
 import numpy.typing as npt
-from numba import njit, prange
+from numba import njit
+from lmfit import minimize, Parameters
 
 
 class AtomicUnits:
@@ -205,6 +206,115 @@ def cos8_int_E2(t, A0, w0, tau, cep):
 
 
 #####################
+
+
+def fwhmOC_to_fwhmAU(fwhmOC, wavel):
+    return fwhmOC*wavel/299792458/2.418884328*10**8
+
+def create_pulse(wavel, intens, cep, fwhmCyc):
+    """
+    Create a LaserField object with specified parameters.
+    Args:
+        wavel (float): Central wavelength in nm.
+        intens (float): Peak intensity in W/cm^2.
+        cep (float): Carrier envelope phase in radians.
+        fwhmCyc (float): FWHM of the pulse in optical cycles.
+    Returns:
+        LaserField: An instance of the LaserField class with the specified parameters.
+    """
+    tmpObj = LaserField()
+    fwhmAU = fwhmOC_to_fwhmAU(fwhmCyc, wavel)
+    # print("FWHM in AU: ", fwhmAU) # DEBUGGING
+    tmpObj.add_pulse(central_wavelength=wavel, peak_intensity=intens, CEP=cep, FWHM=fwhmAU)
+    return tmpObj
+
+def ret_pulse_from_pandas_table(data):
+    """
+    Create a list of LaserField objects from a pandas dataframe."""
+    pulses=[]
+    if "FWHM_OC" in data:
+        for dat in data.iterrows():
+            dat=dat[1]
+            pulses.append(create_pulse(wavel=dat.wavel, intens=dat.intens, cep=dat.cep, fwhmCyc=dat.FWHM_OC))   
+        return pulses
+    elif "fwhmau" in data:
+        for dat in data.iterrows():
+            dat=dat[1]
+            pulse=LaserField()
+            pulse.add_pulse(central_wavelength=dat.wavel, peak_intensity=dat.intens, CEP=dat.cep, FWHM=dat.fwhmau)
+            pulses.append(pulse)   
+        return pulses
+    else:
+        raise ValueError("The dataframe does not contain the required columns. Try modifying dataFrame or ret_pulse_from_pandas_table function to correctly inherit pulse duration")
+
+@njit(fastmath=True, cache=True)
+def _compute_vector_potential_core(t: np.ndarray, w0: float, A0: float, cep: float, tau: float, N: int, t0: float) -> np.ndarray:
+    """Numba-optimized core computation for vector potential."""
+    tt = t - t0
+    mask = np.abs(tt) < tau
+    result = np.zeros_like(t, dtype=np.float64)
+    
+    for i in range(len(t)):
+        if mask[i]:
+            result[i] = cosN_vector_potential(tt[i], A0, w0, tau, cep, N)
+    
+    return result
+
+@njit(fastmath=True, cache=True)
+def _compute_electric_field_core(t: np.ndarray, w0: float, A0: float, cep: float, tau: float, N: int, t0: float) -> np.ndarray:
+    """Numba-optimized core computation for electric field."""
+    tt = t - t0
+    mask = np.abs(tt) < tau
+    result = np.zeros_like(t, dtype=np.float64)
+    
+    for i in range(len(t)):
+        if mask[i]:
+            result[i] = cosN_electric_field(tt[i], A0, w0, tau, cep, N)
+    
+    return result
+
+@njit(fastmath=True, cache=True)
+def _compute_int_A_core(t: np.ndarray, w0: float, A0: float, cep: float, tau: float, N: int, t0: float) -> np.ndarray:
+    """Numba-optimized core computation for integrated vector potential."""
+    tt = t - t0
+    result = np.zeros_like(t, dtype=np.float64)
+    
+    for i in range(len(t)):
+        if abs(tt[i]) < tau:
+            result[i] = cos8_int_A(tt[i], A0, w0, tau, cep)
+        elif tt[i] >= tau:
+            result[i] = cos8_int_A(tau, A0, w0, tau, cep)
+    
+    return result
+
+@njit(fastmath=True, cache=True)
+def _compute_int_A2_core(t: np.ndarray, w0: float, A0: float, cep: float, tau: float, N: int, t0: float) -> np.ndarray:
+    """Numba-optimized core computation for integrated squared vector potential."""
+    tt = t - t0
+    result = np.zeros_like(t, dtype=np.float64)
+    
+    for i in range(len(t)):
+        if abs(tt[i]) < tau:
+            result[i] = cos8_int_A2(tt[i], A0, w0, tau, cep)[0]
+        elif tt[i] >= tau:
+            result[i] = cos8_int_A2(tau, A0, w0, tau, cep)[0]
+    
+    return result
+
+@njit(fastmath=True, cache=True)
+def _compute_int_E2_core(t: np.ndarray, w0: float, A0: float, cep: float, tau: float, N: int, t0: float) -> np.ndarray:
+    """Numba-optimized core computation for integrated squared electric field."""
+    tt = t - t0
+    result = np.zeros_like(t, dtype=np.float64)
+    
+    for i in range(len(t)):
+        if abs(tt[i]) < tau:
+            result[i] = cos8_int_E2(tt[i], A0, w0, tau, cep)[0]
+        elif tt[i] >= tau:
+            result[i] = cos8_int_E2(tau, A0, w0, tau, cep)[0]
+    
+    return result
+
 
 
 class LaserField:
@@ -467,100 +577,141 @@ class LaserField:
 
     def w0(self):
         return [w0 for w0, _, _, _, _, _ in self._pulses]
-
-def fwhmOC_to_fwhmAU(fwhmOC, wavel):
-    return fwhmOC*wavel/299792458/2.418884328*10**8
-
-def create_pulse(wavel, intens, cep, fwhmCyc):
-    tmpObj = LaserField()
-    fwhmAU = fwhmOC_to_fwhmAU(fwhmCyc, wavel)
-    # print("FWHM in AU: ", fwhmAU) # DEBUGGING
-    tmpObj.add_pulse(central_wavelength=wavel, peak_intensity=intens, CEP=cep, FWHM=fwhmAU)
-    return tmpObj
-
-def ret_pulse_from_pandas_table(data):
+        
+        
+class PulseFitter:
     """
-    Create a list of LaserField objects from a pandas dataframe."""
-    pulses=[]
-    if "FWHM_OC" in data:
-        for dat in data.iterrows():
-            dat=dat[1]
-            pulses.append(create_pulse(wavel=dat.wavel, intens=dat.intens, cep=dat.cep, fwhmCyc=dat.FWHM_OC))   
-        return pulses
-    elif "fwhmau" in data:
-        for dat in data.iterrows():
-            dat=dat[1]
-            pulse=LaserField()
-            pulse.add_pulse(central_wavelength=dat.wavel, peak_intensity=dat.intens, CEP=dat.cep, FWHM=dat.fwhmau)
-            pulses.append(pulse)   
-        return pulses
-    else:
-        raise ValueError("The dataframe does not contain the required columns. Try modifying dataFrame or ret_pulse_from_pandas_table function to correctly inherit pulse duration")
+    A class to fit experimental electric field data with multiple cos8 pulses and return the corresponding laser field object.
+    """
+    def __init__(self, x_data, y_data, num_pulses=25, phase_shift=0):
+        """
+        Initialize the pulse fitter.
+        
+        Args:
+            x_data (np.ndarray): Time data points (in atomic units)
+            y_data (np.ndarray): Electric field data points (in atomic units)
+            num_pulses (int): Number of cos8 pulses to use for fitting
+            phase_shift (float): Phase shift to apply to the data so that one gets desired cep, for example: cosine pulse with single strongest peak at t=0
+        """
+        self.num_pulses = num_pulses
+        self.normFactor = 1
+        self.params = None
+        self.xdata = x_data
+        self.ydata = y_data
+        self.ydata_norm = self.ydata / max(abs(self.ydata))  # Normalize the data
+        self.fit_result = None
+        self.fitted_signal = None
+        self.phase_shift = phase_shift
+        self.fit_pulse = LaserField(cache_results=False)
+    def _setup_parameters(self, minI=1e12, maxI=1e16, minl=250, maxl=2000, minFWHM=1, maxFWHM=6, minshift=-100, maxshift=100):
+        """Set up initial parameters for the fit."""
+        params = Parameters()
+        params.add('c1', value=2, min=1, max=20)
+        
+        for n in range(self.num_pulses):
+            # Initial wavelength distributed across 100-1300nm range
+            params.add(f'I{n}', value=1e15, min=minI, max=maxI)
+            params.add(f'l{n}', value=100+1200/self.num_pulses*n, min=minl, max=maxl)
+            params.add(f'FWHM{n}', value=2, min=minFWHM, max=maxFWHM)
+            params.add(f'shift{n}', value=self.phase_shift, min=minshift, max=maxshift)
+            params.add(f'cep{n}', value=0, min=-np.pi, max=np.pi)
+            
+        self.params = params
+    
+    
+    def _residual(self, params, x, data, uncertainty):
+        """Calculate residual for fitting."""
+        pulse = LaserField(cache_results=False)
+        pulse.reset()
+        for n in range(self.num_pulses):
+            pulse.add_pulse(
+                central_wavelength=params[f'l{n}'].value, 
+                peak_intensity=params[f'I{n}'].value, 
+                CEP=params[f'cep{n}'].value, 
+                FWHM=params[f'FWHM{n}'].value, 
+                t0=params[f'shift{n}'].value
+            )
+        return (data - params['c1']* pulse.Electric_Field(x)) / uncertainty
+    
+    def fit(self, minI=1e12, maxI=1e16, minl=250, maxl=2000, minFWHM=1, maxFWHM=6, minshift=-100, maxshift=100):
+        """Perform the fitting procedure.
+        Args:
+            minI (float): Minimum intensity for fitting
+            maxI (float): Maximum intensity for fitting
+            minl (float): Minimum wavelength for fitting
+            maxl (float): Maximum wavelength for fitting
+            minFWHM (float): Minimum FWHM for fitting
+            maxFWHM (float): Maximum FWHM for fitting
+            minshift (float): Minimum shift for fitting
+            maxshift (float): Maximum shift for fitting
+            """
+        print('Fitting...')
+        if self.params is None:
+            self._setup_parameters(minI, maxI, minl, maxl, minFWHM, maxFWHM, minshift, maxshift)
 
-@njit(fastmath=True, cache=True)
-def _compute_vector_potential_core(t: np.ndarray, w0: float, A0: float, cep: float, tau: float, N: int, t0: float) -> np.ndarray:
-    """Numba-optimized core computation for vector potential."""
-    tt = t - t0
-    mask = np.abs(tt) < tau
-    result = np.zeros_like(t, dtype=np.float64)
-    
-    for i in range(len(t)):
-        if mask[i]:
-            result[i] = cosN_vector_potential(tt[i], A0, w0, tau, cep, N)
-    
-    return result
+        # Perform the fit
+        self.fit_result = minimize(self._residual, self.params, 
+                                 args=(self.xdata, self.ydata_norm, 0.1))
+        
+        # Calculate fitted signal
+        self.fitted_signal = 0
+        self.fit_pulse.reset()
+        for n in range(self.num_pulses):
+            self.fit_pulse.add_pulse(
+                central_wavelength=self.fit_result.params[f'l{n}'].value, 
+                peak_intensity=self.fit_result.params[f'I{n}'].value, 
+                CEP=self.fit_result.params[f'cep{n}'].value, 
+                FWHM=self.fit_result.params[f'FWHM{n}'].value, 
+                t0=self.fit_result.params[f'shift{n}'].value
+            )
+        self.normFactor=max((self.ydata)**2) / max((self.fit_pulse.Electric_Field(self.xdata))**2)
+        print('Fitting done')
 
-@njit(fastmath=True, cache=True)
-def _compute_electric_field_core(t: np.ndarray, w0: float, A0: float, cep: float, tau: float, N: int, t0: float) -> np.ndarray:
-    """Numba-optimized core computation for electric field."""
-    tt = t - t0
-    mask = np.abs(tt) < tau
-    result = np.zeros_like(t, dtype=np.float64)
     
-    for i in range(len(t)):
-        if mask[i]:
-            result[i] = cosN_electric_field(tt[i], A0, w0, tau, cep, N)
+    def get_pulse(self, target_intensity=None, plot_results=False):
+        """Return the time grid and the electric field of the fitted pulse."""
+        if self.fit_result is None:
+            raise ValueError("Must run fit() before getting electric field")
+        elif target_intensity is None:
+            self.fit_pulse.reset()
+            for n in range(self.num_pulses):
+                self.fit_pulse.add_pulse(
+                    central_wavelength=self.fit_result.params[f'l{n}'].value, 
+                    peak_intensity=self.normFactor*self.fit_result.params[f'I{n}'].value, 
+                    CEP=self.fit_result.params[f'cep{n}'].value, 
+                    FWHM=self.fit_result.params[f'FWHM{n}'].value, 
+                    t0=self.fit_result.params[f'shift{n}'].value
+                )
+        elif target_intensity is not None:
+            self.ydata = self.ydata_norm*(target_intensity*AtomicUnits.PW_per_cm2_au/1e15)**0.5
+            self.normFactor = target_intensity*AtomicUnits.PW_per_cm2_au/1e15 / max(abs(self.fit_pulse.Electric_Field(self.xdata))**2)
+            self.fit_pulse.reset()
+            for n in range(self.num_pulses):
+                self.fit_pulse.add_pulse(
+                    central_wavelength=self.fit_result.params[f'l{n}'].value, 
+                    peak_intensity=self.normFactor * self.fit_result.params[f'I{n}'].value, 
+                    CEP=self.fit_result.params[f'cep{n}'].value, 
+                    FWHM=self.fit_result.params[f'FWHM{n}'].value, 
+                    t0=self.fit_result.params[f'shift{n}'].value
+                )
+        if plot_results:
+            self.plot_results()
+        return self.fit_pulse
     
-    return result
-
-@njit(fastmath=True, cache=True)
-def _compute_int_A_core(t: np.ndarray, w0: float, A0: float, cep: float, tau: float, N: int, t0: float) -> np.ndarray:
-    """Numba-optimized core computation for integrated vector potential."""
-    tt = t - t0
-    result = np.zeros_like(t, dtype=np.float64)
-    
-    for i in range(len(t)):
-        if abs(tt[i]) < tau:
-            result[i] = cos8_int_A(tt[i], A0, w0, tau, cep)
-        elif tt[i] >= tau:
-            result[i] = cos8_int_A(tau, A0, w0, tau, cep)
-    
-    return result
-
-@njit(fastmath=True, cache=True)
-def _compute_int_A2_core(t: np.ndarray, w0: float, A0: float, cep: float, tau: float, N: int, t0: float) -> np.ndarray:
-    """Numba-optimized core computation for integrated squared vector potential."""
-    tt = t - t0
-    result = np.zeros_like(t, dtype=np.float64)
-    
-    for i in range(len(t)):
-        if abs(tt[i]) < tau:
-            result[i] = cos8_int_A2(tt[i], A0, w0, tau, cep)[0]
-        elif tt[i] >= tau:
-            result[i] = cos8_int_A2(tau, A0, w0, tau, cep)[0]
-    
-    return result
-
-@njit(fastmath=True, cache=True)
-def _compute_int_E2_core(t: np.ndarray, w0: float, A0: float, cep: float, tau: float, N: int, t0: float) -> np.ndarray:
-    """Numba-optimized core computation for integrated squared electric field."""
-    tt = t - t0
-    result = np.zeros_like(t, dtype=np.float64)
-    
-    for i in range(len(t)):
-        if abs(tt[i]) < tau:
-            result[i] = cos8_int_E2(tt[i], A0, w0, tau, cep)[0]
-        elif tt[i] >= tau:
-            result[i] = cos8_int_E2(tau, A0, w0, tau, cep)[0]
-    
-    return result
+    def plot_results(self):
+        """Plot the fitting results."""
+        import matplotlib.pyplot as plt
+        if self.fit_result is None:
+            raise ValueError("Must run fit() before plotting results")
+            
+        plt.figure(figsize=(10, 6))
+        plt.plot(self.xdata, self.ydata, label='Experimental data')
+        plt.plot(self.xdata, self.fit_pulse.Electric_Field(self.xdata), 
+                alpha=0.8, label='Fitted')
+        plt.legend(loc='upper right', title=f'N={self.num_pulses}')
+        plt.xlabel('Time (atomic units)')
+        plt.ylabel('Electric Field (normalized)')
+        plt.title('Pulse Fitting Results')
+        plt.show()
+        print("if not happy with the fit, try the number of pulses and if that is insufficient, try to change the min and max values of the parameters in fit()")
+  
