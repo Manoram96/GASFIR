@@ -34,7 +34,7 @@ def model_unified(params, data, function=None):
             model = IonRate(data.t, pulses, param_dict=params, dT=0.25)
         if np.any(Function_to_fit == "IonProb"):
             # print(e0, a0, a1, b0, b1, b2, c2, p1, d1, Ip, αPol)
-            model = IonProb(pulses, param_dict=params, dt=2, dT=1, filterTreshold=0.0)
+            model = IonProb(pulses, param_dict=params, dt=2, dT=0.5, filterTreshold=0.0)
     #print(model)
     return np.nan_to_num(model)
 def model_calc_diabatic_Probabilty(central_wavelength, peak_intensity, CEP, fwhmCyc, t0, t1, t2, t3, t4, t5, e1, e2, tau, αPol, E_g):

@@ -30,10 +30,14 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Physics",
 ]
 dependencies = [
-    "numpy>=1.20.0",
-    "numba>=0.56.0",
-    "scipy>=1.7.0",
-    "lmfit>=1.0.0",
+    "asteval==1.0.6",  # via lmfit
+    "dill==0.4.0",     # via lmfit
+    "llvmlite==0.44.0",# via numba
+    "lmfit==1.3.3",    # via gasfir (pyproject.toml)
+    "numba==0.61.2",   # via gasfir (pyproject.toml)
+    "numpy==2.2.6",    # via gasfir (pyproject.toml), lmfit, numba, scipy
+    "scipy==1.15.3",   # via gasfir (pyproject.toml), lmfit
+    "uncertainties==3.2.3",  # via lmfit
 ]
 
 [project.optional-dependencies]

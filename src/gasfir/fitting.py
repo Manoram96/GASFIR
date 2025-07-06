@@ -1,7 +1,7 @@
 from .kernels import IonProb as IonProbunv
 import numpy as np
 IonProbV=np.vectorize(IonProbunv, otypes=[float])
-def residual_P(params, data_Nadiabatic, uncertainty_Nadiabatic=1, dt=4, dT=1):
+def residual_P(params, data_Nadiabatic, uncertainty_Nadiabatic=2, dt=4, dT=0.5):
     """
     Calculate the residuals between the modeled ion probability and the observed data.
 

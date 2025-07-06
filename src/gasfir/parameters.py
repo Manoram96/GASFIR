@@ -13,6 +13,7 @@ medium_parameters = {
             't5': 1,
         },
         # Add more medium parameters as needed
+        'helium': {
     }
 def get_medium_parameters(medium_name=None):
     if medium_name is None:
