@@ -258,7 +258,7 @@ def meshgrid(x, y):
 #@njit()
 def get_momentum_grid(div_p, div_theta, laser_field, Ip):
     tot_energy=laser_field.get_total_energy(Ip)
-    tau_injection=np.diff(laser_field.get_time_interval())[0]
+    a1_injection=np.diff(laser_field.get_time_interval())[0]
     p_phys_max = np.sqrt(2*3.17*tot_energy)
 
     dcostheta=1/(2**2*p_phys_max)/div_theta
@@ -267,7 +267,7 @@ def get_momentum_grid(div_p, div_theta, laser_field, Ip):
     Theta_grid=np.linspace(0, np.pi, length_cos)
     intA=laser_field.int_A(laser_field.get_tgrid())
     Int_max=max(max(intA)-min(intA),1)
-    dp=min(10*np.pi/(tau_injection), np.pi/abs(4*Int_max))/div_p # np.pi/(2*tau_injection*4)
+    dp=min(10*np.pi/(a1_injection), np.pi/abs(4*Int_max))/div_p # np.pi/(2*a1_injection*4)
     p_grid=np.unique(np.concatenate((np.arange(0, p_phys_max+dp, dp)
                                             , np.arange(p_phys_max+dp, 2*p_phys_max, dp*8))))
     window = soft_window(p_grid, p_phys_max, 2*p_phys_max)

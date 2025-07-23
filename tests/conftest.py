@@ -20,13 +20,13 @@ def standard_params():
     return {
         'E_g': 0.5,      # Ionization potential
         'αPol': 0.0,     # Polarizability
-        'tau': 1.0,      # Time constant
-        'e1': 1.0,       # Exponential decay factor 1
-        'e2': 0.0,       # Exponential decay factor 2
-        't0': 1.0,       # Normalization factor
-        't1': 1.0,       # Multiplier of xi1
-        't2': 1.0,       # Multiplier of xi2
-        't3': 1.0,       # Power of denominator
+        'a1': 1.0,      # Time constant
+        'a2': 1.0,       # Exponential decay factor 1
+        'a3': 0.0,       # Exponential decay factor 2
+        'a0': 1.0,       # Normalization factor
+        'a5': 1.0,       # Multiplier of xi1
+        'a6': 1.0,       # Multiplier of xi2
+        'a4': 1.0,       # Power of denominator
         't4': 1.0,       # Power of xi1 term
         't5': 1.0,       # Power of xi2 term
         'div_p': 2**-4,  # Momentum grid division

@@ -27,7 +27,7 @@ def test_add_pulse():
     laser.add_pulse(800, 1e14, 0, 30)
     assert len(laser._pulses) == 1
     pulse = laser._pulses[0]
-    assert len(pulse) == 6  # (w0, A0, CEP, tau, N, t0)
+    assert len(pulse) == 6  # (w0, A0, CEP, a1, N, a0)
 
 def test_get_central_wavelength(basic_laser):
     """Test getting central wavelength."""

@@ -17,6 +17,7 @@ from .utils import integrate_oscillating_function_jit as IOF
 from numba import njit, typed, types, prange
 from typing import Dict, List, Optional, Tuple, Union
 import numpy.typing as npt
+import warnings
 
 """Kernel functions for computing ionization rates and probabilities.
 
@@ -38,11 +39,11 @@ Typical usage example:
     
     # Using pre-defined parameters
     params = get_parameters("Hydrogen")
-    rates = IonRate(t_grid, laser, params)
+    rates = get_diabatic_ionization_rate(t_grid, laser, params)
     
     # Using custom parameters
-    custom_params = {'E_g': 0.5, 'tau': 1.0, ...}
-    rates = IonRate(t_grid, laser, custom_params)
+    custom_params = {'E_g': 0.5, 'a1': 1.0, ...}
+    rates = get_diabatic_ionization_rate(t_grid, laser, custom_params)
 """
 
 ########################
@@ -66,32 +67,32 @@ def Kernel_f_term(
     Args:
         EFp: Electric field at t+Ti
         EFm: Electric field at t-Ti
-        term0: Complex term = 1j/(T+1j*tau)
+        term0: Complex term = 1j/(T+1j*a1)
         term1: xi1=(A(t+Ti)-A(t-Ti))**2/4
         term2: xi2=(A(t+Ti)/2 + A(t-Ti)/2-A_bar)**2
         Ti: Time before and after moment of ionization
         params: Dictionary containing the kernel parameters:
-            t0: Normalization factor
-            tau: Time constant related to smearing of Gaussian
-            t1: Multiplier of xi1**2 in numerator
-            t2: Multiplier of xi2**2 in numerator
-            t3: Power of denominator (Coulomb effects)
+            a0: Normalization factor
+            a1: Time constant related to smearing of Gaussian
+            a5: Multiplier of xi1**2 in numerator
+            a6: Multiplier of xi2**2 in numerator
+            a4: Power of denominator (Coulomb effects)
             t4: Power of xi1 term in numerator
             t5: Power of xi2 term in numerator
 
     Returns:
         Complex value representing the pre-exponential factor
     """
-    t0 = params['t0']
-    t1 = params['t1']
-    t2 = params['t2']
-    t3 = params['t3']
+    a0 = params['a0']
+    a5 = params['a5']
+    a6 = params['a6']
+    a4 = params['a4']
     t4 = params['t4']
     t5 = params['t5']
-    tau = params['tau']
+    a1 = params['a1']
     
-    return (1j*np.pi)**1.5 * t0 * EFp * EFm * term0**(1.5+t3) * (
-        2*term0 - 4*t1*term1**t4 - 4*t2*(term2*term0**2*Ti**2)**t5
+    return (1j*np.pi)**1.5 * a0 * EFp * EFm * term0**(1.5+a4) * (
+        2*term0 - 4*a5*term1**t4 - 4*a6*(term2*term0**2*Ti**2)**t5
     )
     
 
@@ -109,7 +110,7 @@ def Kernel_phase_term(
     """Compute the complex argument of the exponential function of the kernel.
 
     Args:
-        term0: Complex term = 1j/(T+1j*tau)
+        term0: Complex term = 1j/(T+1j*a1)
         term1: xi1=(A(t+Ti)-A(t-Ti))**2/4
         term2: xi2=(A(t+Ti)/2 + A(t-Ti)/2-A_bar)**2
         DelAbar: (A(t+Ti)-A(t-Ti))/2
@@ -119,24 +120,24 @@ def Kernel_phase_term(
         params: Dictionary containing the kernel parameters:
             E_g: Band gap or ionization potential
             αPol: Polarization for Stark shift
-            tau: Time constant for Gaussian smearing
-            e1: Exponential decay factor for term1
-            e2: Exponential decay factor for term2
+            a1: Time constant for Gaussian smearing
+            a2: Exponential decay factor for term1
+            a3: Exponential decay factor for term2
 
     Returns:
         Complex value representing the phase term
     """
     E_g = params['E_g']
     αPol = params['αPol']
-    tau = params['tau']
-    e1 = params['e1']
-    e2 = params['e2']
+    a1 = params['a1']
+    a2 = params['a2']
+    a3 = params['a3']
     
     # for QS function, nothing needs to be updated as long as 
-    # 1j*(Ti*(2*E_g+DelA2bar-DelAbar**2) + 3*np.pi/4 + αPol * E2diff/2 ) -  tau*(e1*term1) is UNTOUCHED
+    # 1j*(Ti*(2*E_g+DelA2bar-DelAbar**2) + 3*np.pi/4 + αPol * E2diff/2 ) -  a1*(a2*term1) is UNTOUCHED
     # term2 is zero in QS case so changes there are irrelevant
     
-    return 1j*(Ti*(2*E_g+DelA2bar-DelAbar**2) + αPol * E2diff/2 ) -  tau*(e1*term1+e2*term2*Ti/(Ti+1j*tau))-3j*np.pi/4
+    return 1j*(Ti*(2*E_g+DelA2bar-DelAbar**2) + αPol * E2diff/2 ) -  a1*(a2*term1+a3*term2*Ti/(Ti+1j*a1))-3j*np.pi/4
 
 @njit(parallel=True, fastmath=False, cache=True)
 def Kernel_jit_helper(tar, Tar, params, EF, EF2, VP, intA, intA2, dT, N, n, nmin, Ti_ar):
@@ -168,7 +169,7 @@ def Kernel_jit_helper(tar, Tar, params, EF, EF2, VP, intA, intA2, dT, N, n, nmin
             if tp>=0 and tp<EF.size and tm>=0 and tm<EF.size:
                 VPt = VP[tj]
                 T= Ti*dT
-                tau=params['tau']
+                a1=params['a1']
                 if T!=0.:
                     E2diff=EF2[tp]-EF2[tm]
                     term1 = (VP[tp] - VP[tm])**2/4
@@ -177,14 +178,14 @@ def Kernel_jit_helper(tar, Tar, params, EF, EF2, VP, intA, intA2, dT, N, n, nmin
                     term2 = (VP[tp]/2 + VP[tm]/2-DelAbar)**2
                     DelA2bar = (intA2[tp] - intA2[tm])/2/T#+VPt**2-2*VPt*DelAbar
                     #DelAbar = DelAbar - VPt
-                    term0=1j/(T+1j*tau)
+                    term0=1j/(T+1j*a1)
                 else:
                     E2diff=0
                     term1 = 0
                     DelAbar = 0
                     term2 = 0
                     DelA2bar = 0
-                    term0=1/tau
+                    term0=1/a1
                 phase0[i, j] = Kernel_phase_term(term0,term1, term2, DelAbar, DelA2bar, E2diff, T, params)
                 f0[i, j] = Kernel_f_term(EF[tp], EF[tm], term0, term1, term2, T, params)
     return f0, phase0
@@ -249,11 +250,11 @@ def Kernel_jit(t_grid, T_grid, laser_field, param_dict, kernel_type="GASFIR"):
     dt=min(np.round(np.diff(t),4)) # rounding just to remove any numerical artifact
     dT=min(np.diff(T))#/2
     t_min, t_max = laser_field.get_time_interval()
-    tau_injection=int(max(abs(t_min), abs(t_max)))+1
+    a1_injection=int(max(abs(t_min), abs(t_max)))+1
     # print(dt, dT)
     assert np.isclose(dt % dT, 0, atol=1e-8), f"dt should be approximately a multiple of dT, got dt={dt}, dT={dT}, dt%dT={dt%dT}"
     n=int(dt//dT)
-    N=int(tau_injection//dT)+1
+    N=int(a1_injection//dT)+1
     # nmax=int(t[-1]//dT)
     nmin=int(t[0]//dT)
     tAr=np.arange(-N, N+1, 1) * dT
@@ -281,7 +282,7 @@ def Kernel_jit(t_grid, T_grid, laser_field, param_dict, kernel_type="GASFIR"):
         return None, None
     return f0, phase0
 
-def IonRate(
+def get_diabatic_ionization_rate(
     t_grid: npt.NDArray[np.float64],
     laser_field: 'LaserField',
     param_dict: Dict[str, float],
@@ -313,8 +314,8 @@ def IonRate(
         - numpy array: Used as is
     """
     t_min, t_max = laser_field.get_time_interval()
-    tau_injection=int(max(abs(t_min), abs(t_max)))+1
-    T_grid=np.arange(0, tau_injection+dT, dT, dtype=np.float64)
+    a1_injection=int(max(abs(t_min), abs(t_max)))+1
+    T_grid=np.arange(0, a1_injection+dT, dT, dtype=np.float64)
 
     if type(t_grid) is str:
         t_grid=np.array(json.loads(t_grid), dtype=np.float64)
@@ -343,7 +344,7 @@ def IonRate(
 
 
 #@njit(parallel=True,fastmath = False, cache=True)
-def QSfield(field, param_dict):
+def get_quasi_static_rate_for_field(field, param_dict):
     """ return the ionization rate for a define pulse computed with provided parameters  
     Args:
         field (float64/np.ndarray): the grid of electric field strengths
@@ -351,36 +352,36 @@ def QSfield(field, param_dict):
     Returns:
         np.ndarray, shape=(field.size): the ionization rates for given array of electric field strengths"""
     params= typed.Dict.empty(key_type=types.unicode_type, value_type=types.float64)
-    param_dict["e2"]=0
+    param_dict["a3"]=0
     for key, value in param_dict.items():
         params[key]=value
     E_g = params['E_g']
     αPol = params['αPol']
-    tau=params['tau']
-    e1 = params['e1']
+    a1=params['a1']
+    a2 = params['a2']
     
     tmp=np.zeros(field.size, dtype=np.complex128)
     field = np.abs(field)
     cond=(field>0)
     field=field[cond]
     
-    T_saddle = 1j*(-e1*tau + np.sqrt(αPol+e1**2*tau**2 + 2*E_g/field**2))
+    T_saddle = 1j*(-a2*a1 + np.sqrt(αPol+a2**2*a1**2 + 2*E_g/field**2))
     
     E2diff=2*field**2*T_saddle
     term1 = (-2*field*T_saddle)**2/4
     DelAbar = 0
     term2 = 0
     DelA2bar = (field*T_saddle)**2/3
-    term0=1j/(T_saddle+1j*tau)
-    # saddle_contribution=np.sqrt(np.pi/(e1*tau-1j*T_saddle))/field
-    saddle_contribution=np.sqrt(np.pi/field/np.sqrt(2 * E_g + field**2 * (e1**2 * tau**2 + αPol)))
+    term0=1j/(T_saddle+1j*a1)
+    # saddle_contribution=np.sqrt(np.pi/(a2*a1-1j*T_saddle))/field
+    saddle_contribution=np.sqrt(np.pi/field/np.sqrt(2 * E_g + field**2 * (a2**2 * a1**2 + αPol)))
     tmp[cond] = np.exp(Kernel_phase_term(term0, term1, term2, DelAbar, DelA2bar, E2diff, T_saddle, params))*Kernel_f_term(field, field, term0, term1, term2, T_saddle, params)*saddle_contribution
     rate=np.real(tmp)
     assert np.all(abs(np.imag(rate))<=1e-10)
     return rate
 
 #@njit(parallel=True,fastmath = False, cache=True)
-def QSRate(t_grid, laser_field,param_dict):
+def get_rate_quasi_static_limit(t_grid, laser_field,param_dict):
     """ return the ionization rate for a define pulse computed with provided parameters 
      
     Args:
@@ -393,10 +394,10 @@ def QSRate(t_grid, laser_field,param_dict):
 
     
     field = np.abs(laser_field.Electric_Field(t_grid))
-    return QSfield(field, param_dict)
+    return get_quasi_static_rate_for_field(field, param_dict)
 
 #@njit(parallel=True,fastmath = False, cache=True)
-def QSProb(laser_field, param_dict, dt=2):
+def get_probability_quasi_static_limit(laser_field, param_dict, dt=2):
     """ return the ionization rate for a define pulse computed with provided parameters 
      
     Args:
@@ -407,10 +408,10 @@ def QSProb(laser_field, param_dict, dt=2):
         float64: the ionization probability for given pulse"""
     t_min, t_max = laser_field.get_time_interval()
     t_grid = np.arange(t_min, t_max+dt, dt)
-    tmp = QSRate(t_grid, laser_field, param_dict)
+    tmp = get_rate_quasi_static_limit(t_grid, laser_field, param_dict)
     return np.double(simpson(tmp, x=t_grid, axis=-1))
 
-def IonProb(
+def get_diabatic_ionization_probability(
     laser_field: 'LaserField',
     param_dict: Dict[str, float],
     dt: float = 2.0,
@@ -437,7 +438,7 @@ def IonProb(
             Tuple of (probability, (t_grid, rates array))
     """
     t_min, t_max = laser_field.get_time_interval()
-    tau_injection=int(max(abs(t_min), abs(t_max)))+1
+    a1_injection=int(max(abs(t_min), abs(t_max)))+1
     if np.any(np.array(laser_field.get_central_wavelength())<140):
         dt=0.5
         dT=0.25
@@ -457,12 +458,16 @@ def IonProb(
         if zeroCr[0]>0 and zeroCr[-1]<0:
             zeroCr=zeroCr[::-1]
         t_grid=np.arange(np.floor(zeroCr[zeroCr<extr[0]][-1]), np.ceil(zeroCr[zeroCr>extr[-1]][0])+dt, dt, dtype=np.float64)
-    rate=IonRate(t_grid, laser_field, param_dict, dT, kernel_type=kernel_type)
+    rate=get_diabatic_ionization_rate(t_grid, laser_field, param_dict, dT, kernel_type=kernel_type)
     # return 1-np.exp(-np.double(simpson(rate, x=t_grid, axis=-1)))
+    ionization_probability = 1-np.exp(-np.double(simpson(rate, x=t_grid, axis=-1)))
+    # if ionization_probability < 0:
+    #     old_prediction= ionization_probability
+    #     warnings.warn(f"Ionization probability, {ionization_probability} is negative at {laser_field.get_central_wavelength()} nm, I={laser_field.get_peak_intensity()}. {param_dict}")
     if ret_Rate:
-        return 1-np.exp(-np.double(simpson(rate, x=t_grid, axis=-1))), (t_grid, rate)
+        return ionization_probability, (t_grid, rate)
     else:
-        return 1-np.exp(-np.double(simpson(rate, x=t_grid, axis=-1)))
+        return ionization_probability
 
 
 
@@ -473,8 +478,8 @@ if __name__ == '__main__':
     ## the first function call simply ensures that the function is called at least once and numba compilation is done
     laser_field = create_pulse(600, 1e14, 0, 3)
     # print(laser_field.Electric_Field(np.arange(-400, 400.125, 1)))
-    print(IonProb(laser_field, {"e1":1., "e2":0., "a0":1., "a1":1., "a2":1., "a3":1., "x1":1., "x2":1., "E_g":0.5, "αPol":0, "div_p":2**-4, "div_theta":1}, dT=0.25, kernel_type="exact_SFA"))
-    # IonProb(laser_field, Multiplier=2658.86, e0=2.5, a0=20., b0=40.0001, a1=1, b1=10., b2=3., c2=-5.33333, p1=4.04918, d1=10., E_g=0.5, αPol=0)
+    print(get_diabatic_ionization_probability(laser_field, {"a2":1., "a3":0., "a0":1., "a1":1., "a2":1., "a3":1., "x1":1., "x2":1., "E_g":0.5, "αPol":0, "div_p":2**-4, "div_theta":1}, dT=0.25, kernel_type="exact_SFA"))
+    # get_diabatic_ionization_probability(laser_field, Multiplier=2658.86, e0=2.5, a0=20., b0=40.0001, a1=1, b1=10., b2=3., c2=-5.33333, p1=4.04918, d1=10., E_g=0.5, αPol=0)
     # print('Profiling...')
     # print("user is adviced to change the dummy parameters (laser_field, param_dict) to see the profiling results")
     
@@ -483,7 +488,7 @@ if __name__ == '__main__':
     # profiler.enable()
     # laser_field.reset()
     # laser_field.add_pulse(central_wavelength=400, peak_intensity=1e04, CEP=0, FWHM=50.)
-    # IonProb(laser_field, Multiplier=2658.86, e0=2.5, a0=20., b0=40.0001, a1=1, b1=10., b2=3., c2=-5.33333, p1=4.04918, d1=10., E_g=0.5, αPol=0)
+    # get_diabatic_ionization_probability(laser_field, Multiplier=2658.86, e0=2.5, a0=20., b0=40.0001, a1=1, b1=10., b2=3., c2=-5.33333, p1=4.04918, d1=10., E_g=0.5, αPol=0)
     # profiler.disable()
     # stats = pstats.Stats(profiler).sort_stats('cumtime')
     # stats.print_stats()

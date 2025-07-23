@@ -19,7 +19,7 @@ class TestParameterStore(unittest.TestCase):
         self.assertIsInstance(params, dict)
         self.assertIn('E_g', params)
         self.assertIn('αPol', params)
-        self.assertIn('tau', params)
+        self.assertIn('a1', params)
         
     def test_get_parameters_case_insensitive(self):
         """Test case-insensitive parameter retrieval."""
@@ -43,7 +43,7 @@ class TestParameterStore(unittest.TestCase):
         
         # Check parameter ranges
         self.assertTrue(params['E_g'] > 0)  # Ionization potential should be positive
-        self.assertTrue(params['tau'] > 0)  # Time constant should be positive
+        self.assertTrue(params['a1'] > 0)  # Time constant should be positive
         self.assertTrue(params['αPol'] >= 0)  # Polarizability should be non-negative
         
     def test_parameter_types(self):
@@ -60,13 +60,13 @@ class TestParameterStore(unittest.TestCase):
         test_params = {
             'E_g': 0.5,
             'αPol': 0.0,
-            'tau': 1.0,
-            'e1': 1.0,
-            'e2': 0.0,
-            't0': 1.0,
-            't1': 1.0,
-            't2': 1.0,
-            't3': 1.0,
+            'a1': 1.0,
+            'a2': 1.0,
+            'a3': 0.0,
+            'a0': 1.0,
+            'a5': 1.0,
+            'a6': 1.0,
+            'a4': 1.0,
             't4': 1.0,
             't5': 1.0
         }
@@ -81,8 +81,8 @@ class TestParameterStore(unittest.TestCase):
             
     def test_parameter_consistency(self):
         """Test consistency of parameters across different gases."""
-        gases = ["Hydrogen", "Helium", "Neon", "Argon", "Krypton", "Xenon"]
-        required_params = {'E_g', 'αPol', 'tau', 'e1', 'e2', 't0', 't1', 't2', 't3', 't4', 't5'}
+        gases = ["Hydrogen", "Helium", 'SiO2_ulmic', 'Si_ulmic', 'diamond_xc_PZ', 'diamond_xc_TBmBJ']
+        required_params = {'E_g', 'αPol', 'a1', 'a2', 'a3', 'a0', 'a5', 'a6', 'a4', 't4', 't5'}
         
         for gas in gases:
             params = get_parameters(gas)

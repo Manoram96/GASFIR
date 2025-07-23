@@ -26,16 +26,17 @@ pip install gasfir
 
 ```python
 import numpy as np
-from gasfir import LaserField
-from gasfir.kernels import IonRate, IonProb, get_parameters
+from gasfir import LaserField, get_diabatic_ionization_rate, get_diabatic_ionization_probability, get_parameters, AtomicUnits
 
+# convert FWHM in femtoseconds to atomic units
+fwhm_au= 9/AtomicUnits.fs  # 30 fs in atomic units
 # Method 1: Create a laser pulse
 laser = LaserField()
 laser.add_pulse(
     central_wavelength=800,  # nm
-    peak_intensity=1e14,     # W/cm^2
+    peak_intensity=5e14,     # W/cm^2
     CEP=0,                   # rad
-    FWHM=30,                 # au
+    FWHM=fwhm_au,            # au
     envelope_N=8             # cos^N envelope
 )
 # Method2: Generate LaserField object using x_data and y_data
@@ -48,30 +49,31 @@ laser = fitter.get_pulse()  # Get the fitted pulse
 
 
 # Method 1: Use pre-defined parameters for a specific medium
-params = get_parameters("Hydrogen")  # or "Helium", "Neon", etc.
+print(get_parameters()) # List available media
+params = get_parameters("Helium")  # or "Helium", etc.
 
 # Method 2: Define custom parameters
 custom_params = {
     'E_g': 0.5,      # Ionization potential (a.u.)
-    'tau': 1.0,      # Time constant for Gaussian smearing
-    't0': 1.0,       # Normalization factor
-    't1': 0.1,       # xi1 term multiplier
-    't2': 0.1,       # xi2 term multiplier
-    't3': 0.5,       # Denominator power
+    'a1': 1.0,      # Time constant for Gaussian smearing
+    'a0': 1.0,       # Normalization factor
+    'a5': 0.1,       # xi1 term multiplier
+    'a6': 0.1,       # xi2 term multiplier
+    'a4': 0.5,       # Denominator power
     't4': 1.0,       # xi1 power
     't5': 1.0,       # xi2 power
     'αPol': 0.0,     # Polarizability
-    'e1': 1.0,       # Exponential decay for term1
-    'e2': 1.0        # Exponential decay for term2
+    'a2': 1.0,       # Exponential decay for term1
+    'a3': 1.0        # Exponential decay for term2
 }
 
 # Calculate ionization probability
-prob = IonProb(laser, params)
+prob = get_diabatic_ionization_probability(laser, params)
 print(f"Ionization probability: {prob:.2e}")
 
 # Calculate ionization rates
 t = np.linspace(-100, 100, 1000)  # Time grid in atomic units
-rates = IonRate(t, laser, params)
+rates = get_diabatic_ionization_rate(t, laser, params)
 ```
 
 ## API Reference
@@ -86,7 +88,7 @@ class LaserField:
         """Initialize laser field with optional caching."""
         
     def add_pulse(self, central_wavelength, peak_intensity, CEP, FWHM, 
-                 envelope_N=8, t0=0.0):
+                 envelope_N=8, a0=0.0):
         """Add a new pulse to the field.
         
         Args:
@@ -95,7 +97,7 @@ class LaserField:
             CEP: Carrier-envelope phase in radians
             FWHM: Full width at half maximum in au
             envelope_N: Power of cosine envelope (default: 8)
-            t0: Time offset (default: 0.0)
+            a0: Time offset (default: 0.0)
         """
         
     def Vector_potential(self, t):
@@ -187,7 +189,7 @@ This class provides a powerful tool for researchers working with laser fields, e
 ### Kernel Functions
 
 ```python
-def IonRate(t_grid, laser_field, param_dict, dT=0.25, 
+def get_diabatic_ionization_rate(t_grid, laser_field, param_dict, dT=0.25, 
            kernel_type="GASFIR", ret_tgrid=False):
     """Calculate ionization rates.
     
@@ -203,7 +205,7 @@ def IonRate(t_grid, laser_field, param_dict, dT=0.25,
         Array of ionization rates
     """
 
-def IonProb(laser_field, param_dict, dt=2.0, dT=0.25,
+def get_diabatic_ionization_probability(laser_field, param_dict, dt=2.0, dT=0.25,
            filterTreshold=0.0, kernel_type="GASFIR", ret_Rate=False):
     """Calculate total ionization probability.
     
@@ -219,7 +221,7 @@ def IonProb(laser_field, param_dict, dt=2.0, dT=0.25,
     Returns:
         Total ionization probability
     """
-def QSfield(field, param_dict)
+def get_quasi_static_rate_for_field(field, param_dict)
 """
     Calculates the ionization rate for a defined pulse based on the provided electric field strengths and parameters.
 
@@ -232,7 +234,7 @@ def QSfield(field, param_dict)
 
 """
 
-def QSRate(t_grid, laser_field, param_dict)
+def get_rate_quasi_static_limit(t_grid, laser_field, param_dict)
 """
     Calculates the quasi-static ionization rates for a defined pulse based on the provided time grid and laser field.
 
@@ -246,7 +248,7 @@ def QSRate(t_grid, laser_field, param_dict)
 """
 
 
-def QSProb(laser_field, param_dict, dt=2)
+def get_probability_quasi_static_limit(laser_field, param_dict, dt=2)
 """
     Calculates the ionization probability for a defined pulse based on the provided laser field and parameters.
 
@@ -270,7 +272,14 @@ def QSProb(laser_field, param_dict, dt=2)
             media_name: Name of the medium (e.g., "Hydrogen", "Helium", etc.)
             
         Returns:
+        if media_name in predefined_parameters:
             Dictionary of parameters for the specified medium
+        elif media_name==None:
+            list of available mediums
+        else:
+            Raises ValueError if the medium is not recognized. And provides list of available mediums
+        """
+
     """
 ```
 
@@ -286,16 +295,16 @@ params = get_parameters("Hydrogen")  # or "Helium", "Neon", etc.
 | Parameter | Description | Typical Value |
 |-----------|-------------|---------------|
 | E_g | Ionization potential (a.u.) | 0.5 |
-| tau | Time constant for Gaussian smearing | 1.0 |
-| t0 | Normalization factor | 1.0 |
-| t1 | xi1 term multiplier | 0.1 |
-| t2 | xi2 term multiplier | 0.1 |
-| t3 | Denominator power | 0.5 |
+| a1 | Time constant for Gaussian smearing | 1.0 |
+| a0 | Normalization factor | 1.0 |
+| a5 | xi1 term multiplier | 1.0 |
+| a6 | xi2 term multiplier | 1.0 |
+| a4 | Denominator power | 0.5 |
 | t4 | xi1 power | 1.0 |
 | t5 | xi2 power | 1.0 |
 | αPol | Polarizability | 0.0 |
-| e1 | Exponential decay for term1 | 1.0 |
-| e2 | Exponential decay for term2 | 1.0 |
+| a2 | Exponential decay for term1 | 1.0 |
+| a3 | Exponential decay for term2 | 1.0 |
 
 ### Available Media
 
@@ -364,7 +373,7 @@ This project is licensed under the MIT License - see the LICENSE file for detail
 If you use GASFIR in your research, please cite:
 
 ```bibtex
-@article{gasfir2024,
+@article{gasfir2025,
     author = {Agarwal, Manoram},
     title = {GASFIR: General Approximator for Strong Field Ionization Rates},
     year = {2025},

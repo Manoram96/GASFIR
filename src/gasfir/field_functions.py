@@ -375,6 +375,7 @@ class LaserField:
         A0 = np.sqrt(peak_intensity/1e15 * 0.02849451308 / w0**2) # amplitude
         tau = np.pi*FWHM/(4*np.arccos(2**(-1/(2*envelope_N)))) # duration
         self._pulses.append((w0, A0, CEP, tau, envelope_N, t0))
+        
     def get_central_wavelength(self) -> float:
         """Get the central wavelength of the pulse.
 
@@ -383,6 +384,13 @@ class LaserField:
         """
         au = AtomicUnits()
         return [2*np.pi*au.speed_of_light/(pulse[0])*au.nm for pulse in self._pulses]
+    def get_peak_intensity(self) -> float:
+        """Get the peak intensity of the pulse.
+
+        Returns:
+            Peak intensity in W/cm^2
+        """
+        return [pulse[1]**2*1e15/ 0.02849451308 * pulse[0]**2 for pulse in self._pulses]
 
 
     def get_ponderomotive_energy(self) -> float:
@@ -446,7 +454,7 @@ class LaserField:
             return None
         return np.linspace(t_min, t_max, npoint)
     
-    def get_tGrid_dt(self, dt=1):
+    def get_tGrid_dt(self, dt=1.):
         t_min, t_max = self.get_time_interval()
         if t_min is None or t_max is None:
             return None
@@ -542,12 +550,28 @@ class LaserField:
         result = np.zeros(t.size)
         if not self._pulses:
             return result
-            
-        for w0, A0, cep, tau, N, t0 in self._pulses:
-            if A0 == 0:
-                continue
+        elif len(self._pulses) == 1:
+            w0, A0, cep, tau, N, t0 = self._pulses[0]
             assert(N == 8)
-            result += _compute_int_A2_core(t, w0, A0, cep, tau, N, t0)
+            return _compute_int_A2_core(t, w0, A0, cep, tau, N, t0)
+        tmp_t = self.get_tGrid_dt(dt=0.125/16.)
+        tmp_A = self.Vector_potential(tmp_t) 
+        from scipy.integrate import cumulative_simpson
+        tmp_A2 = cumulative_simpson(y=tmp_A**2, x=tmp_t, initial=0) # Numerical integration
+        # interpolate the result to the original time grid
+        from scipy.interpolate import interp1d
+        interp_func = interp1d(tmp_t, tmp_A2, bounds_error=False, fill_value=(tmp_A2[0], tmp_A2[-1]))
+        result = interp_func(t)
+        
+
+        # for w0, A0, cep, tau, N, t0 in self._pulses:
+        #     if A0 == 0:
+        #         continue
+        #     assert(N == 8)
+        #     result += _compute_int_A2_core(t, w0, A0, cep, tau, N, t0)
+        
+
+
             
         if self.cache_results == True:
             self._cached_int_A2 = result.copy()
@@ -564,12 +588,24 @@ class LaserField:
         result = np.zeros(t.size)
         if not self._pulses:
             return result
-            
-        for w0, A0, cep, tau, N, t0 in self._pulses:
-            if A0 == 0:
-                continue
+        elif len(self._pulses) == 1:
+            w0, A0, cep, tau, N, t0 = self._pulses[0]
             assert(N == 8)
-            result += _compute_int_E2_core(t, w0, A0, cep, tau, N, t0)
+            return _compute_int_E2_core(t, w0, A0, cep, tau, N, t0)
+        tmp_t = self.get_tGrid_dt(dt=0.125/4.)
+        tmp_E = self.Electric_Field(tmp_t)
+        from scipy.integrate import cumulative_simpson
+        tmp_E2 = cumulative_simpson(y=tmp_E**2, x=tmp_t, initial=0)
+        # interpolate the result to the original time grid
+        from scipy.interpolate import interp1d
+        interp_func = interp1d(tmp_t, tmp_E2, bounds_error=False, fill_value=(tmp_E2[0], tmp_E2[-1]))
+        result = interp_func(t)
+            
+        # for w0, A0, cep, tau, N, t0 in self._pulses:
+        #     if A0 == 0:
+        #         continue
+        #     assert(N == 8)
+        #     result += _compute_int_E2_core(t, w0, A0, cep, tau, N, t0)
             
         if self.cache_results == True:
             self._cached_int_E2 = result.copy()
@@ -577,8 +613,7 @@ class LaserField:
 
     def w0(self):
         return [w0 for w0, _, _, _, _, _ in self._pulses]
-        
-        
+           
 class PulseFitter:
     """
     A class to fit experimental electric field data with multiple cos8 pulses and return the corresponding laser field object.
@@ -715,3 +750,266 @@ class PulseFitter:
         plt.show()
         print("if not happy with the fit, try the number of pulses and if that is insufficient, try to change the min and max values of the parameters in fit()")
   
+class FieldTrace:
+    def __init__(self, cache_results: bool = True):
+        """Initialize LaserField.
+
+        Args:
+            cache_results: Whether to cache computed results
+        """
+        self._pulses = []
+        self._cache = {}
+        self.cache_results = cache_results
+        # Initialize cache variables
+        self._cached_t_for_A = None
+        self._cached_A = None
+        self._cached_t_for_E = None
+        self._cached_E = None
+        self._cached_t_for_int_A = None
+        self._cached_int_A = None
+        self._cached_t_for_int_A2 = None
+        self._cached_int_A2 = None
+        self._cached_t_for_int_E2 = None
+        self._cached_int_E2 = None
+    def add_pulse_from_field_trace(self, time_stamps: np.ndarray, field_trace: np.ndarray, t0: float = 0.0) -> None:
+        """Add a pulse from x and y data.
+
+        Args:
+            time_stamps: Array of  time stamps at which field was sampled (in atomic units)
+            field_trace: Array of measured field values (in atomic units)
+            t0: Time offset (default: 0.0) : useful in case aligning with other pulses
+        """
+        if len(time_stamps) != len(field_trace):
+            raise ValueError("Time stamps and field trace must have the same length.")
+                
+    def get_central_wavelength(self) -> float:
+        """Get the central wavelength of the pulse.
+
+        Returns:
+            Central wavelength in nm
+        """
+        au = AtomicUnits()
+        return [2*np.pi*au.speed_of_light/(pulse[0])*au.nm for pulse in self._pulses]
+
+
+    def get_ponderomotive_energy(self) -> float:
+        """Calculate ponderomotive energy.
+
+        Returns:
+            Ponderomotive energy in atomic units
+        """
+        if not self._pulses:
+            return 0.0
+        Up=0.0
+        Up = max(self.Vector_potential(self.get_tgrid()))**2/4
+        return Up
+
+    def get_initial_KE_energy(self, Ip: float) -> float:
+        """Calculate initial kinetic energy.
+
+        Args:
+            Ip: Ionization potential in atomic units
+
+        Returns:
+            Initial kinetic energy in atomic units
+        """
+        if not self._pulses:
+            return 0.0
+        initKE=[]
+        for i in range(len(self._pulses)):
+            nPhoton=int(Ip / (self._pulses[i][0] ))+1
+            initKE.append(nPhoton* self._pulses[i][0] - Ip)
+        return np.mean(initKE)
+
+    def get_total_energy(self, Ip: float) -> float:
+        """Calculate total energy.
+
+        Args:
+            Ip: Ionization potential in atomic units
+
+        Returns:
+            Total energy in atomic units
+        """
+        return self.get_initial_KE_energy(Ip) + self.get_ponderomotive_energy()
+
+    def get_time_interval(self) -> Tuple[float, float]:
+        """Get time interval containing the pulse.
+
+        Returns:
+            Tuple of (start_time, end_time) in atomic units
+        """
+        if not self._pulses:
+            return((None, None))
+        t_min = self._pulses[0][5] - self._pulses[0][3]
+        t_max = self._pulses[0][5] + self._pulses[0][3]
+        for i in range(1, len(self._pulses)):
+            t_min = min(t_min, self._pulses[i][5] - self._pulses[i][3])
+            t_max = max(t_max, self._pulses[i][5] + self._pulses[i][3])
+        return (t_min, t_max)
+    
+    def get_tgrid(self, npoint=1000):
+        t_min, t_max = self.get_time_interval()
+        if t_min is None or t_max is None:
+            return None
+        return np.linspace(t_min, t_max, npoint)
+    
+    def get_tGrid_dt(self, dt=1.):
+        t_min, t_max = self.get_time_interval()
+        if t_min is None or t_max is None:
+            return None
+        return np.arange(t_min, t_max+dt, dt)
+    
+    def reset(self, cache_results=True):
+        self._pulses = []
+        self._cache = {}
+        self.cache_results = cache_results
+        self._cached_t_for_A = None
+        self._cached_A = None
+        self._cached_t_for_E = None
+        self._cached_E = None
+        self._cached_t_for_int_A = None
+        self._cached_int_A = None
+        self._cached_t_for_int_A2 = None
+        self._cached_int_A2 = None
+        self._cached_t_for_int_E2 = None
+        self._cached_int_E2 = None
+
+    def Vector_potential(self, t):
+        t = np.asarray(t)
+        if self.cache_results == True:
+            if self._cached_t_for_A is None or not(np.array_equal(t, self._cached_t_for_A)):
+                self._cached_t_for_A = t.copy()
+            elif not(self._cached_A is None):
+                return self._cached_A
+        
+        Field = np.zeros(t.size)
+        if not self._pulses:
+            return Field
+            
+        for w0, A0, cep, tau, N, t0 in self._pulses:
+            if A0 == 0:
+                continue
+            Field += _compute_vector_potential_core(t, w0, A0, cep, tau, N, t0)
+            
+        if self.cache_results == True:
+            self._cached_A = Field.copy()
+        return Field
+
+    def Electric_Field(self, t):
+        t = np.asarray(t)
+        if self.cache_results == True:
+            if self._cached_t_for_E is None or not(np.array_equal(t, self._cached_t_for_E)):
+                self._cached_t_for_E = t.copy()
+            elif not(self._cached_E is None):
+                return self._cached_E
+                
+        Field = np.zeros(t.size)
+        if not self._pulses:
+            return Field
+            
+        for w0, A0, cep, tau, N, t0 in self._pulses:
+            if A0 == 0:
+                continue
+            Field += _compute_electric_field_core(t, w0, A0, cep, tau, N, t0)
+            
+        if self.cache_results == True:
+            self._cached_E = Field.copy()
+        return Field
+
+    def int_A(self, t):
+        t = np.asarray(t)
+        if self.cache_results == True:
+            if self._cached_t_for_int_A is None or not(np.array_equal(t, self._cached_t_for_int_A)):
+                self._cached_t_for_int_A = t.copy()
+            elif not(self._cached_int_A is None):
+                return self._cached_int_A
+                
+        result = np.zeros(t.size)
+        if not self._pulses:
+            return result
+            
+        for w0, A0, cep, tau, N, t0 in self._pulses:
+            if A0 == 0:
+                continue
+            assert(N == 8)
+            result += _compute_int_A_core(t, w0, A0, cep, tau, N, t0)
+            
+        if self.cache_results == True:
+            self._cached_int_A = result.copy()
+        return result
+
+    def int_A2(self, t):
+        t = np.asarray(t)
+        if self.cache_results == True:
+            if self._cached_t_for_int_A2 is None or not(np.array_equal(t, self._cached_t_for_int_A2)):
+                self._cached_t_for_int_A2 = t.copy()
+            elif not(self._cached_int_A2 is None):
+                return self._cached_int_A2
+                
+        result = np.zeros(t.size)
+        if not self._pulses:
+            return result
+        elif len(self._pulses) == 1:
+            w0, A0, cep, tau, N, t0 = self._pulses[0]
+            assert(N == 8)
+            return _compute_int_A2_core(t, w0, A0, cep, tau, N, t0)
+        tmp_t = self.get_tGrid_dt(dt=0.125/16.)
+        tmp_A = self.Vector_potential(tmp_t) 
+        from scipy.integrate import cumulative_simpson
+        tmp_A2 = cumulative_simpson(y=tmp_A**2, x=tmp_t, initial=0) # Numerical integration
+        # interpolate the result to the original time grid
+        from scipy.interpolate import interp1d
+        interp_func = interp1d(tmp_t, tmp_A2, bounds_error=False, fill_value=(tmp_A2[0], tmp_A2[-1]))
+        result = interp_func(t)
+        
+
+        # for w0, A0, cep, tau, N, t0 in self._pulses:
+        #     if A0 == 0:
+        #         continue
+        #     assert(N == 8)
+        #     result += _compute_int_A2_core(t, w0, A0, cep, tau, N, t0)
+        
+
+
+            
+        if self.cache_results == True:
+            self._cached_int_A2 = result.copy()
+        return result
+
+    def int_E2(self, t):
+        t = np.asarray(t)
+        if self.cache_results == True:
+            if self._cached_t_for_int_E2 is None or not(np.array_equal(t, self._cached_t_for_int_E2)):
+                self._cached_t_for_int_E2 = t.copy()
+            elif not(self._cached_int_E2 is None):
+                return self._cached_int_E2
+                
+        result = np.zeros(t.size)
+        if not self._pulses:
+            return result
+        elif len(self._pulses) == 1:
+            w0, A0, cep, tau, N, t0 = self._pulses[0]
+            assert(N == 8)
+            return _compute_int_E2_core(t, w0, A0, cep, tau, N, t0)
+        tmp_t = self.get_tGrid_dt(dt=0.125/4.)
+        tmp_E = self.Electric_Field(tmp_t)
+        from scipy.integrate import cumulative_simpson
+        tmp_E2 = cumulative_simpson(y=tmp_E**2, x=tmp_t, initial=0)
+        # interpolate the result to the original time grid
+        from scipy.interpolate import interp1d
+        interp_func = interp1d(tmp_t, tmp_E2, bounds_error=False, fill_value=(tmp_E2[0], tmp_E2[-1]))
+        result = interp_func(t)
+            
+        # for w0, A0, cep, tau, N, t0 in self._pulses:
+        #     if A0 == 0:
+        #         continue
+        #     assert(N == 8)
+        #     result += _compute_int_E2_core(t, w0, A0, cep, tau, N, t0)
+            
+        if self.cache_results == True:
+            self._cached_int_E2 = result.copy()
+        return result
+
+    def w0(self):
+        return [w0 for w0, _, _, _, _, _ in self._pulses]
+     
