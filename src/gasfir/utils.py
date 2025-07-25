@@ -9,6 +9,28 @@ from typing import Dict, List, Optional, Tuple, Union
 import numpy as np
 import numpy.typing as npt
 from numba import njit
+from scipy.interpolate import CubicSpline
+from scipy.integrate import cumulative_simpson
+
+class AtomicUnits:
+    """Constants in atomic units.
+    
+    This class provides conversion factors between SI units and atomic units,
+    as well as fundamental constants in atomic units.
+    """
+    
+    meter: float = 5.2917720859e-11  # atomic unit of length in meters
+    nm: float = 5.2917721e-2  # atomic unit of length in nanometres
+    second: float = 2.418884328e-17  # atomic unit of time in seconds
+    fs: float = 2.418884328e-2  # atomic unit of time in femtoseconds
+    Joule: float = 4.359743935e-18  # atomic unit of energy in Joules
+    eV: float = 27.21138383  # atomic unit of energy in electronvolts
+    Volts_per_meter: float = 5.142206313e+11  # atomic unit of electric field in V/m
+    Volts_per_Angstrom: float = 51.42206313  # atomic unit of electric field in V/Angström
+    speed_of_light: float = 137.035999  # vacuum speed of light in atomic units
+    Coulomb: float = 1.60217646e-19  # atomic unit of electric charge in Coulombs
+    PW_per_cm2_au: float = 0.02849451308  # PW/cm^2 in atomic units
+
 
 @njit()
 def soft_window(
@@ -272,3 +294,117 @@ def get_momentum_grid(div_p, div_theta, laser_field, Ip):
                                             , np.arange(p_phys_max+dp, 2*p_phys_max, dp*8))))
     window = soft_window(p_grid, p_phys_max, 2*p_phys_max)
     return p_grid, Theta_grid, window
+
+def FourierTransform(t, Y, omega=None, is_periodic=False, a0=None):
+    r""" Apply the FFT in an easy-to-use way.
+
+    Parameters
+    ----------
+    t (N_t): time discretization of Y(t); the array must be sorted in
+        ascending order;
+    Y (N_t, N_data): time-dependent data to Fourier transform;
+    omega (N_omega): circular frequencies; the array must be sorted in
+        ascending order;
+    is_periodic: if 'true', then Y(t) is assumed to be periodic, and the
+        time step is expected to be constant, so that Y(t[-1]+dt) = Y(t[0]);
+        if 'false', the function takes some precaution to avoid artifacts
+        induced by the fact that discrete Fourier transform implicitly
+        assumes periodic data;
+    a0 (scalar or an array of length N_data): if the input data represents
+        a pulse that is not centered in the middle of its time window, then
+        knowing the center of the pulse helps avoid interpolation artifacts;
+        this parameter specifies the central time of each pulse;
+
+    Returns
+    -------
+    If omega is None, the function returns a tuple of two elements: the
+    Fourier-transformed 'Y' and an array of circular frequencies;
+    otherwise, the function returns F[Y] at the specified frequencies:
+        $ F[Y](\omega) = \int_{-\infty}^\infty dt Y(t) \exp(i \omega t). $
+    """
+    max_N_fft = 2**20
+    N_t = len(t)
+    shape_length = len(Y.shape)
+    if shape_length == 1:
+        Y = Y.reshape((N_t, 1))
+    N_data = Y.shape[1]
+    assert(N_t > 1)
+    dt = np.min(np.diff(t))
+    if is_periodic:
+        T = t[-1] - t[0] + np.mean(np.diff(t)) # period assuming a constant step
+    if omega is None:
+        dw = 2 * np.pi / (dt * N_t)
+    else:
+        if len(omega) == 1: # no need to do FFT
+            integrand = Y * np.exp(1j * omega * t.reshape((N_t, 1)))
+            result = np.trapz(integrand, t, axis=0)
+            if is_periodic:
+                result += 0.5 * dt * (integrand[0] + integrand[-1])
+            return result
+        dw = np.min(np.diff(omega))
+    # FFT discretization
+    if is_periodic:
+        N_fft = N_t
+        while 2 * np.pi / (dt * N_fft) > 1.1 * dw and N_fft < max_N_fft:
+            N_fft *= 2
+    else:
+        N_fft = 2**int(round(np.log(2 * np.pi / (dt * dw)) / np.log(2.0)))
+        while (N_fft-1)*dt < t[-1] - t[0] and N_fft < max_N_fft:
+            N_fft *= 2
+        if not (omega is None):
+            while (omega[-1] > np.pi / dt * (1 - 2.0/N_fft) or \
+                -omega[0] > np.pi / dt) and N_fft < max_N_fft:
+                dt /= 2.0
+                N_fft *= 2
+    dw = 2 * np.pi / (dt * N_fft)
+    if a0 is None:
+        tc = 0.5 * (t[0] + t[-1])
+        i0 = np.argmin(np.abs(t - tc)) # this element will be treated as t=0
+        a0 = t[i0] * np.ones(N_data)
+    t_grid = dt * np.fft.ifftshift(np.arange(N_fft) - N_fft//2)
+    Z = np.zeros((N_fft, N_data), dtype=Y.dtype)
+    for j in range(N_data):
+        if np.isscalar(a0):
+            tt = t - a0
+        else:
+            tt = t - a0[j]
+        if is_periodic:
+            Z[:,j] = np.interp(t_grid, tt, Y[:,j], period=T)
+        else:
+            Z[:,j] = np.interp(t_grid, tt, Y[:,j], left=0.0, right=0.0)
+    if np.isscalar(a0):
+        a0 = a0 * np.ones((1, N_data))
+    else:
+        a0 = np.reshape(a0, (1, N_data))
+    # FFT
+    Z = np.fft.fftshift(np.fft.ifft(Z, axis=0), axes=0) * (N_fft * dt)
+    w_grid = dw * (np.arange(N_fft) - N_fft//2)
+    if omega is None:
+        return (Z * np.exp(1j * a0 * w_grid.reshape((N_fft, 1))), w_grid)
+        ## return (Z[N_fft//2:,:], w_grid[N_fft//2:])
+    # interpolate the result
+    result = np.zeros((len(omega), N_data), dtype=complex)
+    for j in range(N_data):
+        result[:,j] = np.interp(omega, w_grid, Z[:,j], left=0.0, right=0.0)
+    # correct for a0
+    result = result * np.exp(1j * a0 * omega.reshape((len(omega), 1)))
+    if shape_length == 1:
+        result = result.reshape(len(omega))
+    return result
+
+def get_cummulative_integral_spline(t: npt.NDArray[np.float64],  Y: npt.NDArray[np.float64|np.complex128]) -> CubicSpline:
+    """Calculate the cumulative integral of a function Y(t) over a time grid.
+
+    This function computes the cumulative integral of Y(t) over the time grid
+    defined by t and returns a scipy PPoly instance.
+
+    Args:
+        t: Input time grid (1D array)..
+        Y: Function values at t_in (1D array).
+
+    Returns:
+        Cumulative integral values at t_out.
+    """
+    integral=cumulative_simpson(Y, x=t, initial=0.0, axis=0)
+    # Interpolate the cumulative integral to the output time grid
+    return CubicSpline(t, integral, bc_type='natural')
