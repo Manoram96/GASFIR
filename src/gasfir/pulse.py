@@ -340,3 +340,19 @@ class ConstructPulseFromData(PulseBase):
         return np.real(result * np.exp(1j * self.cep_shift))
     def _vector_potential(self, t: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
         """Calculate the vector potential at time t."""
+        # time grid with 0.125 au step 
+        timeGrid = self.get_tgrid(dt=0.125)
+        # calculate cumulative integral of the electric field
+        return get_cummulative_integral_spline(t=timeGrid, Y=self._e_field(timeGrid))(t - self.t0).astype(np.float64)
+    def _cummulative_vector_potential(self, t: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+        """Calculate the cumulative integral of vector potential up to time t, starting from -inf (pulse begin)."""
+        timeGrid = self.get_tgrid(dt=0.125)
+        return get_cummulative_integral_spline(t=timeGrid, Y=self._vector_potential(timeGrid))(t - self.t0).astype(np.float64)
+    def _cummulative_vector_potential_squared(self, t: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+        """Calculate the cumulative integral of squared vector potential up to time t, starting from -inf (pulse begin)."""
+        timeGrid = self.get_tgrid(dt=0.125)
+        return get_cummulative_integral_spline(t=timeGrid, Y=self._vector_potential(timeGrid)**2)(t - self.t0).astype(np.float64)
+    def _cummulative_electric_field_squared(self, t: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+        """Calculate the cumulative integral of squared electric field up to time t, starting from -inf (pulse begin)."""
+        timeGrid = self.get_tgrid(dt=0.125)
+        return get_cummulative_integral_spline(t=timeGrid, Y=self._e_field(timeGrid)**2)(t - self.t0).astype(np.float64)
