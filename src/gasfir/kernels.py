@@ -74,25 +74,24 @@ def Kernel_f_term(
         params: Dictionary containing the kernel parameters:
             a0: Normalization factor
             a1: Time constant related to smearing of Gaussian
-            a5: Multiplier of xi1**2 in numerator
+            internal_par_xi1: Multiplier of xi1**2 in numerator
             a6: Multiplier of xi2**2 in numerator
             a4: Power of denominator (Coulomb effects)
-            t4: Power of xi1 term in numerator
-            t5: Power of xi2 term in numerator
+            internal_param_pxi1: Power of xi1 term in numerator
+            internal_param_pxi2: Power of xi2 term in numerator
 
     Returns:
         Complex value representing the pre-exponential factor
     """
     a0 = params['a0']
-    a5 = params['a5']
+    internal_par_xi1 = params['internal_par_xi1']
     a6 = params['a6']
     a4 = params['a4']
-    t4 = params['t4']
-    t5 = params['t5']
-    a1 = params['a1']
+    internal_param_pxi1 = params['internal_param_pxi1']
+    internal_param_pxi2 = params['internal_param_pxi2']
     
     return (1j*np.pi)**1.5 * a0 * EFp * EFm * term0**(1.5+a4) * (
-        2*term0 - 4*a5*term1**t4 - 4*a6*(term2*term0**2*Ti**2)**t5
+        2*term0 - 4*internal_par_xi1*term1**internal_param_pxi1 - 4*a6*(term2*term0**2*Ti**2)**internal_param_pxi2
     )
     
 
