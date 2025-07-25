@@ -4,11 +4,12 @@ npm-debug.log
 
 # Python
 __pycache__/
-src/gasfir/__pychache__/
+src/gasfir/__pychache__/*
 *.py[cod]
 *.pyo
 *.pyd
 *.ipynb
+*.pyc
 # Virtual environments
 env/
 venv/
