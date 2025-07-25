@@ -1,6 +1,7 @@
 # The quasistatic ionisation rate of atomic hydrogen:
 # column 1: electric field [atomic units]
 # column 2: log(ionisation rate [at. units])
+0.02 -28.1418467397
 0.040000000000000001 -12.456407556174076 
 0.050000000000000003 -9.4693162304121561 
 0.059999999999999998 -7.5711931949084468 

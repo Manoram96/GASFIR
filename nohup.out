@@ -1,0 +1,224 @@
+[W 2025-07-21 21:40:21.371 ServerApp] A `_jupyter_server_extension_points` function was not found in jupyter_lsp. Instead, a `_jupyter_server_extension_paths` function was found and will be used for now. This function name will be deprecated in future releases of Jupyter Server.
+[W 2025-07-21 21:40:21.999 ServerApp] A `_jupyter_server_extension_points` function was not found in notebook_shim. Instead, a `_jupyter_server_extension_paths` function was found and will be used for now. This function name will be deprecated in future releases of Jupyter Server.
+[I 2025-07-21 21:40:23.130 ServerApp] Extension package panel.io.jupyter_server_extension took 1.1301s to import
+[I 2025-07-21 21:40:23.130 ServerApp] jupyter_lsp | extension was successfully linked.
+[I 2025-07-21 21:40:23.140 ServerApp] jupyter_server_terminals | extension was successfully linked.
+[I 2025-07-21 21:40:23.146 ServerApp] jupyterlab | extension was successfully linked.
+[I 2025-07-21 21:40:23.153 ServerApp] notebook | extension was successfully linked.
+[I 2025-07-21 21:40:23.411 ServerApp] notebook_shim | extension was successfully linked.
+[I 2025-07-21 21:40:23.411 ServerApp] panel.io.jupyter_server_extension | extension was successfully linked.
+[I 2025-07-21 21:40:23.436 ServerApp] notebook_shim | extension was successfully loaded.
+[I 2025-07-21 21:40:23.438 ServerApp] jupyter_lsp | extension was successfully loaded.
+[I 2025-07-21 21:40:23.439 ServerApp] jupyter_server_terminals | extension was successfully loaded.
+[I 2025-07-21 21:40:23.441 LabApp] JupyterLab extension loaded from /home/manoram/anaconda3/lib/python3.12/site-packages/jupyterlab
+[I 2025-07-21 21:40:23.441 LabApp] JupyterLab application directory is /home/manoram/anaconda3/share/jupyter/lab
+[I 2025-07-21 21:40:23.441 LabApp] Extension Manager is 'pypi'.
+[I 2025-07-21 21:40:23.444 ServerApp] jupyterlab | extension was successfully loaded.
+[I 2025-07-21 21:40:23.447 ServerApp] notebook | extension was successfully loaded.
+[I 2025-07-21 21:40:23.448 ServerApp] panel.io.jupyter_server_extension | extension was successfully loaded.
+[I 2025-07-21 21:40:23.448 ServerApp] Serving notebooks from local directory: /home/manoram/Synchronised/gasfir
+[I 2025-07-21 21:40:23.448 ServerApp] Jupyter Server 2.14.1 is running at:
+[I 2025-07-21 21:40:23.448 ServerApp] http://localhost:8888/tree?token=30900e7a3501709a5c0139841afae8b90359a9a84f27474b
+[I 2025-07-21 21:40:23.448 ServerApp]     http://127.0.0.1:8888/tree?token=30900e7a3501709a5c0139841afae8b90359a9a84f27474b
+[I 2025-07-21 21:40:23.448 ServerApp] Use Control-C to stop this server and shut down all kernels (twice to skip confirmation).
+[C 2025-07-21 21:40:23.450 ServerApp] 
+    
+    To access the server, open this file in a browser:
+        file:///home/manoram/.local/share/jupyter/runtime/jpserver-1637650-open.html
+    Or copy and paste one of these URLs:
+        http://localhost:8888/tree?token=30900e7a3501709a5c0139841afae8b90359a9a84f27474b
+        http://127.0.0.1:8888/tree?token=30900e7a3501709a5c0139841afae8b90359a9a84f27474b
+[I 2025-07-21 21:40:24.008 ServerApp] Skipped non-installed server(s): bash-language-server, dockerfile-language-server-nodejs, javascript-typescript-langserver, jedi-language-server, julia-language-server, pyright, python-language-server, r-languageserver, sql-language-server, texlab, typescript-language-server, unified-language-server, vscode-css-languageserver-bin, vscode-html-languageserver-bin, vscode-json-languageserver-bin, yaml-language-server
+[W 2025-07-21 21:41:01.997 ServerApp] 404 GET /hub/api (@127.0.0.1) 14.85ms referer=None
+[I 2025-07-21 21:41:02.008 ServerApp] 302 GET / (@127.0.0.1) 0.39ms
+[I 2025-07-21 21:41:02.012 JupyterNotebookApp] 302 GET /tree? (@127.0.0.1) 0.48ms
+[W 2025-07-21 21:41:18.176 ServerApp] 404 GET /hub/api (@127.0.0.1) 0.93ms referer=None
+[I 2025-07-21 21:41:18.183 ServerApp] 302 GET / (@127.0.0.1) 0.36ms
+[I 2025-07-21 21:41:18.186 JupyterNotebookApp] 302 GET /tree? (@127.0.0.1) 0.44ms
+[W 2025-07-21 21:41:22.726 ServerApp] 401 POST /login? (@127.0.0.1) 0.90ms referer=None
+[W 2025-07-21 21:41:22.749 ServerApp] wrote error: 'Forbidden'
+    Traceback (most recent call last):
+      File "/home/manoram/anaconda3/lib/python3.12/site-packages/tornado/web.py", line 1788, in _execute
+        result = method(*self.path_args, **self.path_kwargs)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+      File "/home/manoram/anaconda3/lib/python3.12/site-packages/tornado/web.py", line 3289, in wrapper
+        url = self.get_login_url()
+              ^^^^^^^^^^^^^^^^^^^^
+      File "/home/manoram/anaconda3/lib/python3.12/site-packages/jupyter_server/base/handlers.py", line 783, in get_login_url
+        raise web.HTTPError(403)
+    tornado.web.HTTPError: HTTP 403: Forbidden
+[W 2025-07-21 21:41:22.754 ServerApp] 403 GET /api/kernels?1753126882739 (@127.0.0.1) 6.65ms referer=None
+[W 2025-07-21 21:41:22.755 ServerApp] wrote error: 'Forbidden'
+    Traceback (most recent call last):
+      File "/home/manoram/anaconda3/lib/python3.12/site-packages/tornado/web.py", line 1788, in _execute
+        result = method(*self.path_args, **self.path_kwargs)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+      File "/home/manoram/anaconda3/lib/python3.12/site-packages/tornado/web.py", line 3289, in wrapper
+        url = self.get_login_url()
+              ^^^^^^^^^^^^^^^^^^^^
+      File "/home/manoram/anaconda3/lib/python3.12/site-packages/jupyter_server/base/handlers.py", line 783, in get_login_url
+        raise web.HTTPError(403)
+    tornado.web.HTTPError: HTTP 403: Forbidden
+[W 2025-07-21 21:41:22.755 ServerApp] 403 GET /api/kernels?1753126882744 (@127.0.0.1) 7.23ms referer=None
+[W 2025-07-21 21:41:22.755 ServerApp] wrote error: 'Forbidden'
+    Traceback (most recent call last):
+      File "/home/manoram/anaconda3/lib/python3.12/site-packages/tornado/web.py", line 1788, in _execute
+        result = method(*self.path_args, **self.path_kwargs)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+      File "/home/manoram/anaconda3/lib/python3.12/site-packages/tornado/web.py", line 3289, in wrapper
+        url = self.get_login_url()
+              ^^^^^^^^^^^^^^^^^^^^
+      File "/home/manoram/anaconda3/lib/python3.12/site-packages/jupyter_server/base/handlers.py", line 783, in get_login_url
+        raise web.HTTPError(403)
+    tornado.web.HTTPError: HTTP 403: Forbidden
+[W 2025-07-21 21:41:22.756 ServerApp] 403 GET /api/sessions?1753126882745 (@127.0.0.1) 7.66ms referer=None
+[W 2025-07-21 21:41:22.756 ServerApp] wrote error: 'Forbidden'
+    Traceback (most recent call last):
+      File "/home/manoram/anaconda3/lib/python3.12/site-packages/tornado/web.py", line 1788, in _execute
+        result = method(*self.path_args, **self.path_kwargs)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+      File "/home/manoram/anaconda3/lib/python3.12/site-packages/tornado/web.py", line 3289, in wrapper
+        url = self.get_login_url()
+              ^^^^^^^^^^^^^^^^^^^^
+      File "/home/manoram/anaconda3/lib/python3.12/site-packages/jupyter_server/base/handlers.py", line 783, in get_login_url
+        raise web.HTTPError(403)
+    tornado.web.HTTPError: HTTP 403: Forbidden
+[W 2025-07-21 21:41:22.757 ServerApp] 403 GET /api/kernelspecs?1753126882733 (@127.0.0.1) 8.13ms referer=None
+[W 2025-07-21 21:41:22.769 ServerApp] 404 GET /hub/api (@127.0.0.1) 1.14ms referer=None
+[I 2025-07-21 21:41:22.774 ServerApp] 302 GET / (@127.0.0.1) 0.30ms
+[I 2025-07-21 21:41:22.775 JupyterNotebookApp] 302 GET /tree? (@127.0.0.1) 0.33ms
+[W 2025-07-22 00:19:14.387 ServerApp] A `_jupyter_server_extension_points` function was not found in jupyter_lsp. Instead, a `_jupyter_server_extension_paths` function was found and will be used for now. This function name will be deprecated in future releases of Jupyter Server.
+[W 2025-07-22 00:19:14.928 ServerApp] A `_jupyter_server_extension_points` function was not found in notebook_shim. Instead, a `_jupyter_server_extension_paths` function was found and will be used for now. This function name will be deprecated in future releases of Jupyter Server.
+[I 2025-07-22 00:19:15.793 ServerApp] Extension package panel.io.jupyter_server_extension took 0.8611s to import
+[I 2025-07-22 00:19:15.794 ServerApp] jupyter_lsp | extension was successfully linked.
+[I 2025-07-22 00:19:15.799 ServerApp] jupyter_server_terminals | extension was successfully linked.
+[I 2025-07-22 00:19:15.804 ServerApp] jupyterlab | extension was successfully linked.
+[I 2025-07-22 00:19:15.810 ServerApp] notebook | extension was successfully linked.
+[I 2025-07-22 00:19:16.069 ServerApp] notebook_shim | extension was successfully linked.
+[I 2025-07-22 00:19:16.069 ServerApp] panel.io.jupyter_server_extension | extension was successfully linked.
+[I 2025-07-22 00:19:16.082 ServerApp] notebook_shim | extension was successfully loaded.
+[I 2025-07-22 00:19:16.084 ServerApp] jupyter_lsp | extension was successfully loaded.
+[I 2025-07-22 00:19:16.085 ServerApp] jupyter_server_terminals | extension was successfully loaded.
+[I 2025-07-22 00:19:16.090 LabApp] JupyterLab extension loaded from /home/manoram/anaconda3/lib/python3.12/site-packages/jupyterlab
+[I 2025-07-22 00:19:16.090 LabApp] JupyterLab application directory is /home/manoram/anaconda3/share/jupyter/lab
+[I 2025-07-22 00:19:16.090 LabApp] Extension Manager is 'pypi'.
+[I 2025-07-22 00:19:16.094 ServerApp] jupyterlab | extension was successfully loaded.
+[I 2025-07-22 00:19:16.098 ServerApp] notebook | extension was successfully loaded.
+[I 2025-07-22 00:19:16.099 ServerApp] panel.io.jupyter_server_extension | extension was successfully loaded.
+[I 2025-07-22 00:19:16.099 ServerApp] The port 8888 is already in use, trying another port.
+[I 2025-07-22 00:19:16.099 ServerApp] Serving notebooks from local directory: /home/manoram/Synchronised/gasfir
+[I 2025-07-22 00:19:16.099 ServerApp] Jupyter Server 2.14.1 is running at:
+[I 2025-07-22 00:19:16.099 ServerApp] http://localhost:8889/tree?token=ec8314af62a2fb1610637e51a185a87f99aa7fa31fbfd751
+[I 2025-07-22 00:19:16.099 ServerApp]     http://127.0.0.1:8889/tree?token=ec8314af62a2fb1610637e51a185a87f99aa7fa31fbfd751
+[I 2025-07-22 00:19:16.099 ServerApp] Use Control-C to stop this server and shut down all kernels (twice to skip confirmation).
+[C 2025-07-22 00:19:16.101 ServerApp] 
+    
+    To access the server, open this file in a browser:
+        file:///home/manoram/.local/share/jupyter/runtime/jpserver-1872784-open.html
+    Or copy and paste one of these URLs:
+        http://localhost:8889/tree?token=ec8314af62a2fb1610637e51a185a87f99aa7fa31fbfd751
+        http://127.0.0.1:8889/tree?token=ec8314af62a2fb1610637e51a185a87f99aa7fa31fbfd751
+[I 2025-07-22 00:19:16.567 ServerApp] Skipped non-installed server(s): bash-language-server, dockerfile-language-server-nodejs, javascript-typescript-langserver, jedi-language-server, julia-language-server, pyright, python-language-server, r-languageserver, sql-language-server, texlab, typescript-language-server, unified-language-server, vscode-css-languageserver-bin, vscode-html-languageserver-bin, vscode-json-languageserver-bin, yaml-language-server
+[I 2025-07-22 00:19:55.598 ServerApp] 302 GET / (@127.0.0.1) 0.33ms
+[I 2025-07-22 00:19:55.602 JupyterNotebookApp] 302 GET /tree? (@127.0.0.1) 0.93ms
+[I 2025-07-22 00:20:01.703 ServerApp] 302 GET / (@127.0.0.1) 0.28ms
+[I 2025-07-22 00:20:01.705 JupyterNotebookApp] 302 GET /tree? (@127.0.0.1) 0.42ms
+[I 2025-07-22 00:20:09.758 ServerApp] 302 GET / (@127.0.0.1) 0.27ms
+[I 2025-07-22 00:20:09.759 JupyterNotebookApp] 302 GET /tree? (@127.0.0.1) 0.30ms
+[I 2025-07-22 00:20:09.790 ServerApp] Kernel started: e93f0942-65ef-45ba-abe1-1473735d806f
+[I 2025-07-22 00:20:10.287 ServerApp] Connecting to kernel e93f0942-65ef-45ba-abe1-1473735d806f.
+[I 2025-07-22 00:26:51.870 ServerApp] Starting buffering for e93f0942-65ef-45ba-abe1-1473735d806f:bc0e1b9f-1dfb-4dc3-887b-12b978693282
+[I 2025-07-22 00:35:43.955 ServerApp] 302 GET / (@127.0.0.1) 0.35ms
+[I 2025-07-22 00:35:43.977 JupyterNotebookApp] 302 GET /tree? (@127.0.0.1) 0.71ms
+[I 2025-07-22 00:35:45.090 ServerApp] 302 GET / (@127.0.0.1) 0.36ms
+[I 2025-07-22 00:35:45.092 JupyterNotebookApp] 302 GET /tree? (@127.0.0.1) 0.63ms
+[I 2025-07-22 00:35:45.206 ServerApp] Connecting to kernel e93f0942-65ef-45ba-abe1-1473735d806f.
+[I 2025-07-22 00:35:45.206 ServerApp] Discarding 114 buffered messages for e93f0942-65ef-45ba-abe1-1473735d806f:bc0e1b9f-1dfb-4dc3-887b-12b978693282
+[I 2025-07-22 00:37:00.214 ServerApp] Starting buffering for e93f0942-65ef-45ba-abe1-1473735d806f:513ef689-17b9-488c-b12d-751f54f53164
+[I 2025-07-22 10:05:00.185 ServerApp] 302 GET / (@127.0.0.1) 0.66ms
+[I 2025-07-22 10:05:00.192 JupyterNotebookApp] 302 GET /tree? (@127.0.0.1) 0.41ms
+[I 2025-07-22 10:05:02.390 ServerApp] 302 GET / (@127.0.0.1) 0.37ms
+[I 2025-07-22 10:05:02.412 JupyterNotebookApp] 302 GET /tree? (@127.0.0.1) 0.55ms
+[I 2025-07-22 10:05:03.585 ServerApp] Connecting to kernel e93f0942-65ef-45ba-abe1-1473735d806f.
+[I 2025-07-22 10:05:03.586 ServerApp] Discarding 7360 buffered messages for e93f0942-65ef-45ba-abe1-1473735d806f:513ef689-17b9-488c-b12d-751f54f53164
+[I 2025-07-22 10:07:39.660 ServerApp] Starting buffering for e93f0942-65ef-45ba-abe1-1473735d806f:bea1daf8-59be-4469-9176-c4b13486837d
+[I 2025-07-22 10:07:42.742 ServerApp] 302 GET / (@127.0.0.1) 0.34ms
+[I 2025-07-22 10:07:42.745 JupyterNotebookApp] 302 GET /tree? (@127.0.0.1) 0.46ms
+[I 2025-07-22 10:07:42.773 ServerApp] Connecting to kernel e93f0942-65ef-45ba-abe1-1473735d806f.
+[I 2025-07-22 11:44:12.221 ServerApp] Starting buffering for e93f0942-65ef-45ba-abe1-1473735d806f:32cf65e9-a89e-4e8c-aa92-b17f7b42976e
+[I 2025-07-22 11:44:18.725 ServerApp] 302 GET / (@127.0.0.1) 0.25ms
+[I 2025-07-22 11:44:18.730 JupyterNotebookApp] 302 GET /tree? (@127.0.0.1) 0.46ms
+[I 2025-07-22 11:44:19.457 ServerApp] 302 GET / (@127.0.0.1) 0.29ms
+[I 2025-07-22 11:44:19.462 JupyterNotebookApp] 302 GET /tree? (@127.0.0.1) 0.48ms
+[I 2025-07-22 11:44:20.940 ServerApp] Connecting to kernel e93f0942-65ef-45ba-abe1-1473735d806f.
+[I 2025-07-22 11:44:20.940 ServerApp] Discarding 2 buffered messages for e93f0942-65ef-45ba-abe1-1473735d806f:32cf65e9-a89e-4e8c-aa92-b17f7b42976e
+[I 2025-07-22 14:04:41.257 ServerApp] Starting buffering for e93f0942-65ef-45ba-abe1-1473735d806f:6ac9b8c5-5ad1-4bd1-a5ee-19c2cbaebd2a
+[I 2025-07-22 14:04:43.933 ServerApp] 302 GET / (@127.0.0.1) 0.51ms
+[I 2025-07-22 14:04:43.936 JupyterNotebookApp] 302 GET /tree? (@127.0.0.1) 0.55ms
+[I 2025-07-22 14:04:43.955 ServerApp] Connecting to kernel e93f0942-65ef-45ba-abe1-1473735d806f.
+[I 2025-07-22 20:26:19.512 ServerApp] Kernel interrupted: e93f0942-65ef-45ba-abe1-1473735d806f
+[W 2025-07-22 22:35:16.166 ServerApp] A `_jupyter_server_extension_points` function was not found in jupyter_lsp. Instead, a `_jupyter_server_extension_paths` function was found and will be used for now. This function name will be deprecated in future releases of Jupyter Server.
+[W 2025-07-22 22:35:16.556 ServerApp] A `_jupyter_server_extension_points` function was not found in notebook_shim. Instead, a `_jupyter_server_extension_paths` function was found and will be used for now. This function name will be deprecated in future releases of Jupyter Server.
+[I 2025-07-22 22:35:17.238 ServerApp] Extension package panel.io.jupyter_server_extension took 0.6817s to import
+[I 2025-07-22 22:35:17.239 ServerApp] jupyter_lsp | extension was successfully linked.
+[I 2025-07-22 22:35:17.243 ServerApp] jupyter_server_terminals | extension was successfully linked.
+[I 2025-07-22 22:35:17.246 ServerApp] jupyterlab | extension was successfully linked.
+[I 2025-07-22 22:35:17.249 ServerApp] notebook | extension was successfully linked.
+[I 2025-07-22 22:35:17.446 ServerApp] notebook_shim | extension was successfully linked.
+[I 2025-07-22 22:35:17.446 ServerApp] panel.io.jupyter_server_extension | extension was successfully linked.
+[I 2025-07-22 22:35:17.456 ServerApp] notebook_shim | extension was successfully loaded.
+[I 2025-07-22 22:35:17.458 ServerApp] jupyter_lsp | extension was successfully loaded.
+[I 2025-07-22 22:35:17.458 ServerApp] jupyter_server_terminals | extension was successfully loaded.
+[I 2025-07-22 22:35:17.461 LabApp] JupyterLab extension loaded from /home/manoram/anaconda3/lib/python3.12/site-packages/jupyterlab
+[I 2025-07-22 22:35:17.461 LabApp] JupyterLab application directory is /home/manoram/anaconda3/share/jupyter/lab
+[I 2025-07-22 22:35:17.461 LabApp] Extension Manager is 'pypi'.
+[I 2025-07-22 22:35:17.464 ServerApp] jupyterlab | extension was successfully loaded.
+[I 2025-07-22 22:35:17.466 ServerApp] notebook | extension was successfully loaded.
+[I 2025-07-22 22:35:17.467 ServerApp] panel.io.jupyter_server_extension | extension was successfully loaded.
+[I 2025-07-22 22:35:17.467 ServerApp] The port 8888 is already in use, trying another port.
+[I 2025-07-22 22:35:17.468 ServerApp] The port 8889 is already in use, trying another port.
+[I 2025-07-22 22:35:17.468 ServerApp] Serving notebooks from local directory: /home/manoram/Synchronised/gasfir
+[I 2025-07-22 22:35:17.468 ServerApp] Jupyter Server 2.14.1 is running at:
+[I 2025-07-22 22:35:17.468 ServerApp] http://localhost:8890/tree?token=22c2f98f12c39e2755c35edd5a26e9ca67902a0c681dcb94
+[I 2025-07-22 22:35:17.468 ServerApp]     http://127.0.0.1:8890/tree?token=22c2f98f12c39e2755c35edd5a26e9ca67902a0c681dcb94
+[I 2025-07-22 22:35:17.468 ServerApp] Use Control-C to stop this server and shut down all kernels (twice to skip confirmation).
+[C 2025-07-22 22:35:17.470 ServerApp] 
+    
+    To access the server, open this file in a browser:
+        file:///home/manoram/.local/share/jupyter/runtime/jpserver-3789789-open.html
+    Or copy and paste one of these URLs:
+        http://localhost:8890/tree?token=22c2f98f12c39e2755c35edd5a26e9ca67902a0c681dcb94
+        http://127.0.0.1:8890/tree?token=22c2f98f12c39e2755c35edd5a26e9ca67902a0c681dcb94
+[I 2025-07-22 22:35:17.833 ServerApp] Skipped non-installed server(s): bash-language-server, dockerfile-language-server-nodejs, javascript-typescript-langserver, jedi-language-server, julia-language-server, pyright, python-language-server, r-languageserver, sql-language-server, texlab, typescript-language-server, unified-language-server, vscode-css-languageserver-bin, vscode-html-languageserver-bin, vscode-json-languageserver-bin, yaml-language-server
+[I 2025-07-22 22:36:20.288 ServerApp] 302 GET / (@127.0.0.1) 0.42ms
+[I 2025-07-22 22:36:20.290 JupyterNotebookApp] 302 GET /tree? (@127.0.0.1) 0.60ms
+[I 2025-07-22 22:36:24.908 ServerApp] 302 GET / (@127.0.0.1) 0.54ms
+[I 2025-07-22 22:36:24.910 JupyterNotebookApp] 302 GET /tree? (@127.0.0.1) 0.46ms
+[I 2025-07-22 22:36:34.855 ServerApp] 302 GET / (@127.0.0.1) 0.44ms
+[I 2025-07-22 22:36:34.856 JupyterNotebookApp] 302 GET /tree? (@127.0.0.1) 0.41ms
+[I 2025-07-22 22:36:34.888 ServerApp] Kernel started: 0048813a-7d3c-4f84-927f-928be2fd0ba1
+[I 2025-07-22 22:36:35.384 ServerApp] Connecting to kernel 0048813a-7d3c-4f84-927f-928be2fd0ba1.
+[I 2025-07-22 23:01:55.500 ServerApp] Kernel interrupted: 0048813a-7d3c-4f84-927f-928be2fd0ba1
+[I 2025-07-23 01:00:18.645 ServerApp] Kernel interrupted: e93f0942-65ef-45ba-abe1-1473735d806f
+[I 2025-07-23 05:33:20.098 ServerApp] Starting buffering for e93f0942-65ef-45ba-abe1-1473735d806f:291b3859-3a16-4116-a741-80408fab582b
+[I 2025-07-23 05:33:20.100 ServerApp] Starting buffering for 0048813a-7d3c-4f84-927f-928be2fd0ba1:d3b4a9b1-692c-46bb-a1a4-f2b1a51da3e7
+[I 2025-07-23 08:49:40.495 ServerApp] 302 GET / (@127.0.0.1) 0.35ms
+[I 2025-07-23 08:49:40.537 JupyterNotebookApp] 302 GET /tree? (@127.0.0.1) 0.70ms
+[I 2025-07-23 08:49:40.539 ServerApp] 302 GET / (@127.0.0.1) 1.29ms
+[I 2025-07-23 08:49:40.549 JupyterNotebookApp] 302 GET /tree? (@127.0.0.1) 0.50ms
+[I 2025-07-23 08:51:14.489 ServerApp] 302 GET / (@127.0.0.1) 0.49ms
+[I 2025-07-23 08:51:14.500 JupyterNotebookApp] 302 GET /tree? (@127.0.0.1) 4.23ms
+[I 2025-07-23 08:51:14.555 ServerApp] Connecting to kernel e93f0942-65ef-45ba-abe1-1473735d806f.
+[I 2025-07-23 08:51:14.556 ServerApp] Discarding 6787 buffered messages for e93f0942-65ef-45ba-abe1-1473735d806f:291b3859-3a16-4116-a741-80408fab582b
+[I 2025-07-23 09:31:29.725 ServerApp] Kernel interrupted: e93f0942-65ef-45ba-abe1-1473735d806f
+[I 2025-07-23 23:20:54.834 ServerApp] Starting buffering for e93f0942-65ef-45ba-abe1-1473735d806f:61d57bac-3e91-4033-9c3b-e68f0865ad40
+[C 2025-07-24 10:43:27.603 ServerApp] received signal 15, stopping
+[I 2025-07-24 10:43:27.604 ServerApp] Shutting down 6 extensions
+[C 2025-07-24 10:43:27.606 ServerApp] received signal 15, stopping
+[I 2025-07-24 10:43:27.607 ServerApp] Shutting down 6 extensions
+[I 2025-07-24 10:43:27.607 ServerApp] Shutting down 1 kernel
+[C 2025-07-24 10:43:27.608 ServerApp] received signal 15, stopping
+[I 2025-07-24 10:43:27.608 ServerApp] Kernel shutdown: e93f0942-65ef-45ba-abe1-1473735d806f
+[I 2025-07-24 10:43:27.608 ServerApp] Shutting down 6 extensions
+[I 2025-07-24 10:43:27.611 ServerApp] Shutting down 1 kernel
+[I 2025-07-24 10:43:27.612 ServerApp] Kernel shutdown: 0048813a-7d3c-4f84-927f-928be2fd0ba1
