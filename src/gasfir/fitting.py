@@ -1,13 +1,14 @@
 from .kernels import get_diabatic_ionization_probability as get_diabatic_ionization_probabilityunv
 from gasfir import get_quasi_static_rate_for_field
 import numpy as np
+import numpy.typing as npt
 import pandas
 import lmfit
 get_diabatic_ionization_probabilityV=np.vectorize(get_diabatic_ionization_probabilityunv, otypes=[float])
 def residual_P(
     params: lmfit.Parameters,
     data_Nadiabatic: pandas.DataFrame,
-    uncertainty_Nadiabatic: np.ndarray | float = 5e-2,
+    uncertainty_Nadiabatic: npt.NDArray[np.float64] | float = 5e-2,
     dt: float = 2,
     dT: float = 0.5
 ) -> np.ndarray:
@@ -45,7 +46,7 @@ def residual_P(
 def residual_QS(
     params: lmfit.Parameters,
     data_QS: pandas.DataFrame,
-    uncertainty_QS: float = 5e-2
+    uncertainty_QS: npt.NDArray[np.float64] | float = 5e-2
 ) -> np.ndarray:
     """
     Calculate the residuals between the modeled ionization rates and the observed data.
@@ -75,7 +76,7 @@ def get_residuals_concat_QS_NA(
     data_Nadiabatic: pandas.DataFrame,
     uncertainty_Nadiabatic: float,
     data_QS: pandas.DataFrame,
-    uncertainty_QS: np.ndarray | float = 5e-2,
+    uncertainty_QS: npt.NDArray[np.float64] | float = 5e-2,
     dt: float = 2,
     dT: float = 0.5
 ) -> np.ndarray:
