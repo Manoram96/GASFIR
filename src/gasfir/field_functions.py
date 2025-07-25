@@ -21,6 +21,7 @@ from numba import njit
 from lmfit import minimize, Parameters
 
 
+
 class AtomicUnits:
     """Constants in atomic units.
     
