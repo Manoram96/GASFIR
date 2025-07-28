@@ -1,5 +1,5 @@
 from .kernels import get_diabatic_ionization_probability as get_diabatic_ionization_probabilityunv
-from gasfir import get_quasi_static_rate_for_field
+from .kernels import get_quasi_static_rate_for_field
 import numpy as np
 import numpy.typing as npt
 import pandas

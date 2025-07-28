@@ -11,7 +11,7 @@
 
 from scipy.integrate import simpson
 import numpy as np
-from gasfir import LaserField
+from .field_functions import LaserField
 from .utils import find_zero_crossings, find_extrema_positions, get_momentum_grid, meshgrid
 from .utils import integrate_oscillating_function_jit as IOF
 from numba import njit, typed, types, prange
