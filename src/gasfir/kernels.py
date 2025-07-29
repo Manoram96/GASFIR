@@ -50,14 +50,14 @@ Typical usage example:
 
 @njit(fastmath=False, cache=True)
 def Kernel_f_term(
-    EFp: float,
-    EFm: float,
-    term0: complex,
-    term1: float,
-    term2: float,
-    Ti: float,
+    EFp: float | npt.NDArray[np.float64],
+    EFm: float | npt.NDArray[np.float64],
+    term0: complex | npt.NDArray[np.complex128],
+    term1: float | npt.NDArray[np.float64],
+    term2: float | npt.NDArray[np.float64],
+    Ti: float | npt.NDArray[np.float64],
     params: Dict[str, float]
-) -> complex:
+) -> complex | npt.NDArray[np.complex128]:
     """Compute the pre-exponential factor of the kernel.
 
     Args:
@@ -92,15 +92,15 @@ def Kernel_f_term(
     
 @njit(fastmath=False, cache=True)
 def Kernel_phase_term(
-    term0: complex,
-    term1: float,
-    term2: float,
-    DelAbar: float,
-    DelA2bar: float,
-    E2diff: float,
-    Ti: float,
+    term0: complex | npt.NDArray[np.complex128],
+    term1: float | npt.NDArray[np.float64],
+    term2: float | npt.NDArray[np.float64],
+    DelAbar: float | npt.NDArray[np.float64],
+    DelA2bar: float | npt.NDArray[np.float64],
+    E2diff: float | npt.NDArray[np.float64],
+    Ti: float | npt.NDArray[np.float64],
     params: Dict[str, float]
-) -> complex:
+) -> complex | npt.NDArray[np.complex128]:
     """Compute the complex argument of the exponential function of the kernel.
 
     Args:
@@ -256,7 +256,7 @@ def Kernel_jit(t_grid, T_grid, laser_field, param_dict, kernel_type="GASFIR"):
     EF=laser_field.Electric_Field(tAr)
     intA=laser_field.int_A(tAr) # np.cumsum(VP*dT)
     intA2=laser_field.int_A2(tAr) # np.cumsum(VP**2*dT)
-    EF2=laser_field.int_E2(tAr) # np.cumsum(EF**2*dT)
+    EF2=laser_field.int_E2(tAr) # np.cumsum(EF**2*dT)    
     Ti_ar=(T//dT).astype(np.int64)
     # f0 = np.zeros((T.size, t.size), dtype=np.cdouble)
     # phase0 = np.zeros((T.size, t.size), dtype=np.cdouble)
@@ -354,7 +354,13 @@ def get_quasi_static_rate_for_field(
     αPol = params.get('αPol', 0.0)  # Default to 0 if not provided
     a1=params['a1']
     a2 = params['a2']
-    
+    # Ensure field is always a numpy array
+    if np.isscalar(field):
+        field = np.array([field], dtype=np.float64)
+        scalar_input = True
+    else:
+        field = np.asarray(field, dtype=np.float64)
+        scalar_input = False
     tmp=np.zeros(field.size, dtype=np.complex128)
     field = np.abs(field)
     cond=(field>0)

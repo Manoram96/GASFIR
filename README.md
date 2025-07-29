@@ -50,18 +50,15 @@ laser = fitter.get_pulse()  # Get the fitted pulse
 
 # Method 1: Use pre-defined parameters for a specific medium
 print(get_parameters()) # List available media
-params = get_parameters("Helium")  # or "Helium", etc.
+params = get_parameters("H_diabatic")  # or "Helium", etc.
 
 # Method 2: Define custom parameters
 custom_params = {
     'E_g': 0.5,      # Ionization potential (a.u.)
-    'a1': 1.0,      # Time constant for Gaussian smearing
+    'a1': 1.0,       # Time constant for Gaussian smearing
     'a0': 1.0,       # Normalization factor
-    'a5': 0.1,       # xi1 term multiplier
-    'a6': 0.1,       # xi2 term multiplier
-    'a4': 0.5,       # Denominator power
-    't4': 1.0,       # xi1 power
-    't5': 1.0,       # xi2 power
+    'a5': 0.1,       # xi2 term multiplier
+    'a4': -0.5,      # power scaling to account for under barrier Coulomb effects
     'αPol': 0.0,     # Polarizability
     'a2': 1.0,       # Exponential decay for term1
     'a3': 1.0        # Exponential decay for term2
