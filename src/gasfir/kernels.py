@@ -82,12 +82,12 @@ def Kernel_f_term(
     a0 = params['a0']
     a5 = params.get('a5', 0.0)  # Default to 0 if not provided
     a4 = params['a4']
-    internal_par_xi1 = params.get('internal_par_xi1', 1)
+    internal_param_xi1 = params.get('internal_param_xi1', 1)
     internal_param_pxi1 = params.get('internal_param_pxi1', 1)
     internal_param_pxi2 = params.get('internal_param_pxi2', 1)
     
     return (1j*np.pi)**1.5 * a0 * EFp * EFm * term0**(1.5+a4) * (
-        2*term0 - 4*internal_par_xi1*term1**internal_param_pxi1 - 4*a5*(term2*term0**2*Ti**2)**internal_param_pxi2
+        2*term0 - 4*internal_param_xi1*term1**internal_param_pxi1 - 4*a5*(term2*term0**2*Ti**2)**internal_param_pxi2
     )
     
 @njit(fastmath=False, cache=True)
