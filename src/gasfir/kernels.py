@@ -11,7 +11,7 @@
 
 from scipy.integrate import simpson
 import numpy as np
-from .field_functions import LaserField
+from .pulse import Pulse
 from .utils import find_zero_crossings, find_extrema_positions, get_momentum_grid, meshgrid
 from .utils import integrate_oscillating_function_jit as IOF
 from numba import njit, typed, types, prange
@@ -229,21 +229,26 @@ def exact_SFA_jit_helper(tar, Tar, params, EF, EF2, VP, intA, intA2, dT, N, n, n
                 f0[i, j] = EF[tp]*EF[tm]*2**9 *(2*E_g)**2.5/np.pi*G1_T
     return f0, phase0*1j
 
-def Kernel_jit(t_grid, T_grid, laser_field, param_dict, kernel_type="GASFIR"):
+def Kernel_jit( 
+        t_grid: npt.NDArray[np.float64], 
+        T_grid: npt.NDArray[np.float64], 
+        pulse: Pulse,
+        param_dict: Dict[str, float], 
+        kernel_type : str  ="GASFIR") -> Tuple[npt.NDArray[np.complex128], npt.NDArray[np.complex128]]:
     """ return the kernel(t_grid,T_grid) for a given laser field computed with provided parameters using a jit optimized implementation
     Args:
-        t_grid (np.ndarray): the grid of moment of ionization   
-        T_grid (np.ndarray): array time T before and after time t that affects that moment of ionization 
-        laser_field: an object of LaserField that defined the pulse
+        t_grid : the grid of moment of ionization   
+        T_grid : array time T before and after time t that affects that moment of ionization 
+        pulse: an object of Pulse that defined the pulse
         param_dict:dictionnary containing the retreived parameters from the gasfir package
         kernel_type (str): type of kernel to be used, either "exact_SFA" or "GASFIR"
     Returns:
-        np.ndarray, shape=(T_grid.size, t_grid.size): the kernel"""
+        Tuple[np.ndarray, np.ndarray], shape=[(T_grid.size, t_grid.size),(T_grid.size, t_grid.size)]: the kernel's complex prefactor and phase"""
     t=t_grid
     T=T_grid
     dt=min(np.round(np.diff(t),4)) # rounding just to remove any numerical artifact
     dT=min(np.diff(T))#/2
-    t_min, t_max = laser_field.get_time_interval()
+    t_min, t_max = pulse.get_time_interval()
     a1_injection=int(max(abs(t_min), abs(t_max)))+1
     # print(dt, dT)
     assert np.isclose(dt % dT, 0, atol=1e-8), f"dt should be approximately a multiple of dT, got dt={dt}, dT={dT}, dt%dT={dt%dT}"
@@ -251,12 +256,12 @@ def Kernel_jit(t_grid, T_grid, laser_field, param_dict, kernel_type="GASFIR"):
     N=int(a1_injection//dT)+1
     # nmax=int(t[-1]//dT)
     nmin=int(t[0]//dT)
-    tAr=np.arange(-N, N+1, 1) * dT
-    VP=laser_field.Vector_potential(tAr)
-    EF=laser_field.Electric_Field(tAr)
-    intA=laser_field.int_A(tAr) # np.cumsum(VP*dT)
-    intA2=laser_field.int_A2(tAr) # np.cumsum(VP**2*dT)
-    EF2=laser_field.int_E2(tAr) # np.cumsum(EF**2*dT)    
+    tAr=np.arange(-N, N+1, 1.) * dT
+    VP=pulse.get_vector_potential(tAr)
+    EF=pulse.get_electric_field(tAr)
+    intA=pulse.get_cummulative_vector_potential(tAr) # np.cumsum(VP*dT)
+    intA2=pulse.get_cummulative_vector_potential_squared(tAr) # np.cumsum(VP**2*dT)
+    EF2=pulse.get_cummulative_electric_field_squared(tAr) # np.cumsum(EF**2*dT)    
     Ti_ar=(T//dT).astype(np.int64)
     # f0 = np.zeros((T.size, t.size), dtype=np.cdouble)
     # phase0 = np.zeros((T.size, t.size), dtype=np.cdouble)
@@ -266,19 +271,19 @@ def Kernel_jit(t_grid, T_grid, laser_field, param_dict, kernel_type="GASFIR"):
     if kernel_type=="exact_SFA":
         div_theta=param_dict["div_theta"]
         div_p=param_dict["div_p"]
-        p_grid, Theta_grid, window = get_momentum_grid(div_p, div_theta, laser_field, Ip=param_dict["E_g"])
+        p_grid, Theta_grid, window = get_momentum_grid(div_p, div_theta, pulse, Ip=param_dict["E_g"])
         #print(p_grid.size, Theta_grid.size)
         p, theta = meshgrid(p_grid, Theta_grid)
         f0, phase0 = exact_SFA_jit_helper(t, T, params, EF, EF2, VP, intA, intA2, dT, N, n, nmin, Ti_ar, p_grid, Theta_grid, window, p, theta)
     elif kernel_type=="GASFIR":
         f0, phase0= Kernel_jit_helper(t, T, params, EF, EF2, VP, intA, intA2, dT, N, n, nmin, Ti_ar)
     else:
-        return None, None
+        raise NotImplementedError 
     return f0, phase0
 
 def get_diabatic_ionization_rate(
     t_grid: npt.NDArray[np.float64],
-    laser_field: 'LaserField',
+    pulse: Pulse,
     param_dict: Dict[str, float],
     dT: float = 0.25,
     kernel_type: str = "GASFIR",
@@ -288,7 +293,7 @@ def get_diabatic_ionization_rate(
 
     Args:
         t_grid: Time grid for ionization moments
-        laser_field: LaserField object defining the pulse
+        pulse: LaserField object defining the pulse
         param_dict: Dictionary containing kernel parameters
         dT: Time step for integration (default: 0.25)
         kernel_type: Type of kernel to use ("GASFIR" or "exact_SFA")
@@ -307,14 +312,14 @@ def get_diabatic_ionization_rate(
         - list: Converts to numpy array
         - numpy array: Used as is
     """
-    t_min, t_max = laser_field.get_time_interval()
+    t_min, t_max = pulse.get_time_interval()
     a1_injection=int(max(abs(t_min), abs(t_max)))+1
-    T_grid=np.arange(0, a1_injection+dT, dT, dtype=np.float64)
+    T_grid=np.ascontiguousarray(np.arange(0, a1_injection+dT, dT, dtype=np.float64))
 
     if type(t_grid) is str:
         t_grid=np.array(json.loads(t_grid), dtype=np.float64)
     elif t_grid is None:
-        t_grid = laser_field.get_tGrid_dt(dt=1)
+        t_grid = pulse.get_tGrid_dt(dt=1)
         ret_tgrid=True
     else:
         t_grid=np.array(t_grid, dtype=np.float64)
@@ -322,11 +327,11 @@ def get_diabatic_ionization_rate(
         user_grid=t_grid
         t_grid = np.arange(user_grid[0], user_grid[-1]+dT*4, dT*4)
         t_grid = np.unique(t_grid)
-        f, phase=Kernel_jit(t_grid, T_grid, laser_field, param_dict, kernel_type=kernel_type)
+        f, phase=Kernel_jit(t_grid, T_grid, pulse, param_dict, kernel_type=kernel_type)
         rate=2*np.real(IOF(T_grid, f, phase))
         return np.interp(user_grid, t_grid, rate)
     else:
-        f, phase=Kernel_jit(t_grid, T_grid, laser_field, param_dict, kernel_type=kernel_type)
+        f, phase=Kernel_jit(t_grid, T_grid, pulse, param_dict, kernel_type=kernel_type)
         rate=2*np.real(IOF(T_grid, f, phase))
         #rate=2*np.real(np.trapz(f*np.exp(phase), x=T_grid, axis=0))
         # the factor two is to account for the fact that the kernel 
@@ -384,48 +389,48 @@ def get_quasi_static_rate_for_field(
 #@njit(parallel=True,fastmath = False, cache=True)
 def get_rate_quasi_static_limit(
         t_grid: npt.NDArray[np.float64], 
-        laser_field: 'LaserField',
+        pulse: Pulse,
         param_dict: Dict[str, float]
         ) -> npt.NDArray[np.float64]:
     """ return the ionization rate for a define pulse computed with provided parameters 
      
     Args:
         t_grid (np.ndarray): the grid of moment of ionization
-        laser_field: an object of LaserField
+        pulse: an object of LaserField
         param_dict:dictionnary defining the medium's parameters
     Returns:
         np.ndarray, shape=(t_grid.size): the quasi-static ionization rates for given time grid """
 
     
-    field = np.abs(laser_field.Electric_Field(t_grid))
+    field = np.abs(pulse.get_electric_field(t_grid))
     return get_quasi_static_rate_for_field(field, param_dict)
 
 #@njit(parallel=True,fastmath = False, cache=True)
 def get_probability_quasi_static_limit(
-    laser_field: 'LaserField',
+    pulse: Pulse,
     param_dict: Dict[str, float],
     dt: float = 2.0
 ) -> float:
     """Return the ionization probability for a defined pulse computed with provided parameters.
 
     Args:
-        laser_field: LaserField object
+        pulse: LaserField object
         param_dict: Dictionary of medium parameters
         dt: Time step at which ionization rate is computed
 
     Returns:
         Ionization probability for the given pulse
     """
-    t_min, t_max = laser_field.get_time_interval()
+    t_min, t_max = pulse.get_time_interval()
     t_grid = np.arange(t_min, t_max + dt, dt)
-    tmp = get_rate_quasi_static_limit(t_grid, laser_field, param_dict)
+    tmp = get_rate_quasi_static_limit(t_grid, pulse, param_dict)
     return float(simpson(tmp, x=t_grid, axis=-1))
 
 def get_diabatic_ionization_probability(
-    laser_field: 'LaserField',
+    pulse: Pulse,
     param_dict: Dict[str, float],
     dt: float = 2.0,
-    dT: float = 0.25,
+    dT: float = 0.5,
     filterTreshold: float = 0.0,
     kernel_type: str = "GASFIR",
     ret_Rate: bool = False
@@ -433,7 +438,7 @@ def get_diabatic_ionization_probability(
     """Compute ionization probability for a defined pulse.
 
     Args:
-        laser_field: LaserField object defining the pulse
+        pulse: Pulse object defining the pulse
         param_dict: Dictionary containing kernel parameters
         dt: Time step for rate calculation (default: 2.0)
         dT: Time step for kernel integration (default: 0.25)
@@ -447,17 +452,17 @@ def get_diabatic_ionization_probability(
         If ret_Rate is True:
             Tuple of (probability, t_grid, rates array)
     """
-    t_min, t_max = laser_field.get_time_interval()
+    t_min, t_max = pulse.get_time_interval()
     a1_injection=int(max(abs(t_min), abs(t_max)))+1
-    if np.any(np.array(laser_field.get_central_wavelength())<140):
+    if np.any(np.array(pulse.get_central_wavelength())<140):
         dt=0.5
         dT=0.25
     
-    t_grid=np.arange(int(t_min),int(t_max)+dt, dt)
+    t_grid=np.ascontiguousarray(np.arange(int(t_min),int(t_max)+dt, dt))
     
     if filterTreshold > 0:
         ### filter out the t_grid such that |E(t_grid)|>=1% of max(E(t_grid)) ###
-        ElecField=lambda t: laser_field.Electric_Field(t)
+        ElecField=lambda t: pulse.get_electric_field(t)
         extr=find_extrema_positions(t_grid, ElecField(t_grid))
         Fextr=ElecField(extr)
         extr=extr[np.abs(Fextr)>=max(np.abs(Fextr))*filterTreshold]
@@ -468,7 +473,7 @@ def get_diabatic_ionization_probability(
         if zeroCr[0]>0 and zeroCr[-1]<0:
             zeroCr=zeroCr[::-1]
         t_grid=np.arange(np.floor(zeroCr[zeroCr<extr[0]][-1]), np.ceil(zeroCr[zeroCr>extr[-1]][0])+dt, dt, dtype=np.float64)
-    rate_result = get_diabatic_ionization_rate(t_grid, laser_field, param_dict, dT, kernel_type=kernel_type)
+    rate_result = get_diabatic_ionization_rate(t_grid, pulse, param_dict, dT, kernel_type=kernel_type)
     if isinstance(rate_result, tuple):
         t_grid_out, rate = rate_result
     else:
@@ -476,7 +481,7 @@ def get_diabatic_ionization_probability(
     ionization_probability = 1-np.exp(-np.double(simpson(rate, x=t_grid_out, axis=-1)))
     # if ionization_probability < 0:
     #     old_prediction= ionization_probability
-    #     warnings.warn(f"Ionization probability, {ionization_probability} is negative at {laser_field.get_central_wavelength()} nm, I={laser_field.get_peak_intensity()}. {param_dict}")
+    #     warnings.warn(f"Ionization probability, {ionization_probability} is negative at {pulse.get_central_wavelength()} nm, I={pulse.get_peak_intensity()}. {param_dict}")
     if ret_Rate:
         return ionization_probability, t_grid_out, rate
     else:

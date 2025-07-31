@@ -5,7 +5,7 @@ import hashlib
 from abc import ABC, abstractmethod
 from typing import Tuple
 from .utils import FourierTransform, AtomicUnits, get_cummulative_integral_spline
-from .cosN_envelope_analytical import cosN_vector_potential, cosN_electric_field, cosN_int_A, cosN_int_A2, cosN_int_E2
+from .cosN_envelope_analytical import cosN_int_A, cosN_int_A2, cosN_int_E2
 
 def _hash_grid(arr: np.ndarray):
     h = hashlib.sha1(arr.shape[0].to_bytes(8,'little'))
@@ -13,7 +13,7 @@ def _hash_grid(arr: np.ndarray):
     h.update(arr.tobytes())
     return h.hexdigest()
 
-class PulseBase(ABC):
+class Pulse(ABC):
     def __init__(self):
         # Structure: {method_name: {grid_hash: result_array}}
         self._cache = {}
@@ -27,9 +27,10 @@ class PulseBase(ABC):
         return None, key
 
     def _update_cache(self, method: str, key: str, value: float | npt.NDArray[np.float64]):
+        #print("updated cache")
         self._cache[method][key] = value
 
-    def get_electric_field(self, t: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+    def get_electric_field(self, t: float | npt.NDArray[np.float64]) -> float | npt.NDArray[np.float64]:
         t = np.ascontiguousarray(t)
         val, key = self._get_from_cache('e_field', t)
         if val is not None:
@@ -38,7 +39,7 @@ class PulseBase(ABC):
         self._update_cache('e_field', key, val)
         return val
 
-    def get_vector_potential(self, t: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+    def get_vector_potential(self, t: float | npt.NDArray[np.float64]) -> float | npt.NDArray[np.float64]:
         t = np.ascontiguousarray(t)
         val, key = self._get_from_cache('vpot', t)
         if val is not None:
@@ -47,7 +48,7 @@ class PulseBase(ABC):
         self._update_cache('vpot', key, val)
         return val
 
-    def get_cummulative_vector_potential(self, t:npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+    def get_cummulative_vector_potential(self, t:float | npt.NDArray[np.float64]) -> float | npt.NDArray[np.float64]:
         t = np.ascontiguousarray(t)
         val, key = self._get_from_cache('intA', t)
         if val is not None:
@@ -56,7 +57,7 @@ class PulseBase(ABC):
         self._update_cache('intA', key, val)
         return val
 
-    def get_cummulative_vector_potential_squared(self, t: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+    def get_cummulative_vector_potential_squared(self, t: float | npt.NDArray[np.float64]) -> float | npt.NDArray[np.float64]:
         t = np.ascontiguousarray(t)
         val, key = self._get_from_cache('intA2', t)
         if val is not None:
@@ -65,7 +66,7 @@ class PulseBase(ABC):
         self._update_cache('intA2', key, val)
         return val
 
-    def get_cummulative_electric_field_squared(self, t: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+    def get_cummulative_electric_field_squared(self, t: float | npt.NDArray[np.float64]) -> float | npt.NDArray[np.float64]:
         t = np.ascontiguousarray(t)
         val, key = self._get_from_cache('intE2', t)
         if val is not None:
@@ -168,7 +169,8 @@ class PulseBase(ABC):
             Central wavelength in nm
         """
         w0 = self.get_w0()
-        return 1239.84193 / w0
+        au = AtomicUnits()
+        return 2*np.pi*au.speed_of_light * au.nm / w0
     
     def get_max_field_strength(self) -> float:
         """Get the maximum electric field strength of the pulse.
@@ -187,16 +189,16 @@ class PulseBase(ABC):
             Peak intensity in W/cm^2
         """
         e_field = self.get_electric_field(self.get_tgrid())
-        return max(e_field**2) * 1e15 * 0.02849451308 
+        return np.max(e_field**2) * 1e15 * 0.02849451308 
     
     # --- Abstract "guts" ---
     @abstractmethod
-    def _e_field(self, t:  npt.NDArray[np.float64]) -> npt.NDArray[np.float64]: 
+    def _e_field(self, t:  float | npt.NDArray[np.float64]) -> float | npt.NDArray[np.float64]: 
         """Calculate the electric field at time t."""
         pass
 
     @abstractmethod
-    def _vector_potential(self, t: npt.NDArray[np.float64])-> npt.NDArray[np.float64]:
+    def _vector_potential(self, t: float | npt.NDArray[np.float64])-> float | npt.NDArray[np.float64]:
         """Calculate the vector potential at time t."""
         pass
 
@@ -211,7 +213,7 @@ class PulseBase(ABC):
         pass
 
     @abstractmethod
-    def _cummulative_electric_field_squared(self, t: npt.NDArray[np.float64])-> npt.NDArray[np.float64]:
+    def _cummulative_electric_field_squared(self, t:  npt.NDArray[np.float64])-> npt.NDArray[np.float64]:
         """Calculate the cumulative integral of squared electric field up to time t, starting from -inf(pulse begin)""" 
         pass
 
@@ -235,7 +237,7 @@ class PulseBase(ABC):
 
     # --- End of abstract methods ---
 
-class CosNPulse(PulseBase):
+class CosNPulse(Pulse):
     def __init__(        self,
         central_wavelength: float,
         peak_intensity: float,
@@ -250,24 +252,30 @@ class CosNPulse(PulseBase):
             central_wavelength: Central wavelength in nm
             peak_intensity: Peak intensity in W/cm^2
             CEP: Carrier-envelope phase in radians
-            FWHM: Full width at half maximum in fs
+            FWHM: Full width at half maximum in au
             envelope_N: Power of cosine envelope (default: 8)
             t0: Time offset (default: 0.0)
         """
         au = AtomicUnits()
         super().__init__()
-        self.A0 = np.sqrt(peak_intensity/1e15 * 0.02849451308 / w0**2) # amplitude
         self.w0 = 2*np.pi*au.speed_of_light / (central_wavelength / au.nm) # angular frequency
+        self.A0 = np.sqrt(peak_intensity/1e15 * 0.02849451308 / self.w0**2) # amplitude
         self.tau = np.pi*FWHM/(4*np.arccos(2**(-1/(2*envelope_N)))) # last non-zero point of the envelope away from zero
         self.t0 = t0  # time offset
         self.N = envelope_N  # Power of cosine envelope
         self.cep = cep
     
-    def _vector_potential(self, t)  -> npt.NDArray[np.float64]:
-        return cosN_vector_potential(t - self.t0, self.A0, self.w0, self.tau, self.cep, self.N)
-
+    #@njit(fastmath=True, cache=True)
+    def _vector_potential(self, t):
+        t=t-self.t0
+        return np.where(np.abs(t)<=self.tau,-self.A0 * np.cos(0.5*np.pi*t/self.tau)**self.N * np.sin(self.w0*t-self.cep), 0.)
+    
+    #@njit(fastmath=True, cache=True)
     def _e_field(self, t):
-        return cosN_electric_field(t, self.A0, self.w0, self.tau, self.cep, self.N)
+        t=t-self.t0
+        x = self.w0 * t - self.cep
+        y = 0.5 * np.pi*t / self.tau
+        return np.where(np.abs(t)<=self.tau,self.A0*(np.cos(y))**(self.N-1) * (self.w0*np.cos(x)*np.cos(y) - (self.N*np.pi*np.sin(x)*np.sin(y))/(2.*self.tau)), 0.)
 
     def _cummulative_vector_potential(self, t):
         return cosN_int_A(t - self.t0, self.A0, self.w0, self.tau, self.cep, self.N)
@@ -277,38 +285,58 @@ class CosNPulse(PulseBase):
 
     def _cummulative_electric_field_squared(self, t):
         return cosN_int_E2(t - self.t0, self.A0, self.w0, self.tau, self.cep, self.N)
+    
+    def get_w0(self)-> float:
+        return self.w0
+    
+    def get_time_interval(self) -> Tuple[float, float]:
+        tmin=-self.tau+self.t0
+        tmax=self.tau+self.t0
+        return (tmin, tmax)
 
-class SumOfPulses(PulseBase):
-    def __init__(self, pulses: list[PulseBase]) -> None:
+class SumOfPulses(Pulse):
+    def __init__(self, pulses: list[Pulse]) -> None:
         """Initialize a sum of multiple pulses.
 
         Args:
-            pulses: List of PulseBase instances
+            pulses: List of Pulse instances
         """
         super().__init__()
         self.pulses = pulses
 
-    def _vector_potential(self, t: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+    def _vector_potential(self, t):
         vepot_array = np.asarray([pulse.get_vector_potential(t) for pulse in self.pulses])
         return np.sum(vepot_array, axis=0)
-    def _e_field(self, t: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+    def _e_field(self, t) :
         e_field_array = np.asarray([pulse.get_electric_field(t) for pulse in self.pulses])
         return np.sum(e_field_array, axis=0)
-    def _cummulative_vector_potential(self, t: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+    def _cummulative_vector_potential(self, t) :
         intA_array = np.asarray([pulse.get_cummulative_vector_potential(t) for pulse in self.pulses])
         return np.sum(intA_array, axis=0)
-    def _cummulative_vector_potential_squared(self, t: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+    def _cummulative_vector_potential_squared(self, t) :
         # since the integral of A^2 is not linear, numerically integrate vector potential squared
         timeGrid = self.get_tgrid(dt=0.125)
         return get_cummulative_integral_spline(t=timeGrid,
             Y=self._vector_potential(timeGrid)**2)(t).astype(np.float64)
-    def _cummulative_electric_field_squared(self, t: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+    def _cummulative_electric_field_squared(self, t) :
         # since the integral of E^2 is not linear, numerically integrate electric field squared
         timeGrid = self.get_tgrid(dt=0.125)
         return get_cummulative_integral_spline(t=timeGrid,
             Y=self._e_field(timeGrid)**2)(t).astype(np.float64)
 
-class ConstructPulseFromData(PulseBase):
+    def get_w0(self) -> float:
+        return 0
+
+    def get_time_interval(self) -> Tuple[float, float]:
+        tmin=0
+        tmax=0
+        for pulse in self.pulses:
+            tmin_tmp, tmax_tmp = pulse.get_time_interval()
+            tmin+=tmin_tmp
+            tmax+=tmax_tmp
+        return (tmin, tmax)
+
+class ConstructPulseFromData(Pulse):
     def __init__(self, *, data_t: npt.NDArray[np.float64], data_E: npt.NDArray[np.float64|np.complex128], desired_peak_intensity: None | float= None, cep_shift: float = 0.0, t0: float = 0.0) -> None:
         """Construct a pulse from given data.
 
@@ -331,14 +359,14 @@ class ConstructPulseFromData(PulseBase):
         self.desired_peak_intensity=desired_peak_intensity
         self.cep_shift = cep_shift
         self.t0 = t0
-    def _e_field(self, t: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+    def _e_field(self, t) :
         """Calculate the electric field at time t."""
         result = self.field_spline(t - self.t0).astype(np.float64)
         if self.desired_peak_intensity is not None:
             E0=np.sqrt(self.desired_peak_intensity / 1e15 * 0.02849451308 )
             result = result * E0 / max(abs(result))
         return np.real(result * np.exp(1j * self.cep_shift))
-    def _vector_potential(self, t: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+    def _vector_potential(self, t) :
         """Calculate the vector potential at time t."""
         # time grid with 0.125 au step 
         timeGrid = self.get_tgrid(dt=0.125)
@@ -356,3 +384,40 @@ class ConstructPulseFromData(PulseBase):
         """Calculate the cumulative integral of squared electric field up to time t, starting from -inf (pulse begin)."""
         timeGrid = self.get_tgrid(dt=0.125)
         return get_cummulative_integral_spline(t=timeGrid, Y=self._e_field(timeGrid)**2)(t - self.t0).astype(np.float64)
+    
+def fwhmOC_to_fwhmAU(fwhmOC, wavel):
+    return fwhmOC*wavel/299792458/2.418884328*10**8
+
+def create_pulse(wavel, intens, cep, fwhmCyc, N=8):
+    """
+    Create a LaserField object with specified parameters.
+    Args:
+        wavel (float): Central wavelength in nm.
+        intens (float): Peak intensity in W/cm^2.
+        cep (float): Carrier envelope phase in radians.
+        fwhmCyc (float): FWHM of the pulse in optical cycles.
+    Returns:
+        LaserField: An instance of the LaserField class with the specified parameters.
+    """
+    fwhmAU = fwhmOC_to_fwhmAU(fwhmCyc, wavel)
+    # print("FWHM in AU: ", fwhmAU) # DEBUGGING
+    tmpObj = CosNPulse(central_wavelength=wavel, peak_intensity=intens, cep=cep, FWHM=fwhmAU, envelope_N=N)
+    return tmpObj
+
+def ret_pulse_from_pandas_table(data, N=8):
+    """
+    Create a list of LaserField objects from a pandas dataframe."""
+    pulses=[]
+    if "FWHM_OC" in data:
+        for dat in data.iterrows():
+            dat=dat[1]
+            pulses.append(create_pulse(wavel=dat.wavel, intens=dat.intens, cep=dat.cep, fwhmCyc=dat.FWHM_OC, N=N))   
+        return pulses
+    elif "fwhmau" in data:
+        for dat in data.iterrows():
+            dat=dat[1]
+            pulse = CosNPulse(central_wavelength=dat.wavel, peak_intensity=dat.intens, cep=dat.cep, FWHM=dat.fwhmau, envelope_N=N)
+            pulses.append(pulse)   
+        return pulses
+    else:
+        raise ValueError("The dataframe does not contain the required columns. Try modifying dataFrame or ret_pulse_from_pandas_table function to correctly inherit pulse duration")

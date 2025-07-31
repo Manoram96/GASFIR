@@ -5,7 +5,6 @@ including window functions, zero crossing detection, momentum grid generation,
 and other helper functions.
 """
 
-from typing import Dict, List, Optional, Tuple, Union
 import numpy as np
 import numpy.typing as npt
 from numba import njit
@@ -408,3 +407,4 @@ def get_cummulative_integral_spline(t: npt.NDArray[np.float64],  Y: npt.NDArray[
     integral=cumulative_simpson(Y, x=t, initial=0.0, axis=0)
     # Interpolate the cumulative integral to the output time grid
     return CubicSpline(t, integral, bc_type='natural')
+

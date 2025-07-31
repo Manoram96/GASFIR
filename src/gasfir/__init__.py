@@ -19,10 +19,10 @@ Example:
 
 __version__ = "0.1.0"
 
-from .field_functions import (
+from .pulse import (
     AtomicUnits,
-    LaserField,
-    PulseFitter,
+    Pulse,
+    CosNPulse,
     create_pulse,
     fwhmOC_to_fwhmAU,
 )
@@ -49,8 +49,8 @@ from .fitting import (
 
 __all__ = [
     "AtomicUnits",
-    "LaserField",
-    "PulseFitter",
+    "Pulse",
+    "CosNPulse",
     "create_pulse",
     "fwhmOC_to_fwhmAU",
     "get_diabatic_ionization_rate",

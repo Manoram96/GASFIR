@@ -1,8 +1,8 @@
 from . import kernels as kern
 import numpy as np
-from .field_functions import LaserField
+from .pulse import PulseBase
 from lmfit import Model
-from .field_functions import create_pulse
+from .pulse import create_pulse
 
 get_diabatic_ionization_probability=np.vectorize(kern.get_diabatic_ionization_probability)
 get_diabatic_ionization_rate=np.vectorize(kern.get_diabatic_ionization_rate, otypes=[np.ndarray])

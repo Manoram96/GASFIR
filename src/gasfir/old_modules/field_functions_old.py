@@ -207,8 +207,6 @@ def cos8_int_E2(t, A0, w0, tau, cep):
 
 
 #####################
-
-
 def fwhmOC_to_fwhmAU(fwhmOC, wavel):
     return fwhmOC*wavel/299792458/2.418884328*10**8
 
@@ -248,31 +246,22 @@ def ret_pulse_from_pandas_table(data):
     else:
         raise ValueError("The dataframe does not contain the required columns. Try modifying dataFrame or ret_pulse_from_pandas_table function to correctly inherit pulse duration")
 
+######################
+
+
 @njit(fastmath=True, cache=True)
 def _compute_vector_potential_core(t: np.ndarray, w0: float, A0: float, cep: float, tau: float, N: int, t0: float) -> np.ndarray:
     """Numba-optimized core computation for vector potential."""
     tt = t - t0
-    mask = np.abs(tt) < tau
-    result = np.zeros_like(t, dtype=np.float64)
-    
-    for i in range(len(t)):
-        if mask[i]:
-            result[i] = cosN_vector_potential(tt[i], A0, w0, tau, cep, N)
-    
-    return result
+    return np.where(np.abs(tt) <= tau, cosN_vector_potential(tt, A0, w0, tau, cep, N), 0)
+
 
 @njit(fastmath=True, cache=True)
 def _compute_electric_field_core(t: np.ndarray, w0: float, A0: float, cep: float, tau: float, N: int, t0: float) -> np.ndarray:
     """Numba-optimized core computation for electric field."""
     tt = t - t0
-    mask = np.abs(tt) < tau
-    result = np.zeros_like(t, dtype=np.float64)
-    
-    for i in range(len(t)):
-        if mask[i]:
-            result[i] = cosN_electric_field(tt[i], A0, w0, tau, cep, N)
-    
-    return result
+    return np.where(np.abs(tt) <= tau, cosN_electric_field(tt, A0, w0, tau, cep, N), 0)
+
 
 @njit(fastmath=True, cache=True)
 def _compute_int_A_core(t: np.ndarray, w0: float, A0: float, cep: float, tau: float, N: int, t0: float) -> np.ndarray:
@@ -496,8 +485,9 @@ class LaserField:
         if self.cache_results == True:
             self._cached_A = Field.copy()
         return Field
-
+    get_vector_potential=Vector_potential
     def Electric_Field(self, t):
+
         t = np.asarray(t)
         if self.cache_results == True:
             if self._cached_t_for_E is None or not(np.array_equal(t, self._cached_t_for_E)):
@@ -517,6 +507,7 @@ class LaserField:
         if self.cache_results == True:
             self._cached_E = Field.copy()
         return Field
+    get_electric_field=Electric_Field
 
     def int_A(self, t):
         t = np.asarray(t)
@@ -539,6 +530,7 @@ class LaserField:
         if self.cache_results == True:
             self._cached_int_A = result.copy()
         return result
+    get_cummulative_vector_potential=int_A
 
     def int_A2(self, t):
         t = np.asarray(t)
@@ -577,6 +569,7 @@ class LaserField:
         if self.cache_results == True:
             self._cached_int_A2 = result.copy()
         return result
+    get_cummulative_vector_potential_squared=int_A2
 
     def int_E2(self, t):
         t = np.asarray(t)
@@ -611,6 +604,7 @@ class LaserField:
         if self.cache_results == True:
             self._cached_int_E2 = result.copy()
         return result
+    get_cummulative_electric_field_squared=int_E2
 
     def w0(self):
         return [w0 for w0, _, _, _, _, _ in self._pulses]

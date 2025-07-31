@@ -36,7 +36,7 @@ def residual_P(
     """
     return (
         get_diabatic_ionization_probabilityV(
-            laser_field=data_Nadiabatic.pulses,
+            pulse=data_Nadiabatic.pulses,
             param_dict=params.valuesdict(),
             dt=dt,
             dT=dT
