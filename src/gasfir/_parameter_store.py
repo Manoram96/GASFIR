@@ -103,6 +103,10 @@ _DEFAULT_PARAMETERS = {
         "a0": 0.0195686829574937,
         "a4": -2.913981621862887}
 }
+_DEFAULT_PARAMETERS["Hydrogen_SFA"] = _DEFAULT_PARAMETERS["H_SFA"]
+_DEFAULT_PARAMETERS["Hydrogen_diabatic"] = _DEFAULT_PARAMETERS["H_diabatic"]
+_DEFAULT_PARAMETERS["Hydrogen_QS"] = _DEFAULT_PARAMETERS["H_QS"]
+_DEFAULT_PARAMETERS["Hydrogen"] = _DEFAULT_PARAMETERS["H_diabatic"]
 
 def _ensure_data_dir():
     """Ensure the data directory exists."""

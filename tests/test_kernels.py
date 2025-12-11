@@ -9,7 +9,7 @@ from gasfir.kernels import (
     get_diabatic_ionization_rate, get_diabatic_ionization_probability, get_rate_quasi_static_limit, get_probability_quasi_static_limit,
     Kernel_f_term, Kernel_phase_term
 )
-from gasfir.field_functions import create_pulse
+from gasfir.pulse import create_pulse
 from .test_utils import TestCategory, TimedTestRunner
 
         
@@ -97,7 +97,7 @@ class TestIonizationProbabilities(unittest.TestCase):
         
     def test_prob_with_rates(self):
         """Test probability calculation with rate return."""
-        prob, (t_grid, rates) = get_diabatic_ionization_probability(self.laser, self.params, ret_Rate=True)
+        prob, t_grid, rates = get_diabatic_ionization_probability(self.laser, self.params, ret_Rate=True)
         # self.assertTrue(0 <= prob <= 1)
         self.assertEqual(len(rates), len(t_grid))
         # self.assertTrue(np.all(rates >= 0))

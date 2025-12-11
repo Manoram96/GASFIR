@@ -18,6 +18,7 @@ from numba import njit, typed, types, prange
 from typing import Dict,  Tuple, Union
 import numpy.typing as npt
 import warnings
+import matplotlib.pyplot as plt
 
 """Kernel functions for computing ionization rates and probabilities.
 
@@ -34,11 +35,12 @@ Parameters can be obtained either by using pre-defined values for common gases
 through get_parameters() or by specifying custom values.
 
 Typical usage example:
-    laser = LaserField()
-    laser.add_pulse(800, 1e14, 0, 30)
+    from gasfir import create_pulse, get_parameters
+    
+    laser = create_pulse(800, 1e14, 0, 30)  # 800nm, 1e14 W/cm2, CEP=0, 30 optical cycles
     
     # Using pre-defined parameters
-    params = get_parameters("Hydrogen")
+    params = get_parameters("Hydrogen_SFA")
     rates = get_diabatic_ionization_rate(t_grid, laser, params)
     
     # Using custom parameters
@@ -235,15 +237,18 @@ def Kernel_jit(
         pulse: Pulse,
         param_dict: Dict[str, float], 
         kernel_type : str  ="GASFIR") -> Tuple[npt.NDArray[np.complex128], npt.NDArray[np.complex128]]:
-    """ return the kernel(t_grid,T_grid) for a given laser field computed with provided parameters using a jit optimized implementation
+    """Compute the kernel for ionization rate calculation.
+
     Args:
-        t_grid : the grid of moment of ionization   
-        T_grid : array time T before and after time t that affects that moment of ionization 
-        pulse: an object of Pulse that defined the pulse
-        param_dict:dictionnary containing the retreived parameters from the gasfir package
-        kernel_type (str): type of kernel to be used, either "exact_SFA" or "GASFIR"
+        t_grid: Time grid for the calculation
+        T_grid: Integration time grid
+        pulse: Pulse object defining the laser field
+        param_dict: Dictionary containing the kernel parameters
+        kernel_type: Type of kernel to use ("GASFIR" or "exact_SFA")
+
     Returns:
-        Tuple[np.ndarray, np.ndarray], shape=[(T_grid.size, t_grid.size),(T_grid.size, t_grid.size)]: the kernel's complex prefactor and phase"""
+        Tuple of (kernel_real, kernel_imag) arrays
+    """
     t=t_grid
     T=T_grid
     dt=min(np.round(np.diff(t),4)) # rounding just to remove any numerical artifact
@@ -293,7 +298,7 @@ def get_diabatic_ionization_rate(
 
     Args:
         t_grid: Time grid for ionization moments
-        pulse: LaserField object defining the pulse
+        pulse: Pulse object defining the laser field
         param_dict: Dictionary containing kernel parameters
         dT: Time step for integration (default: 0.25)
         kernel_type: Type of kernel to use ("GASFIR" or "exact_SFA")
@@ -319,7 +324,7 @@ def get_diabatic_ionization_rate(
     if type(t_grid) is str:
         t_grid=np.array(json.loads(t_grid), dtype=np.float64)
     elif t_grid is None:
-        t_grid = pulse.get_tGrid_dt(dt=1)
+        t_grid = pulse.get_tgrid(dt=1.)#get_tGrid_dt(dt=1)
         ret_tgrid=True
     else:
         t_grid=np.array(t_grid, dtype=np.float64)
@@ -392,14 +397,16 @@ def get_rate_quasi_static_limit(
         pulse: Pulse,
         param_dict: Dict[str, float]
         ) -> npt.NDArray[np.float64]:
-    """ return the ionization rate for a define pulse computed with provided parameters 
-     
+    """Calculate the quasi-static ionization rate.
+
     Args:
-        t_grid (np.ndarray): the grid of moment of ionization
-        pulse: an object of LaserField
-        param_dict:dictionnary defining the medium's parameters
+        t_grid: Time grid for the calculation
+        pulse: Pulse object defining the laser field
+        param_dict: Dictionary containing the parameters
+
     Returns:
-        np.ndarray, shape=(t_grid.size): the quasi-static ionization rates for given time grid """
+        Array of ionization rates at each time point
+    """
 
     
     field = np.abs(pulse.get_electric_field(t_grid))
@@ -411,15 +418,15 @@ def get_probability_quasi_static_limit(
     param_dict: Dict[str, float],
     dt: float = 2.0
 ) -> float:
-    """Return the ionization probability for a defined pulse computed with provided parameters.
+    """Calculate the quasi-static ionization probability.
 
     Args:
-        pulse: LaserField object
-        param_dict: Dictionary of medium parameters
-        dt: Time step at which ionization rate is computed
+        pulse: Pulse object defining the laser field
+        param_dict: Dictionary containing the parameters
+        dt: Time step for integration
 
     Returns:
-        Ionization probability for the given pulse
+        Ionization probability as a float
     """
     t_min, t_max = pulse.get_time_interval()
     t_grid = np.arange(t_min, t_max + dt, dt)

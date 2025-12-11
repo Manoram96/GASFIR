@@ -6,6 +6,7 @@ from abc import ABC, abstractmethod
 from typing import Tuple
 from .utils import FourierTransform, AtomicUnits, get_cummulative_integral_spline
 from .cosN_envelope_analytical import cosN_int_A, cosN_int_A2, cosN_int_E2
+# import matplotlib.pyplot as plt
 
 def _hash_grid(arr: np.ndarray):
     h = hashlib.sha1(arr.shape[0].to_bytes(8,'little'))
@@ -87,7 +88,7 @@ class Pulse(ABC):
         t_min, t_max = self.get_time_interval()
         return np.arange(np.floor(t_min), np.ceil(t_max)+dt, dt)
 
-    def get_fft(self, omega: None | npt.NDArray[np.float64] = None, center_of_pulse: float=0.0) -> npt.NDArray[np.float64] | Tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
+    def get_fft(self, omega: None | npt.NDArray[np.float64] = None, center_of_pulse: float=None) -> npt.NDArray[np.float64] | Tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
         """Get the Fourier transform of the pulse.
 
         Returns:
@@ -96,16 +97,16 @@ class Pulse(ABC):
             if w0 is an array:
                 Amplitude at frequency(ies) w0 in atomic units
         """
-        tgrid = self.get_tgrid()
+        tgrid = self.get_tgrid(dt=1)
         vpot = self.get_vector_potential(tgrid)
         if omega is None:
             # Return frequencies and amplitudes
-            ft_w, w = FourierTransform(vpot, tgrid, a0=center_of_pulse)
-            return w, ft_w
+            ft_w, w = FourierTransform(t=tgrid, Y=vpot, a0=center_of_pulse)
+            return w, np.transpose(ft_w)[0]
         elif isinstance(omega, np.ndarray):
-            return FourierTransform(vpot, tgrid, a0=center_of_pulse, omega=omega)
+            return FourierTransform(t=tgrid, Y=vpot, a0=center_of_pulse, omega=omega)
 
-    def get_w_max(self, center_of_pulse: float=0.0) -> float:
+    def get_w_max(self, center_of_pulse: float=None) -> float:
         """Get the maximum angular frequency of the pulse.
 
         Returns:
@@ -113,7 +114,11 @@ class Pulse(ABC):
             angular frequency in atomic units
             This corresponds to the maximum photon energy.  
         """
-        ft_w, w = self.get_fft(center_of_pulse=center_of_pulse)
+        photon_energy = np.linspace(0, 30, 1000) # eV
+        w = photon_energy/AtomicUnits.eV
+        ft_w = self.get_fft(omega=w, center_of_pulse=center_of_pulse)
+        # plt.plot(w*AtomicUnits.eV, np.abs(ft_w))
+        # plt.savefig("fft.png")
         return max(w[np.abs(ft_w) > max(abs(ft_w))/20]) if ft_w.size > 0 else 0.0
 
     def get_ponderomotive_energy(self) -> float:
@@ -149,7 +154,7 @@ class Pulse(ABC):
             Maximum initial kinetic energy in atomic units
         """
         w = self.get_w_max()
-        return np.ceil(Ip / w)*w-Ip
+        return np.ceil(Ip/w)*w-Ip
 
     def get_total_energy(self, Ip: float) -> float:
         """Calculate total energy.
@@ -389,24 +394,23 @@ def fwhmOC_to_fwhmAU(fwhmOC, wavel):
     return fwhmOC*wavel/299792458/2.418884328*10**8
 
 def create_pulse(wavel, intens, cep, fwhmCyc, N=8):
-    """
-    Create a LaserField object with specified parameters.
+    """Create a cos8 pulse with specified parameters.
+
     Args:
-        wavel (float): Central wavelength in nm.
-        intens (float): Peak intensity in W/cm^2.
-        cep (float): Carrier envelope phase in radians.
-        fwhmCyc (float): FWHM of the pulse in optical cycles.
+        wavel: Central wavelength in nm
+        intens: Peak intensity in W/cm^2
+        cep: Carrier-envelope phase in radians
+        fwhmCyc: Full-width at half-maximum in optical cycles
+        N: Envelope parameter for CosNPulse
+
     Returns:
-        LaserField: An instance of the LaserField class with the specified parameters.
+        Pulse: An instance of the CosNPulse class with the specified parameters.
     """
     fwhmAU = fwhmOC_to_fwhmAU(fwhmCyc, wavel)
-    # print("FWHM in AU: ", fwhmAU) # DEBUGGING
-    tmpObj = CosNPulse(central_wavelength=wavel, peak_intensity=intens, cep=cep, FWHM=fwhmAU, envelope_N=N)
-    return tmpObj
+    return CosNPulse(wavel, intens, cep, fwhmAU, N)
 
 def ret_pulse_from_pandas_table(data, N=8):
-    """
-    Create a list of LaserField objects from a pandas dataframe."""
+    """Create a list of Pulse objects from a pandas dataframe."""
     pulses=[]
     if "FWHM_OC" in data:
         for dat in data.iterrows():

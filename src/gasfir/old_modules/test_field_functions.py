@@ -6,7 +6,7 @@ with timing information and categorization.
 
 import unittest
 import numpy as np
-from gasfir.field_functions import LaserField, create_pulse, fwhmOC_to_fwhmAU
+from gasfir.old_modules.field_functions import LaserField, create_pulse, fwhmOC_to_fwhmAU
 from .test_utils import TestCategory, TimedTestRunner
 
 @TestCategory("LaserField Basic")

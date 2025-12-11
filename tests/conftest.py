@@ -2,7 +2,7 @@
 
 import pytest
 import numpy as np
-from gasfir import LaserField, create_pulse
+from gasfir import create_pulse
 
 @pytest.fixture(scope="session")
 def standard_laser():
@@ -40,11 +40,10 @@ def time_grid():
 
 @pytest.fixture(scope="session")
 def multi_pulse_laser():
-    """Create a laser field with multiple pulses for testing."""
-    laser = LaserField()
-    laser.add_pulse(800, 1e14, 0, 30)
-    laser.add_pulse(400, 5e13, np.pi/2, 20)
-    return laser
+    """Create multiple laser pulses for testing."""
+    laser1 = create_pulse(800, 1e14, 0, 30)
+    laser2 = create_pulse(400, 5e13, np.pi/2, 20)
+    return [laser1, laser2]
 
 @pytest.fixture(scope="session")
 def zero_laser():

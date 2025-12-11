@@ -286,7 +286,7 @@ def get_momentum_grid(div_p, div_theta, laser_field, Ip):
     density_theta=int(np.log2(2/dcostheta-1))+1
     length_cos=max(15,int(2**(density_theta))+1)
     Theta_grid=np.linspace(0, np.pi, length_cos)
-    intA=laser_field.int_A(laser_field.get_tgrid())
+    intA=laser_field.get_cummulative_vector_potential(laser_field.get_tgrid())
     Int_max=max(max(intA)-min(intA),1)
     dp=min(10*np.pi/(a1_injection), np.pi/abs(4*Int_max))/div_p # np.pi/(2*a1_injection*4)
     p_grid=np.unique(np.concatenate((np.arange(0, p_phys_max+dp, dp)

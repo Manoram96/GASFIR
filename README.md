@@ -1,380 +1,296 @@
 # GASFIR: General Approximator for Strong Field Ionization Rates
 
-GASFIR is a Python package for calculating ionization rates and probabilities in atoms and molecules under strong laser fields. It implements three different methods:
+[![PyPI version](https://badge.fury.io/py/gasfir.svg)](https://badge.fury.io/py/gasfir)
+[![Python 3.8+](https://img.shields.io/badge/python-3.8+-blue.svg)](https://www.python.org/downloads/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+[![Documentation](https://img.shields.io/badge/docs-latest-brightgreen.svg)](https://gasfir.readthedocs.io)
+[![Tests](https://gitlab.mpcdf.mpg.de/gaf/gasfir/badges/main/pipeline.svg)](https://gitlab.mpcdf.mpg.de/gaf/gasfir/-/pipelines)
+[![Coverage](https://gitlab.mpcdf.mpg.de/gaf/gasfir/badges/main/coverage.svg)](https://gitlab.mpcdf.mpg.de/gaf/gasfir/-/pipelines)
 
-1. GASFIR (General Approximator for Strong Field Ionization Rates)
-2. Exact SFA (Strong Field Approximation)
-3. QS (Quasi-Static)
+A comprehensive Python package for calculating ionization rates and probabilities in atoms and molecules under strong laser fields. GASFIR implements three different methods:
+
+1. **GASFIR** (Gaussian Smoothed Field Ionization Rates)
+2. **Exact SFA** (Strong Field Approximation)
+3. **QS** (Quasi-Static)
 
 ## Features
 
-- Calculate ionization rates and probabilities for arbitrary laser pulses
-- Pre-defined parameters for common atomic, molecular gases and solids 
-- Support for multiple pulse configurations
-- Efficient computation using Numba JIT compilation
-- Caching of intermediate results for better performance
-- Comprehensive API for laser field manipulation
-- Unit conversions between atomic units
+- **Multiple Ionization Methods**: Support for GASFIR, exact SFA, and quasi-static calculations
+- **Flexible Laser Field Modeling**: Create single or multiple laser pulses with various parameters
+- **Pre-built Parameter Sets**: Ready-to-use parameters for common atoms and molecules
+- **High Performance**: Optimized with Numba for fast calculations
+- **Comprehensive Documentation**: Detailed API documentation and examples
+- **Extensive Testing**: Thorough test suite with high coverage
+- **CI/CD Pipeline**: Automated testing, building, and publishing to PyPI
 
-## Installation
+## Quick Start
+
+### Installation
 
 ```bash
 pip install gasfir
 ```
 
-## Quick Start
+For development installation with all optional dependencies:
+
+```bash
+pip install gasfir[dev,docs]
+```
+
+### Basic Usage
 
 ```python
-import numpy as np
-from gasfir import LaserField, get_diabatic_ionization_rate, get_diabatic_ionization_probability, get_parameters, AtomicUnits
+from gasfir import create_pulse, get_parameters, get_diabatic_ionization_probability
 
-# convert FWHM in femtoseconds to atomic units
-fwhm_au= 9/AtomicUnits.fs  # 30 fs in atomic units
-# Method 1: Create a laser pulse
-laser = LaserField()
-laser.add_pulse(
-    central_wavelength=800,  # nm
-    peak_intensity=5e14,     # W/cm^2
-    CEP=0,                   # rad
-    FWHM=fwhm_au,            # au
-    envelope_N=8             # cos^N envelope
-)
-# Method2: Generate LaserField object using x_data and y_data
-from gasfir import PulseFitter
-x_data = np.linspace(-100, 100, 1000)  # Time data in atomic units
-y_data = np.cos(0.5*np.pi*x_data/200)**2*np.cos(0.25*x_data)  # Simulated electric field data
-fitter = PulseFitter(x_data, y_data)
-fitter.fit()  # Fit the data
-laser = fitter.get_pulse()  # Get the fitted pulse
+# Create a laser pulse (FWHM specified in optical cycles)
+laser = create_pulse(800, 1e14, 0, 30)  # 800nm, 1e14 W/cm2, CEP=0, 30 optical cycles
 
-
-# Method 1: Use pre-defined parameters for a specific medium
-print(get_parameters()) # List available media
-params = get_parameters("H_diabatic")  # or "Helium", etc.
-
-# Method 2: Define custom parameters
-custom_params = {
-    'E_g': 0.5,      # Ionization potential (a.u.)
-    'a1': 1.0,       # Time constant for Gaussian smearing
-    'a0': 1.0,       # Normalization factor
-    'a5': 0.1,       # xi2 term multiplier
-    'a4': -0.5,      # power scaling to account for under barrier Coulomb effects
-    'αPol': 0.0,     # Polarizability
-    'a2': 1.0,       # Exponential decay for term1
-    'a3': 1.0        # Exponential decay for term2
-}
+# Get parameters for hydrogen
+params = get_parameters("Hydrogen_SFA")
 
 # Calculate ionization probability
-prob = get_diabatic_ionization_probability(laser, params)
-print(f"Ionization probability: {prob:.2e}")
-
-# Calculate ionization rates
-t = np.linspace(-100, 100, 1000)  # Time grid in atomic units
-rates = get_diabatic_ionization_rate(t, laser, params)
+prob = get_diabatic_ionization_probability(laser_field=laser, param_dict=params)
+print(f"Ionization probability: {prob:.6f}")
 ```
 
-## API Reference
-
-### LaserField Class
-
-The main class for defining laser pulses and calculating their properties.
+### Multiple Laser Pulses
 
 ```python
-class LaserField:
-    def __init__(self, cache_results=True):
-        """Initialize laser field with optional caching."""
-        
-    def add_pulse(self, central_wavelength, peak_intensity, CEP, FWHM, 
-                 envelope_N=8, a0=0.0):
-        """Add a new pulse to the field.
-        
-        Args:
-            central_wavelength: Central wavelength in nm
-            peak_intensity: Peak intensity in W/cm^2
-            CEP: Carrier-envelope phase in radians
-            FWHM: Full width at half maximum in au
-            envelope_N: Power of cosine envelope (default: 8)
-            a0: Time offset (default: 0.0)
-        """
-        
-    def Vector_potential(self, t):
-        """Calculate vector potential at given time(s)."""
-        
-    def Electric_Field(self, t):
-        """Calculate electric field at given time(s)."""
+from gasfir import create_pulse, get_parameters, get_diabatic_ionization_probability
+
+# Create multiple laser pulses
+laser1 = create_pulse(800, 1e14, 0, 30)      # Main pulse
+laser2 = create_pulse(400, 5e13, np.pi/2, 20) # Second harmonic
+
+# Calculate ionization probability for each pulse
+params = get_parameters("Hydrogen_SFA")
+prob1 = get_diabatic_ionization_probability(laser_field=laser1, param_dict=params)
+prob2 = get_diabatic_ionization_probability(laser_field=laser2, param_dict=params)
+print(f"Main pulse ionization probability: {prob1:.6f}")
+print(f"Second harmonic ionization probability: {prob2:.6f}")
 ```
 
-#### Example Usage
+### Creating CosNPulse Directly
 
 ```python
-# Create a laser field with a single pulse
-laser = LaserField()
-laser.add_pulse(
-    central_wavelength=800,  # nm
-    peak_intensity=1e14,     # W/cm^2
-    CEP=0,                   # rad
-    FWHM=120,                 # au
-    envelope_N=8             # cos^N envelope
-)
-    # Calculate electric field at a specific time
-    t = np.linspace(-100, 100, 1000)  # Time grid in atomic units
-    electric_field = laser.Electric_Field(t)
+from gasfir import CosNPulse, fwhmOC_to_fwhmAU, get_parameters, get_diabatic_ionization_probability
+
+# Convert optical cycles to atomic units for CosNPulse constructor
+fwhm_oc = 30  # optical cycles
+fwhm_au = fwhmOC_to_fwhmAU(fwhm_oc, 800)  # Convert to atomic units
+
+# Create CosNPulse directly (requires FWHM in atomic units)
+laser = CosNPulse(800, 1e14, 0, fwhm_au, N=8)
+
+# Calculate ionization probability
+params = get_parameters("Hydrogen_SFA")
+prob = get_diabatic_ionization_probability(laser_field=laser, param_dict=params)
+print(f"Ionization probability: {prob:.6f}")
 ```
 
-
-
-
-
-### PulseFitter Class
-
-The `PulseFitter` class is designed to fit experimental electric field data using multiple cos8 pulses. It returns the corresponding laser field object, allowing for detailed analysis and manipulation of laser pulse parameters.
+### Rate Calculations
 
 ```python
-class PulseFitter:
-    """
-    A class to fit experimental electric field data with multiple cos8 pulses and return the corresponding laser field object.
-    """
-    def __init__(self, x_data, y_data, num_pulses=25, phase_shift=0):
-        """
-        Initialize the pulse fitter.
-        
-        Args:
-            x_data (np.ndarray): Time data points (in atomic units)
-            y_data (np.ndarray): Electric field data points (in atomic units)
-            num_pulses (int): Number of cos8 pulses to use for fitting
-            phase_shift (float): Phase shift to apply to the data so that one gets desired cep, for example: cosine pulse with single strongest peak at t=0
-        """
-```
+from gasfir import create_pulse, get_parameters, get_diabatic_ionization_rate
 
-#### Methods
+# Create laser pulse
+laser = create_pulse(800, 1e14, 0, 30)
+params = get_parameters("Hydrogen_SFA")
 
-- **_setup_parameters**: Sets up initial parameters for the fit, including intensity, wavelength, FWHM, and phase shift.
-  
-- **_residual**: Calculates the residual for fitting by comparing the experimental data with the fitted pulse's electric field.
-
-- **fit**: Performs the fitting procedure, adjusting parameters to minimize the residuals between the experimental data and the model.
-
-- **get_pulse**: Returns the time grid and the electric field of the fitted pulse. It can also adjust the fitted pulse to a target intensity.
-
-- **plot_results**: Plots the fitting results, comparing the experimental data with the fitted electric field.
-
-#### Example Usage
-
-```python
-import numpy as np
-
-# Sample data
-x_data = np.linspace(-100, 100, 1000)  # Time data in atomic units
-y_data = np.random.normal(size=x_data.shape)  # Simulated electric field data
-
-# Initialize the PulseFitter
-fitter = PulseFitter(x_data, y_data)
-
-# Fit the data
-fitter.fit()
-
-# Get the fitted pulse
-fitted_pulse = fitter.get_pulse()
+# Calculate ionization rate over time
+t_grid = laser.get_tGrid_dt(dt=0.1)
+rates = get_diabatic_ionization_rate(t_grid=t_grid, laser_field=laser, param_dict=params)
 
 # Plot the results
-fitter.plot_results()
+import matplotlib.pyplot as plt
+plt.plot(t_grid, rates)
+plt.xlabel('Time (a.u.)')
+plt.ylabel('Ionization Rate (a.u.)')
+plt.title('Ionization Rate vs Time')
+plt.show()
 ```
 
-This class provides a powerful tool for researchers working with laser fields, enabling them to accurately model and analyze experimental data.
+## Documentation
 
+Comprehensive documentation is available at [https://gasfir.readthedocs.io](https://gasfir.readthedocs.io).
 
-### Kernel Functions
+The documentation includes:
+- **Installation Guide**: Detailed installation instructions and troubleshooting
+- **User Guide**: Step-by-step tutorials and examples
+- **API Reference**: Complete API documentation with examples
+- **Development Guide**: Contributing guidelines and development setup
 
-```python
-def get_diabatic_ionization_rate(t_grid, laser_field, param_dict, dT=0.25, 
-           kernel_type="GASFIR", ret_tgrid=False):
-    """Calculate ionization rates.
-    
-    Args:
-        t_grid: Time grid for ionization moments
-        laser_field: LaserField object
-        param_dict: Dictionary of kernel parameters
-        dT: Time step for integration
-        kernel_type: "GASFIR" or "exact_SFA"
-        ret_tgrid: Whether to return time grid
-    
-    Returns:
-        Array of ionization rates
-    """
+## Development
 
-def get_diabatic_ionization_probability(laser_field, param_dict, dt=2.0, dT=0.25,
-           filterTreshold=0.0, kernel_type="GASFIR", ret_Rate=False):
-    """Calculate total ionization probability.
-    
-    Args:
-        laser_field: LaserField object
-        param_dict: Dictionary of kernel parameters
-        dt: Time step for rate calculation
-        dT: Time step for kernel integration
-        filterTreshold: Threshold for filtering rates
-        kernel_type: "GASFIR" or "exact_SFA"
-        ret_Rate: Whether to return rates array
-    
-    Returns:
-        Total ionization probability
-    """
-def get_quasi_static_rate_for_field(field, param_dict)
-"""
-    Calculates the ionization rate for a defined pulse based on the provided electric field strengths and parameters.
+### Setting Up Development Environment
 
-    Args:
-        field (float64/np.ndarray): The grid of electric field strengths.
-        param_dict (dict): dictionary of parameters (see get_parameters function).
+1. Clone the repository:
+   ```bash
+   git clone https://gitlab.mpcdf.mpg.de/gaf/gasfir.git
+   cd gasfir
+   ```
 
-    Returns:
-        np.ndarray: An array of ionization rates corresponding to the input electric field strengths, with shape (field.size).
+2. Install in development mode:
+   ```bash
+   pip install -e ".[dev,docs]"
+   ```
 
-"""
+3. Run tests:
+   ```bash
+   pytest tests/ -v
+   ```
 
-def get_rate_quasi_static_limit(t_grid, laser_field, param_dict)
-"""
-    Calculates the quasi-static ionization rates for a defined pulse based on the provided time grid and laser field.
+### Running Tests
 
-    Args:
-        t_grid (np.ndarray): The grid of moments of ionization.
-        laser_field (LaserField): An object representing the laser field.
-        param_dict (dict): A dictionary containing parameters for ionization rate calculation.
+```bash
+# Run all tests
+pytest tests/
 
-    Returns:
-        np.ndarray: An array of quasi-static ionization rates corresponding to the input time grid, with shape (t_grid.size).
-"""
+# Run with coverage
+pytest tests/ --cov=src/gasfir --cov-report=html
 
+# Run specific test file
+pytest tests/test_gasfir.py
 
-def get_probability_quasi_static_limit(laser_field, param_dict, dt=2)
-"""
-    Calculates the ionization probability for a defined pulse based on the provided laser field and parameters.
-
-    Args:
-        laser_field (LaserField): An object representing the laser field.
-        param_dict (dict): A dictionary containing parameters for ionization probability calculation.
-        dt (float64, optional): The time step at which the ionization rate is computed for integration. Default is 2.
-
-    Returns:
-        float64: The total ionization probability for the given pulse.
-    """
+# Run performance tests
+pytest tests/test_integration.py::TestPerformanceIntegration
 ```
 
+### Code Quality
 
-### Parameter Dictionary
-```python
-    def get_parameters(media_name):
-        """Get pre-defined parameters for a specific medium.
-        
-        Args:
-            media_name: Name of the medium (e.g., "Hydrogen", "Helium", etc.)
-            
-        Returns:
-        if media_name in predefined_parameters:
-            Dictionary of parameters for the specified medium
-        elif media_name==None:
-            list of available mediums
-        else:
-            Raises ValueError if the medium is not recognized. And provides list of available mediums
-        """
+```bash
+# Format code
+black src/ tests/
 
-    """
+# Sort imports
+isort src/ tests/
+
+# Lint code
+flake8 src/ tests/
+
+# Type checking
+mypy src/
 ```
 
-The parameters can be obtained in two ways:
+### Building Documentation
 
-1. Using pre-defined parameters for common gases:
-```python
-params = get_parameters("Hydrogen")  # or "Helium", "Neon", etc.
+```bash
+cd docs
+make html
+make livehtml  # For live reload during development
 ```
 
-2. Defining custom parameters:
+## CI/CD Pipeline
 
-| Parameter | Description | Typical Value |
-|-----------|-------------|---------------|
-| E_g | Ionization potential (a.u.) | 0.5 |
-| a1 | Time constant for Gaussian smearing | 1.0 |
-| a0 | Normalization factor | 1.0 |
-| a5 | xi1 term multiplier | 1.0 |
-| a6 | xi2 term multiplier | 1.0 |
-| a4 | Denominator power | 0.5 |
-| t4 | xi1 power | 1.0 |
-| t5 | xi2 power | 1.0 |
-| αPol | Polarizability | 0.0 |
-| a2 | Exponential decay for term1 | 1.0 |
-| a3 | Exponential decay for term2 | 1.0 |
+This project uses GitLab CI/CD for automated testing, building, and publishing:
 
-### Available Media
+### Pipeline Stages
 
-The following media have pre-defined parameters:
-- Hydrogen
-- SiO2_sbe
-- Si_TBmBJ : from TDDFT with Tran-Blaha meta-GGA exchange with Perdew-Wang correlation
-- diamond_TBmBJ : from TDDFT with Tran-Blaha meta-GGA exchange with Perdew-Wang correlation
-(More can be added based on experimental data)
+1. **Test**: Runs linting, type checking, and tests on multiple Python versions
+2. **Build**: Creates distribution packages and builds documentation
+3. **Publish**: Publishes to PyPI (production) or TestPyPI (release candidates)
 
+### Automated Tasks
 
-### Utility Functions
-```python
-def create_pulse(wavel, intens, cep, fwhmCyc):
-    """
-    Create a LaserField object with specified parameters.
-    Args:
-        wavel (float): Central wavelength in nm.
-        intens (float): Peak intensity in W/cm^2.
-        cep (float): Carrier envelope phase in radians.
-        fwhmCyc (float): FWHM of the pulse in optical cycles.
-    Returns:
-        LaserField: An instance of the LaserField class with the specified parameters.
-    """
-```
+- **Testing**: Runs on all branches and merge requests
+- **Security Scanning**: Checks for vulnerabilities in dependencies
+- **Performance Testing**: Validates calculation performance
+- **Documentation Building**: Auto-generates and builds documentation
+- **Package Publishing**: Automatically publishes to TestPyPI for development, PyPI for stable releases
 
-### AtomicUnits Class
+### Release Process
 
-    The `AtomicUnits` class provides essential constants and conversion factors between SI units and atomic units, facilitating calculations in quantum mechanics and atomic physics.
+1. Create a new version tag:
+   ```bash
+   python scripts/release.py patch  # or minor, major
+   ```
 
-    ```python
-    class AtomicUnits:
-        """Constants in atomic units.
-        
-        This class provides conversion factors between SI units and atomic units,
-        as well as fundamental constants in atomic units.
-        """
-        
-        meter: float = 5.2917720859e-11  # atomic unit of length in meters
-        nm: float = 5.2917721e-2  # atomic unit of length in nanometres
-        second: float = 2.418884328e-17  # atomic unit of time in seconds
-        fs: float = 2.418884328e-2  # atomic unit of time in femtoseconds
-        Joule: float = 4.359743935e-18  # atomic unit of energy in Joules
-        eV: float = 27.21138383  # atomic unit of energy in electronvolts
-        Volts_per_meter: float = 5.142206313e+11  # atomic unit of electric field in V/m
-        Volts_per_Angstrom: float = 51.42206313  # atomic unit of electric field in V/Angström
-        speed_of_light: float = 137.035999  # vacuum speed of light in atomic units
-        Coulomb: float = 1.60217646e-19  # atomic unit of electric charge in Coulombs
-        PW_per_cm2_au: float = 0.02849451308  # PW/cm^2 in atomic units
-    ```
+2. The CI/CD pipeline will automatically:
+   - Run all tests
+   - Build the package
+   - Publish to TestPyPI (for development and testing)
+   - Update documentation
 
-#### Usage
+3. For production releases:
+   - Manual approval required for PyPI publishing
+   - Only stable releases (no alpha/beta/rc) are published to PyPI
+   - TestPyPI is used for all development and pre-release versions
 
-    You can use the `AtomicUnits` class to easily access these constants in your calculations, ensuring consistency and accuracy when converting between different unit systems.
+### Publishing Strategy
+
+- **TestPyPI**: Used for all development, testing, and pre-release versions
+  - Automatic publishing on every commit to main branch
+  - Automatic publishing for alpha, beta, and release candidate tags
+  - Great for testing and development feedback
+
+- **PyPI (Production)**: Used only for stable releases
+  - Manual approval required
+  - Only for tags matching `vX.Y.Z` (no alpha/beta/rc)
+  - Reserved for significant, stable releases
 
 ## Contributing
 
-Contributions are welcome! Please feel free to submit a Pull Request.
+We welcome contributions! Please see our [Contributing Guide](docs/development/contributing.rst) for details.
+
+### Development Workflow
+
+1. Fork the repository
+2. Create a feature branch: `git checkout -b feature/your-feature`
+3. Make your changes
+4. Add tests for new functionality
+5. Run the test suite: `pytest tests/`
+6. Commit your changes: `git commit -m "feat: add new feature"`
+7. Push to your fork: `git push origin feature/your-feature`
+8. Create a merge request
+
+### Code Style
+
+We use:
+- **Black** for code formatting
+- **isort** for import sorting
+- **flake8** for linting
+- **mypy** for type checking
+
+### Commit Messages
+
+We follow the [Conventional Commits](https://www.conventionalcommits.org/) specification:
+
+- `feat:` for new features
+- `fix:` for bug fixes
+- `docs:` for documentation changes
+- `style:` for formatting changes
+- `refactor:` for code refactoring
+- `test:` for adding tests
+- `chore:` for maintenance tasks
 
 ## License
 
-This project is licensed under the MIT License - see the LICENSE file for details.
+This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
 
 ## Citation
 
 If you use GASFIR in your research, please cite:
 
 ```bibtex
-@article{gasfir2025,
-    author = {Agarwal, Manoram},
-    title = {GASFIR: General Approximator for Strong Field Ionization Rates},
-    year = {2025},
-    journal = {In preparation}
+@software{gasfir2024,
+  title={GASFIR: General Approximator for Strong Field Ionization Rates},
+  author={Agarwal, Manoram},
+  year={2024},
+  url={https://gitlab.mpcdf.mpg.de/gaf/gasfir}
 }
 ```
+
+## Support
+
+- **Documentation**: [https://gasfir.readthedocs.io](https://gasfir.readthedocs.io)
+- **Issues**: [GitLab Issues](https://gitlab.mpcdf.mpg.de/gaf/gasfir/issues)
+- **Email**: manoram.agarwal@mpq.mpg.de
+
+## Acknowledgments
+
+This work was supported by the Max Planck Institute for Quantum Optics (MPQ).
+
+## Changelog
+
+See [CHANGELOG.md](CHANGELOG.md) for a detailed list of changes.
 
