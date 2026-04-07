@@ -233,8 +233,8 @@ def Kernel_jit_helper(tar, Tar, params, EF, EF2, VP, intA, intA2, dT, N, n, nmin
                 tm=tj-Ti
                 EFp=EF[tp]
                 EFm=EF[tm]
-                if abs(EFp * EFm) < 1e-7*EF_max: continue
-                elif tp>=0 and tp<EF.size and tm>=0 and tm<EF.size:
+                # if abs(EFp * EFm) < 1e-7*EF_max: continue
+                if tp>=0 and tp<EF.size and tm>=0 and tm<EF.size:
                     VPt = VP[tj]
                     term1 = (VP[tp] - VP[tm])**2/4
                     # --- THE HYBRID SUM SWAPS ---
