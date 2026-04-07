@@ -21,14 +21,16 @@ from .pulse import (
     AtomicUnits,
     Pulse,
     CosNPulse,
+    EllipticalCosNPulse,
     create_pulse,
-    fwhmOC_to_fwhmAU,
+    OptCyc_au,
     ret_pulse_from_pandas_table,
 )
 
 from .kernels import (
     get_diabatic_ionization_rate,
     get_diabatic_ionization_probability,
+    get_diabatic_ionization_probability_vec,
     get_rate_quasi_static_limit,
     get_probability_quasi_static_limit,
     get_quasi_static_rate_for_field,
@@ -41,17 +43,20 @@ from ._parameter_store import (
 )
 
 from .fitting import (
-    residual_P,
-    residual_QS,
-    get_residuals_concat_QS_NA,
+    ret_residual_function
+    # residual_P,
+    # residual_QS,
+    # residual_electronDensity,
+    # get_residuals_concat_QS_NA,
 )
 
 __all__ = [
     "AtomicUnits",
     "Pulse",
     "CosNPulse",
+    "CircularCosNPulse",
     "create_pulse",
-    "fwhmOC_to_fwhmAU",
+    "OptCyc_au",
     "ret_pulse_from_pandas_table",
     "get_diabatic_ionization_rate",
     "get_diabatic_ionization_probability", 
@@ -59,8 +64,9 @@ __all__ = [
     "get_probability_quasi_static_limit",
     "get_quasi_static_rate_for_field",
     "get_parameters",
-    "residual_P",
-    "residual_QS",
-    "get_residuals_concat_QS_NA",
+    "ret_residual_function",
+    # "residual_P",
+    # "residual_QS",
+    # "get_residuals_concat_QS_NA",
 ]
 

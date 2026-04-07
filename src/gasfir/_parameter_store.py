@@ -64,24 +64,20 @@ _DEFAULT_PARAMETERS = {
         "a2": 5.999999962739765,
         "a4": -2.797254328314558
     },
-    "H_SFA": {
-        "E_g": 0.5,
-        "a1": 3.5,
-        "a2": 2.007281619623859,
-        "a3": 1.017945062709316,
-        "a0": 3.2911833610790473,
-        "a5": 3.4154209237338726,
-        "a4": 0
-    },
     "H_diabatic": {
-        "E_g": 0.5,
-        "a1": 3.5,
-        "a2": 2.7019577952270994,
-        "a3": 0.6614506789039658,
-        "a0": 10.0,
-        "a5": 2.6801364191348114,
-        "a4": -0.5
-    },
+        'E_g': 0.5, 
+        'a0': 6.5145636716865285, 
+        'a1': 3.5, 
+        'a2': 3.412961064100051, 
+        'a3': 3.1901975961759295, 
+        'a4': -0.5},
+    "H_SFA": {
+        'E_g': 0.5, 
+        'a0': 3.376633520215513, 
+        'a1': 3.5, 
+        'a2': 2.035789354025642, 
+        'a3': 0.27574597131861167, 
+        'a4': 0},
     "H_QS": {
         "E_g": 0.5,
         "a1": 3.5,
@@ -101,7 +97,51 @@ _DEFAULT_PARAMETERS = {
         "a1": 1.0195227787372818,
         "a2": 2.2141763280400886,
         "a0": 0.0195686829574937,
-        "a4": -2.913981621862887}
+        "a4": -2.913981621862887},
+    # a0:   0.86324527 +/- 0.07002671 (8.11%) (init = 0.8092128)
+    # a1:   2.23433667 +/- 0.05649541 (2.53%) (init = 2.222524)
+    # a2:   3.07709554 +/- 0.19297934 (6.27%) (init = 3.062264)
+    # a3:   1.34374361 +/- 1.27474573 (94.87%) (init = 1.541954)
+    # a4:   0 (fixed)
+    "He_Hacc5": {
+        'E_g': 0.9035551276303314, 
+        'a0': 0.8632452715572241, 
+        'a1': 2.234336674454786, 
+        'a2': 3.077095538435184, 
+        'a3': 1.343743605658311, 
+        'a4': 0},
+    "SiO2_Ulmic": {
+        'E_g': 0.31836247077374047, 
+        'a0': 0.011028018518269626, 
+        'a1': 9.414469579794286, 
+        'a2': 1.1250564524638418, 
+        'a3': 4.93953791453194, 
+        'a4': -0.07957120274963803, 
+        'm_eff': 0.6999533525193815},
+    "Diamond_TBmBJ" : 
+    {'E_g': 0.2343243360236396, 
+     'a0': 40.51704288116306, 
+     'a1': 2.8952423825026163, 
+     'a2': 1.581709665503643, 
+     'a3': -1.1376716600135879, 
+     'a4': -0.18416992524788034, 
+     'm_eff': 0.13911842554526946},
+     "Ar_SAE": {
+        'E_g': 0.5791543250255408, 
+        'a0': 17.699142294871823, 
+        'a1': 4.896545473825615, 
+        'a2': 2.5, 
+        'a3': 2.737406641640818, 
+        'a4': 0.0}
+    #  {
+    #     'E_g': 0.5791543250255408, 
+    #     'a0': 27.50633690757376, 
+    #     'a1': 7.707740697527466, 
+    #     'a2': 1.5, 
+    #     'a3': 1.9511107404976613, 
+    #     'a4': 0}
+
+
 }
 _DEFAULT_PARAMETERS["Hydrogen_SFA"] = _DEFAULT_PARAMETERS["H_SFA"]
 _DEFAULT_PARAMETERS["Hydrogen_diabatic"] = _DEFAULT_PARAMETERS["H_diabatic"]
@@ -195,3 +235,46 @@ def _write_parameters(new_parameters: Dict[str, Dict[str, float]]) -> None:
     
     # Save to disk
     _save_parameters_to_file(_PARAMETERS) 
+
+def return_parameter_table():
+    """Return a formatted string of all parameters for display in a latex table.
+    format: medium_name  & a0 & a1 & a2 & a3 & a4 & E_g & m_eff \\
+    \begin{tabularx}{\\linewidth}{@{} l *{5}{>{\raggedleft\arraybackslash}X} @{}}
+        \toprule
+        & $a_0$ & $a_1$ & $a_2$ & $a_3$ & $a_4$ & E_g & m_eff \\
+        \midrule
+
+        \bottomrule
+        \end{tabularx}
+    """
+    media = get_parameters()
+    table_str = "\\begin{tabularx}{\\linewidth}{@{} l *{5}{>{\\raggedleft\\arraybackslash}X} @{} }\n"
+    table_str += "    \\toprule\n"
+    table_str += "    & $a_0$ & $a_1$ & $a_2$ & $a_3$ & $a_4$ & E_g & m_eff \\\\\n"
+    table_str += "    \\midrule\n"
+    for medium in media:
+        params = get_parameters(medium)
+        a0 = params.get('a0', 'N/A')
+        a1 = params.get('a1', 'N/A')
+        a2 = params.get('a2', 'N/A')
+        a3 = params.get('a3', 'N/A')
+        a4 = params.get('a4', 'N/A')
+        E_g = params.get('E_g', 'N/A')
+        m_eff = params.get('m_eff', 'N/A')
+        # format medium name to be more presentable in latex, e.g. "H_SFA" -> "$H_\mathrm{SFA}$"
+        # the first part is subscript the second superscript, e.g. "H_SFA_diabatic" -> "$H_\mathrm{SFA}^\mathrm{diabatic}$"
+        replaced_medium = medium.replace("_diabatic", "^\\mathrm{diabatic}").replace("_QS", "^\\mathrm{QS}").replace("_SAE", "^\\mathrm{SAE}").replace("_Ulmic", "^\\mathrm{Ulmic}").replace("_TBmBJ", "^\\mathrm{TBmBJ}")
+        medium = medium.replace("_", "_\\mathrm{") + "}"
+        medium = f"${medium}$"
+
+        table_str += f"    {medium} & {a0} & {a1} & {a2} & {a3} & {a4} & {E_g*27.21138} & {m_eff} \\\\\n"
+    table_str += "    \\bottomrule\n"
+    table_str += "    \\end{tabularx}"
+    return table_str
+
+if __name__ == "__main__":
+    # call this module from the command line to print the parameter table to the console
+    print(return_parameter_table())
+    # now store it as a .tex file in /home/manoram/Synchronised/PhDThesis/figures/
+    with open("/home/manoram/Synchronised/PhDThesis/figures/parameter_table.tex", "w") as f:
+        f.write(return_parameter_table())

@@ -7,7 +7,7 @@ and other helper functions.
 
 import numpy as np
 import numpy.typing as npt
-from numba import njit
+from numba import njit, prange
 from scipy.interpolate import CubicSpline
 from scipy.integrate import cumulative_simpson
 
@@ -36,7 +36,7 @@ def soft_window(
     x_grid: npt.NDArray[np.float64],
     x_begin: float,
     x_end: float
-) -> npt.NDArray[np.float64]:
+    ) -> npt.NDArray[np.float64]:
     """Compute a soft window function.
 
     Creates a window function that smoothly transitions from 1 to 0 between
@@ -75,22 +75,28 @@ def soft_window(
             )**2
     return window
 
+@njit(fastmath={'contract'}, cache=True, inline='always')
+def trapz_jit(y, x):
+    s = 0.0
+    for i in range(1, len(x)):
+        s += (y[i] + y[i-1]) * (x[i] - x[i-1]) / 2.0
+    return s
 
 @njit(parallel=True, fastmath = False,cache = True)
 def find_zero_crossings(X, Y):
     """ Find all the zero crossings: y(x) = 0
 
-Parameters
-----------
-X : a 1D float array of x-values sorted in ascending order;
-    the array may not have identical elements;
-Y : a float array of the same shape as X;
+    Parameters
+    ----------
+    X : a 1D float array of x-values sorted in ascending order;
+        the array may not have identical elements;
+    Y : a float array of the same shape as X;
 
-Returns
--------
-out : an array of x-values where the linearly interpolated function y(x)
-has zero values (an empty list if there are no zero crossings).
-"""
+    Returns
+    -------
+    out : an array of x-values where the linearly interpolated function y(x)
+    has zero values (an empty list if there are no zero crossings).
+    """
     Z = Y[:-1] * Y[1:]
     out = []
     for i in np.nonzero(Z <= 0)[0]:
@@ -122,7 +128,7 @@ def find_extrema_positions(X, Y):
     return find_zero_crossings(0.5 * (X[1:] + X[:-1]), dY_dX)
 
 @njit(parallel=True, fastmath = False,cache = False)
-def integrate_oscillating_function_jit(X, f, phi, phase_step_threshold=1e-3):
+def integrate_oscillating_function_jit_old(X, f, phi, phase_step_threshold=1e-3):
     r""" The function evaluates \int dx f(x) exp[i phi(x)] using an algorithm
     suitable for integrating quickly oscillating functions.
 
@@ -162,6 +168,80 @@ def integrate_oscillating_function_jit(X, f, phi, phase_step_threshold=1e-3):
         result[i]=np.sum(Z*dx)
     return result
 
+# Ensure your aggressive_safe_fastmath dict is available in this file
+aggressive_safe_fastmath = {
+    'contract', 'reassoc', 'nnan', 'ninf', 'nsz', 'arcp'
+}
+
+@njit(parallel=False, fastmath=aggressive_safe_fastmath, cache=False)
+def integrate_oscillating_function_jit(X, f, phi, phase_step_threshold=1e-3):
+    r""" The function evaluates \int dx f(x) exp[i phi(x)] using an algorithm
+    suitable for integrating quickly oscillating functions.
+    """
+    # check that the input data is OK
+    assert(X.shape[0] == f.shape[0])
+    assert(X.shape[0] == phi.shape[0])
+    
+    N_X = X.shape[0]
+    N_cols = f.shape[1]
+    
+    result = np.zeros(N_cols, dtype=np.complex128)
+    
+    # 1. PARALLELIZE THE COLUMNS (Multithreading activated!)
+    for i in prange(N_cols):
+        col_sum = 0.0 + 0.0j
+        
+        # 2. SCALAR INNER LOOP (Zero memory allocation)
+        for k in range(N_X - 1):
+            dx = X[k+1] - X[k]
+            
+            f1 = f[k, i]
+            f2 = f[k+1, i]
+            
+            # Apply the -1j scaling directly to the scalars
+            # Note: based on your original slicing, phi1 corresponds to k+1, phi2 to k
+            phi1 = -1j * phi[k+1, i]
+            phi2 = -1j * phi[k, i]
+            
+            df = f2 - f1
+            dphi = phi1 - phi2
+            
+            # 3. FAST BRANCHING (Evaluates ONLY the math it needs to!)
+            if abs(dphi.real) < phase_step_threshold:
+                Z = (0.5 * (f1 + f2) + 0.125j * dphi * df) * np.exp(0.5j * (phi1 + phi2))
+            else:
+                Z = (1.0 / (dphi * dphi)) * (
+                    np.exp(1j * phi1) * (df - 1j * f2 * dphi) - 
+                    (df - 1j * f1 * dphi) * np.exp(1j * phi2)
+                )
+                
+            col_sum += Z * dx
+            
+        result[i] = col_sum
+        
+    return result
+
+@njit(fastmath={'contract'}, inline='always')
+def safe_diff_linear(base_arr, cum_arr, tm, tp, dT, threshold=10):
+    """Hybrid integrator for linear arrays to prevent catastrophic cancellation."""
+    if (tp - tm) < threshold:
+        val = 0.0
+        for k in range(tm, tp):
+            val += base_arr[k]
+        return val * dT
+    else:
+        return cum_arr[tp] - cum_arr[tm]
+
+@njit(fastmath={'contract'}, inline='always')
+def safe_diff_squared(base_arr, cum_arr, tm, tp, dT, threshold=10):
+    """Hybrid integrator for squared arrays to prevent catastrophic cancellation."""
+    if (tp - tm) < threshold:
+        val = 0.0
+        for k in range(tm, tp):
+            val += base_arr[k] * base_arr[k]
+        return val * dT
+    else:
+        return cum_arr[tp] - cum_arr[tm]
 ### the following are a set of function for an experimental high order oscillating function integral scheme ###
 ## as of right now, it is not used in the code and remains unoptimized ##
 @njit(fastmath = False)
@@ -408,3 +488,152 @@ def get_cummulative_integral_spline(t: npt.NDArray[np.float64],  Y: npt.NDArray[
     # Interpolate the cumulative integral to the output time grid
     return CubicSpline(t, integral, bc_type='natural')
 
+
+def align_yaxis(ax1, ax2):
+    """Align zeros of the two axes, zooming them out by same ratio"""
+    axes = (ax1, ax2)
+    extrema = [ax.get_ylim() for ax in axes]
+    tops = [extr[1] / (extr[1] - extr[0]) for extr in extrema]
+    # Ensure that plots (intervals) are ordered bottom to top:
+    if tops[0] > tops[1]:
+        axes, extrema, tops = [list(reversed(l)) for l in (axes, extrema, tops)]
+
+    # How much would the plot overflow if we kept current zoom levels?
+    tot_span = tops[1] + 1 - tops[0]
+
+    b_new_t = extrema[0][0] + tot_span * (extrema[0][1] - extrema[0][0])
+    t_new_b = extrema[1][1] - tot_span * (extrema[1][1] - extrema[1][0])
+    axes[0].set_ylim(extrema[0][0], b_new_t)
+    axes[1].set_ylim(t_new_b, extrema[1][1])
+    
+def align_yaxis_np(ax1, ax2):
+    """Align zeros of the two axes, zooming them out by same ratio"""
+    axes = np.array([ax1, ax2])
+    extrema = np.array([ax.get_ylim() for ax in axes])
+    tops = extrema[:,1] / (extrema[:,1] - extrema[:,0])
+    # Ensure that plots (intervals) are ordered bottom to top:
+    if tops[0] > tops[1]:
+        axes, extrema, tops = [a[::-1] for a in (axes, extrema, tops)]
+
+    # How much would the plot overflow if we kept current zoom levels?
+    tot_span = tops[1] + 1 - tops[0]
+
+    extrema[0,1] = extrema[0,0] + tot_span * (extrema[0,1] - extrema[0,0])
+    extrema[1,0] = extrema[1,1] + tot_span * (extrema[1,0] - extrema[1,1])
+    [axes[i].set_ylim(*extrema[i]) for i in range(2)]
+
+def dr_dt_3D(t, r, E_inj, E_drive, beta, coul_fact=1):
+    """Integration of the governing vector differential equation.
+    Assuming that the electric field along y is zero, the y component is completely ignored
+    E = External Electric field vector at time t
+    d2r_dt2 = -Electric_field -1/(R^3+beta)*r with d2r_dt2 and r as vecotors.
+    Initial position and velocitz are given.
+    r[0:1] = position components
+    r[2:] = velocity components
+    beta: soft_core coulomb potential set to 0.2 such that the coulomb potential truncates at -5 au (GS H at -0.5 au)"""
+    x=r[0, :]
+    y=r[1, :]
+    z=r[2, :]
+    v_x=r[3, :]
+    v_y=r[4, :]
+    v_z=r[5, :]
+    r_ab=np.sqrt(x**2+z**2+(beta)**2+y**2)
+    #coul_fact=coul_fact*1/(1+np.exp(2*(r_ab-55)))
+    #k=40
+    dx=v_x
+    dy=v_y 
+    dz=v_z
+    #if r_ab<60: 
+    dvx=-E_drive(t)-x*coul_fact/(r_ab**3)#*logistic.cdf(-2*k*r_ab)
+    dvz=-E_inj(t)-z*coul_fact/(r_ab**3)#*logistic.cdf(-2*k*r_ab)
+    dvy=-1*y*coul_fact/(r_ab**3)
+    # else:
+    #     dvx=-E_drive(t)
+    #     dvz=-E_inj(t)
+    return [dx, dy, dz, dvx, dvy, dvz]
+
+def dr_dt_3D_recol_coul_free(t, r, t_b, E_inj, E_drive, beta, coul_fact=1):
+    """Integration of the governing vector differential equation.
+    Assuming that the electric field along y is zero, the y component is completely ignored
+    E = External Electric field vector at time t
+    d2r_dt2 = -Electric_field -1/(R^3+beta)*r with d2r_dt2 and r as vecotors.
+    Initial position and velocitz are given.
+    r[0:1] = position components
+    r[2:] = velocity components
+    beta: soft_core coulomb potential set to 2 such that the coulomb potential at r=0 is -0.5 au (GS H at -0.5 au)"""
+    x=r[0]
+    y=r[1]
+    z=r[2]
+    v_x=r[3]
+    v_y=r[4]
+    v_z=r[5]
+    r_ab=np.sqrt(x**2+z**2+(beta)**2+y**2)
+    #coul_fact_off=1
+    #if t-t_b>30:
+    coul_fact_off=1/(1+np.exp(2*(t-t_b-50)))+1/(1+np.exp(-2*(t-t_b-110)))
+    #k=40
+    dx=v_x
+    dy=v_y 
+    dz=v_z
+    #if r_ab<60: 
+    dvx=-E_drive(t)-x*coul_fact/(r_ab**3)#*coul_fact_off#*logistic.cdf(-2*k*r_ab)
+    dvz=-E_inj(t)-z*coul_fact/(r_ab**3)#*coul_fact_off#*logistic.cdf(-2*k*r_ab)
+    dvy=-1*y*coul_fact/(r_ab**3)#*coul_fact_off
+    # else:
+    #     dvx=-E_drive(t)
+    #     dvz=-E_inj(t)
+    print(f"t={t}, x={dx}, z={dz}, dvx={dvx}, dvz={dvz}")
+    return [dx, dy, dz, dvx, dvy, dvz]
+
+def Z_cross(t, r, E_inj, E_drive, beta, coul_fact=1, t_b=0):
+    return r[1]
+
+def jacobian(t, r, E_inj, E_drive, beta, coul_fact=1, t_b=0):
+    x=r[0]
+    y=r[1]
+    z=r[2]
+    v_x=r[3]
+    v_y=r[4]
+    v_z=r[5]
+    r_ab=np.sqrt(x**2+z**2+(beta)**2+y**2)
+    #k=40
+    dx=v_x
+    dy=v_y 
+    dz=v_z
+    f_0=[0 ,0, 0, 1, 0, 0]
+    f_1=[0 ,0, 0, 0, 1, 0]
+    f_2=[0 ,0, 0, 0, 0, 1]
+    f_3=[-1*coul_fact*(z**2+beta**2+y**2-2*x**2)/r_ab**5, 3*coul_fact*x*y/r_ab**5, 3*coul_fact*x*z/r_ab**5, 0, 0,0]
+    f_4=[3*coul_fact*y*x/r_ab**5 ,-1*coul_fact*(x**2+beta**2+z**2-2*y**2)/r_ab**5, 3*coul_fact*y*z/r_ab**5, 0, 0,0]
+    f_5=[3*coul_fact*x*z/r_ab**5 ,3*coul_fact*y*z/r_ab**5 ,-1*coul_fact*(x**2+beta**2+y**2-2*z**2)/r_ab**5, 0, 0,0]
+    return [f_0,f_1,f_2,f_3, f_4, f_5]
+
+def Z_birth(Field_inj, Field_drive, beta, GS):
+    """predict the initial startig point of the electron trajectory for a given injection pulse
+        Field : field strength (and direction) at time t_birth
+        if Field>= <GS>^2/4 i.e. field is so strong that the ground state is in continuum, 
+            z(t_birth) is equal to the the distance at which the total potential has a local minimum
+        else
+            z(t_birth)= sign(Field)*(<GS>+sqrt(<GS>^2-4*abs(Field)))/(2*abs(Field))"""
+    Field=np.sqrt(Field_inj**2+Field_drive**2)
+    root=np.sqrt(abs(Field))
+    cos=Field_inj/Field
+    sin=Field_drive/Field
+    if Field==0:
+        return (0, 0, 0, 0) # e not free
+    elif abs(GS)<2*root:
+        print(f"ABI triggered, Field={Field}")
+        z_shift=-1/root
+        v_shift=0#-1*np.sqrt(2*abs(GS+2*root))
+        return (z_shift*sin, z_shift*cos, v_shift*sin, v_shift*cos)    
+    else:
+        z_shift=-1*(abs(GS)+np.sqrt(GS**2-4*abs(Field)))/(2*Field)# beta correction (Field+abs(GS))*beta
+        v_shift=0#-1*np.sqrt(2*abs(GS+2*root))
+        return (z_shift*sin, z_shift*cos, v_shift*sin, v_shift*cos)   
+
+def ddf(x,sig):
+    val = np.zeros_like(x)
+    val[(-(1/(2*sig))<=x) & (x<=(1/(2*sig)))] = 1
+    return val
+def delT_determine(vz):
+    return 0.3625

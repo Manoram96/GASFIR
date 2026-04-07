@@ -1,4 +1,5 @@
 import numpy as np
+from numpy._typing import NDArray
 import numpy.typing as npt
 from numba import njit
 import hashlib
@@ -259,7 +260,7 @@ class CosNPulse(Pulse):
             CEP: Carrier-envelope phase in radians
             FWHM: Full width at half maximum in au
             envelope_N: Power of cosine envelope (default: 8)
-            t0: Time offset (default: 0.0)
+            t0: Time offset in au (default: 0.0)
         """
         au = AtomicUnits()
         super().__init__()
@@ -298,6 +299,223 @@ class CosNPulse(Pulse):
         tmin=-self.tau+self.t0
         tmax=self.tau+self.t0
         return (tmin, tmax)
+    
+class EllipticalCosNPulse(CosNPulse):
+    def __init__(        self,
+        central_wavelength: float,
+        peak_intensity: float,
+        FWHM: float,
+        cep: float,
+        peak_intensity2: float=0.0,
+        envelope_N: int = 8,
+        t0: float = 0.0
+    ) -> None:
+        """Create a circularly polarized cos^N pulse.
+            this is a special method and not really a circular pulse class
+            since the vector potential and electric field are defined in y direction only.
+            the values are the magnitudes of the vector potential and electric field in circular polarization.
+        Args:
+            central_wavelength: Central wavelength in nm
+            peak_intensity: Peak intensity in W/cm^2
+            CEP: Carrier-envelope phase in radians
+            FWHM: Full width at half maximum in au
+            envelope_N: Power of cosine envelope (default: 8)
+            t0: Time offset in au (default: 0.0)
+        """
+        au = AtomicUnits()
+        super().__init__(
+            central_wavelength=central_wavelength,
+            peak_intensity=peak_intensity,
+            cep=cep,
+            FWHM=FWHM,
+            envelope_N=envelope_N,
+            t0=t0
+        )
+        self.pulse_x = CosNPulse(
+            central_wavelength=central_wavelength,
+            peak_intensity=peak_intensity,
+            cep=cep,
+            FWHM=FWHM,
+            envelope_N=envelope_N,
+            t0=t0
+        )
+        
+        # Y Component (Phase shifted by pi/2 relative to X)
+        self.pulse_y = CosNPulse(
+            central_wavelength=central_wavelength,
+            peak_intensity=peak_intensity2,
+            # Phase difference of pi/2 is the definition of circular polarization:
+            cep=cep - np.pi / 2.0, 
+            FWHM=FWHM,
+            envelope_N=envelope_N,
+            t0=t0
+        )
+        self.A0_2 = np.sqrt(peak_intensity2/1e15 * 0.02849451308 / self.w0**2) # amplitude for y component
+    def get_vector_potential_tuple(self, t):
+        return (self.pulse_x.get_vector_potential(t - self.t0),self.pulse_y.get_vector_potential(t - self.t0))
+    def get_electric_field_tuple(self, t):
+        return (self.pulse_x.get_electric_field(t - self.t0),self.pulse_y.get_electric_field(t - self.t0))
+    def get_cummulative_vector_potential_tuple(self, t):
+        return (self.pulse_x.get_cummulative_vector_potential(t - self.t0),self.pulse_y.get_cummulative_vector_potential(t - self.t0))
+    def _cummulative_vector_potential_squared(self, t):
+        """Calculate the cumulative integral of vector potential up to time t, starting from -inf (pulse begin)."""
+        timeGrid = self.get_tgrid(dt=0.125)
+        return cosN_int_A2(t - self.t0, self.A0, self.w0, self.tau, self.cep, self.N) + cosN_int_A2(t - self.t0, self.A0_2, self.w0, self.tau, self.cep-np.pi/2, self.N)
+
+    def _cummulative_electric_field_squared(self, t):
+        return cosN_int_E2(t - self.t0, self.A0, self.w0, self.tau, self.cep, self.N) + cosN_int_E2(t - self.t0, self.A0_2, self.w0, self.tau, self.cep-np.pi/2, self.N)
+    
+    
+class pump_probe_CosNPulse(CosNPulse):
+    def __init__(        self,
+        central_wavelength1: float,
+        peak_intensity1: float,
+        FWHM1: float,
+        cep1: float,
+        central_wavelength2: float,
+        direction2: str='collinear',
+        peak_intensity2: float=0.0,
+        FWHM2: float=0.0,
+        cep2: float=0.0,
+        envelope_N: int = 8,
+        t0_1: float = 0.0,
+        t0_2: float = 0.0
+    ) -> None:
+        """Create a circularly polarized cos^N pulse.
+            this is a special method and not really a circular pulse class
+            since the vector potential and electric field are defined in y direction only.
+            the values are the magnitudes of the vector potential and electric field in circular polarization.
+        Args:
+            central_wavelength1: Central wavelength in nm for pulse 1
+            peak_intensity1: Peak intensity in W/cm^2 for pulse 1
+            FWHM1: Full width at half maximum in au for pulse 1
+            cep1: Carrier-envelope phase in radians for pulse 1
+            central_wavelength2: Central wavelength in nm for pulse 2
+            direction2: 'collinear' or 'perpendicular' for pulse 2 propagation direction
+            peak_intensity2: Peak intensity in W/cm^2 for pulse 2
+            FWHM2: Full width at half maximum in au for pulse 2
+            cep2: Carrier-envelope phase in radians for pulse 2
+            envelope_N: Power of cosine envelope (default: 8)
+            t0: Time offset in au (default: 0.0)
+        """
+        au = AtomicUnits()
+        super().__init__(
+            central_wavelength=central_wavelength1,
+            peak_intensity=peak_intensity1,
+            cep=cep1,
+            FWHM=FWHM1,
+            envelope_N=envelope_N,
+            t0=t0_1
+        )
+        self.pulse_x = CosNPulse(
+            central_wavelength=central_wavelength1,
+            peak_intensity=peak_intensity1,
+            cep=cep1,
+            FWHM=FWHM1,
+            envelope_N=envelope_N,
+            t0=t0_1
+        )
+        
+        # Y Component (Phase shifted by pi/2 relative to X)
+        self.pulse_y = CosNPulse(
+            central_wavelength=central_wavelength2,
+            peak_intensity=peak_intensity2,
+            # Phase difference of pi/2 is the definition of circular polarization:
+            cep=cep2, 
+            FWHM=FWHM2,
+            envelope_N=envelope_N,
+            t0=t0_2
+        )
+        self.A0_2 = np.sqrt(peak_intensity2/1e15 * 0.02849451308 / self.w0**2) # amplitude for y component
+    def get_vector_potential_tuple(self, t):
+        return (self.pulse_x.get_vector_potential(t),self.pulse_y.get_vector_potential(t))
+    def get_electric_field_tuple(self, t):
+        return (self.pulse_x.get_electric_field(t),self.pulse_y.get_electric_field(t))
+    def get_cummulative_vector_potential_tuple(self, t):
+        return (self.pulse_x.get_cummulative_vector_potential(t),self.pulse_y.get_cummulative_vector_potential(t))
+    def _cummulative_vector_potential_squared(self, t):
+        """Calculate the cumulative integral of vector potential up to time t, starting from -inf (pulse begin)."""
+        timeGrid = self.get_tgrid(dt=0.125)
+        return cosN_int_A2(t - self.t0, self.A0, self.w0, self.tau, self.cep, self.N) + cosN_int_A2(t - self.t0, self.A0_2, self.w0, self.tau, self.cep+np.pi/2, self.N)
+
+    def _cummulative_electric_field_squared(self, t):
+        return cosN_int_E2(t - self.t0, self.A0, self.w0, self.tau, self.cep, self.N) + cosN_int_E2(t - self.t0, self.A0_2, self.w0, self.tau, self.cep+np.pi/2, self.N)
+    
+
+    
+           
+class flatTopPulse(Pulse):
+    def __init__(self, 
+                 central_wavelength: float, 
+                 peak_intensity: float, 
+                 cep: float, 
+                 rise_fall_time: float, 
+                 flat_time: float, 
+                 t0: float = 0.0) -> None:
+        """Create a flat-top pulse with linear rise and fall.
+
+        Args:
+            central_wavelength: Central wavelength in nm
+            peak_intensity: Peak intensity in W/cm^2
+            CEP: Carrier-envelope phase in radians
+            rise_fall_time: Time for cubic rise/fall in atomic units
+            flat_time: Duration of the flat top in atomic units
+            t0: Time offset (default: 0.0)
+        """
+        super().__init__()
+        au = AtomicUnits()
+        self.w0 = 2*np.pi*au.speed_of_light / (central_wavelength / au.nm) # angular frequency
+        self.A0 = np.sqrt(peak_intensity/1e15 * 0.02849451308 / self.w0**2) # amplitude
+        self.t0 = t0  # time offset
+        self.cep = cep
+        self.rise_fall_time = rise_fall_time
+        self.flat_time = flat_time
+        self.t0 = t0
+
+    def _vector_potential(self, t):
+        """ flatTop pulse uses 3rd degree polynomial for rise and fall of vector potential 
+        mathematical form S(q) = 3q^2 - 2q^3$$ where q is normalized time in rise/fall region [0,1]
+        q=(b-x)/(b-a)
+        """
+        t= t - self.t0
+        carrier = self.A0 *np.sin(self.w0*t - self.cep)
+        b= self.flat_time/2 + self.rise_fall_time
+        a= self.flat_time/2
+        q = (b - abs(t)) / (b - a)
+        return 1.*np.where(q<0, 0., np.where(q>1, carrier, (3*q**2 - 2*q**3)*carrier))
+        # eturn rise_fall_envelope * carrier
+        # return np.where(abs(t)<=a, carrier, rise_fall_envelope * carrier)
+
+        #return np.where(abs(t)<= self.flat_time/2,  carrier,
+
+    def _e_field(self, t):
+        t= t - self.t0
+        carrier = self.A0 *np.sin(self.w0*t - self.cep)
+        d_carrier = self.A0 * self.w0 * np.cos(self.w0*t - self.cep)
+        b= self.flat_time/2 + self.rise_fall_time
+        a= self.flat_time/2
+        q = (b - abs(t)) / (b - a)
+        dq_dt = -1 / (b - a)*np.sign(t)
+        return -1.*np.where(q<0, 0., np.where(q>1, d_carrier, (6*q - 6*q**2)*carrier*dq_dt + (3*q**2 - 2*q**3)*d_carrier))
+
+    def _cummulative_vector_potential(self, t: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+        """Calculate the cumulative integral of vector potential up to time t, starting from -inf (pulse begin)."""
+        timeGrid = self.get_tgrid(dt=0.125)
+        return get_cummulative_integral_spline(t=timeGrid, Y=self._vector_potential(timeGrid))(t).astype(np.float64)
+    def _cummulative_vector_potential_squared(self, t: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+        """Calculate the cumulative integral of squared vector potential up to time t, starting from -inf (pulse begin)."""
+        timeGrid = self.get_tgrid(dt=0.125)
+        return get_cummulative_integral_spline(t=timeGrid, Y=self._vector_potential(timeGrid)**2)(t).astype(np.float64)
+    def _cummulative_electric_field_squared(self, t: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+        """Calculate the cumulative integral of squared electric field up to time t, starting from -inf (pulse begin)."""
+        timeGrid = self.get_tgrid(dt=0.125)
+        return get_cummulative_integral_spline(t=timeGrid, Y=self._e_field(timeGrid)**2)(t).astype(np.float64)
+    def get_w0(self) -> float:
+        return self.w0
+    def get_time_interval(self) -> Tuple[float, float]:
+        tmin= - (self.flat_time/2 + self.rise_fall_time) + self.t0
+        tmax=   (self.flat_time/2 + self.rise_fall_time) + self.t0
+        return (tmin, tmax)
 
 class SumOfPulses(Pulse):
     def __init__(self, pulses: list[Pulse]) -> None:
@@ -330,15 +548,14 @@ class SumOfPulses(Pulse):
             Y=self._e_field(timeGrid)**2)(t).astype(np.float64)
 
     def get_w0(self) -> float:
-        return 0
+        # get the minimum w0 among the pulses, which corresponds to the longest wavelength and thus the lowest photon energy
+        return min(pulse.get_w0() for pulse in self.pulses)
 
     def get_time_interval(self) -> Tuple[float, float]:
         tmin=0
         tmax=0
-        for pulse in self.pulses:
-            tmin_tmp, tmax_tmp = pulse.get_time_interval()
-            tmin+=tmin_tmp
-            tmax+=tmax_tmp
+        tmin = min(pulse.get_time_interval()[0] for pulse in self.pulses)
+        tmax = max(pulse.get_time_interval()[1] for pulse in self.pulses)
         return (tmin, tmax)
 
 class ConstructPulseFromData(Pulse):
@@ -390,10 +607,10 @@ class ConstructPulseFromData(Pulse):
         timeGrid = self.get_tgrid(dt=0.125)
         return get_cummulative_integral_spline(t=timeGrid, Y=self._e_field(timeGrid)**2)(t - self.t0).astype(np.float64)
     
-def fwhmOC_to_fwhmAU(fwhmOC, wavel):
+def OptCyc_au(fwhmOC, wavel):
     return fwhmOC*wavel/299792458/2.418884328*10**8
 
-def create_pulse(wavel, intens, cep, fwhmCyc, N=8):
+def create_pulse(wavel, intens, cep, fwhmCyc, N=8, t0=0.0):
     """Create a cos8 pulse with specified parameters.
 
     Args:
@@ -406,22 +623,67 @@ def create_pulse(wavel, intens, cep, fwhmCyc, N=8):
     Returns:
         Pulse: An instance of the CosNPulse class with the specified parameters.
     """
-    fwhmAU = fwhmOC_to_fwhmAU(fwhmCyc, wavel)
-    return CosNPulse(wavel, intens, cep, fwhmAU, N)
+    fwhmAU = OptCyc_au(fwhmCyc, wavel)
+    return CosNPulse(wavel, intens, cep, fwhmAU, N, t0)
 
-def ret_pulse_from_pandas_table(data, N=8):
+def create_pulse_ellip(wavel, intens, cep, fwhmCyc, N=8, ellip_frac=1):
+    """Create a cos8 pulse with specified parameters.
+
+    Args:
+        wavel: Central wavelength in nm
+        intens: Peak intensity in W/cm^2
+        cep: Carrier-envelope phase in radians
+        fwhmCyc: Full-width at half-maximum in optical cycles
+        N: Envelope parameter for CosNPulse
+
+    Returns:
+        Pulse: An instance of the CosNPulse class with the specified parameters.
+    """
+    fwhmAU = OptCyc_au(fwhmCyc, wavel)
+    return EllipticalCosNPulse(central_wavelength=wavel, peak_intensity=intens, peak_intensity2=intens/ellip_frac, cep=cep, FWHM=fwhmAU, envelope_N=N)
+
+def ret_pulse_from_pandas_table(data, N=8, pulse_type="CosN", ellip_frac=100):
     """Create a list of Pulse objects from a pandas dataframe."""
     pulses=[]
-    if "FWHM_OC" in data:
-        for dat in data.iterrows():
-            dat=dat[1]
-            pulses.append(create_pulse(wavel=dat.wavel, intens=dat.intens, cep=dat.cep, fwhmCyc=dat.FWHM_OC, N=N))   
-        return pulses
-    elif "fwhmau" in data:
-        for dat in data.iterrows():
-            dat=dat[1]
-            pulse = CosNPulse(central_wavelength=dat.wavel, peak_intensity=dat.intens, cep=dat.cep, FWHM=dat.fwhmau, envelope_N=N)
-            pulses.append(pulse)   
-        return pulses
+    if pulse_type=="CosN":
+        if "FWHM_OC" in data:
+            for dat in data.iterrows():
+                dat=dat[1]
+                pulses.append(create_pulse(wavel=dat.wavel, intens=dat.intens, cep=dat.cep, fwhmCyc=dat.FWHM_OC, N=N))   
+            return pulses
+        elif "fwhmau" in data:
+            for dat in data.iterrows():
+                dat=dat[1]
+                pulse = CosNPulse(central_wavelength=dat.wavel, peak_intensity=dat.intens, cep=dat.cep, FWHM=dat.fwhmau, envelope_N=N)
+                pulses.append(pulse)   
+            return pulses
+        else:
+            raise ValueError("The dataframe does not contain the required columns. Try modifying dataFrame or ret_pulse_from_pandas_table function to correctly inherit pulse duration")
+    elif pulse_type=="flatTop":
+        if "FWHM_OC" in data:
+            for dat in data.iterrows():
+                dat=dat[1]
+                fall_rise_time = OptCyc_au(1, dat.wavel)  # 1 optical cycle rise/fall time
+                flat_time = OptCyc_au(dat.FWHM_OC-1, dat.wavel)  # flat time excluding rise/fall
+                pulses.append(flatTopPulse(central_wavelength=dat.wavel, peak_intensity=dat.intens, cep=dat.cep, rise_fall_time=fall_rise_time, flat_time=flat_time))   
+            return pulses
+        else:
+            raise ValueError("The dataframe does not contain the required columns. Try modifying dataFrame or ret_pulse_from_pandas_table function to correctly inherit pulse duration")
+    elif pulse_type=="CircularCosN":
+        if "FWHM_OC" in data:
+            for dat in data.iterrows():
+                dat=dat[1]
+                pulses.append(EllipticalCosNPulse(central_wavelength=dat.wavel, peak_intensity=dat.intens, peak_intensity2=dat.intens, cep=dat.cep, FWHM=OptCyc_au(dat.FWHM_OC, dat.wavel), envelope_N=N))   
+            return pulses
+        else:
+            raise ValueError("The dataframe does not contain the required columns. Try modifying dataFrame or ret_pulse_from_pandas_table function to correctly inherit pulse duration")
+    elif pulse_type=="EllipticalCosN":
+        if "FWHM_OC" in data:
+            for dat in data.iterrows():
+                dat=dat[1]
+                pulses.append(EllipticalCosNPulse(central_wavelength=dat.wavel, peak_intensity=dat.intens, peak_intensity2=dat.intens/ellip_frac, cep=dat.cep, FWHM=OptCyc_au(dat.FWHM_OC, dat.wavel), envelope_N=N))   
+            return pulses
+        else:
+            raise ValueError("The dataframe does not contain the required columns. Try modifying dataFrame or ret_pulse_from_pandas_table function to correctly inherit pulse duration")   
     else:
-        raise ValueError("The dataframe does not contain the required columns. Try modifying dataFrame or ret_pulse_from_pandas_table function to correctly inherit pulse duration")
+        raise ValueError("Unsupported pulse type. Supported types are 'CosN', 'flatTop', and 'CircularCosN'.")
