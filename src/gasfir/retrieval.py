@@ -71,8 +71,10 @@ try:
     _HAS_LMFIT = True
 except ImportError:
     lmfit = None  # type: ignore[assignment]
-    MinimizerResult = None  # type: ignore[assignment,misc]
     _HAS_LMFIT = False
+    # MinimizerResult is intentionally left undefined when lmfit is absent.
+    # Accessing it raises NameError rather than the silent TypeError that
+    # `isinstance(x, None)` would produce.
 
 try:
     import emcee
@@ -686,7 +688,9 @@ def run_mcmc(
     ndim = len(var_names)
     if n_walkers is None:
         n_walkers = max(32, 4 * ndim)
-    n_walkers = n_walkers + (n_walkers % 2)  # must be even
+    # emcee requires n_walkers > 2 × ndim; also enforce even
+    n_walkers = max(n_walkers, 2 * ndim + 2)
+    n_walkers = n_walkers + (n_walkers % 2)
     steps = 20 if trial_run else n_steps
     stored = initial_stored_params or {}
 
@@ -869,6 +873,23 @@ def retrieve(
         A :class:`RetrievalResult` with the best-fit parameters, posterior
         statistics, and optional validation metrics.
     """
+    _require_lmfit()
+
+    # Validate optional dependencies before any expensive computation.
+    run_global, run_polish, run_mcmc_flag = run_phases
+    if run_global and config.global_method == "cma" and not _HAS_CMA:
+        raise ImportError(
+            "CMA-ES is the default global search method but the 'cma' package "
+            "is not installed. Either install it with "
+            "  pip install gasfir[retrieval]\n"
+            "or switch to differential evolution:\n"
+            "  config.global_method = 'differential_evolution'"
+        )
+    if run_mcmc_flag and not _HAS_EMCEE:
+        raise ImportError(
+            "emcee is required for MCMC sampling. " + _RETRIEVAL_INSTALL_HINT
+        )
+
     output_dir = Path(config.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -911,7 +932,6 @@ def retrieve(
     ls_result = None
 
     # === Phase 1: Global search ===
-    run_global, run_polish, run_mcmc_flag = run_phases
     if run_global:
         params, de_result = run_global_search(
             residual_fn, params,

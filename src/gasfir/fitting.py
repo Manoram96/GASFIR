@@ -99,7 +99,10 @@ def ret_residual_function(
 
 
 _get_diabatic_ionization_probability_vec = np.vectorize(
-    _get_diabatic_ionization_probability, otypes=[float]
+    _get_diabatic_ionization_probability,
+    otypes=[float],
+    # Exclude scalar arguments so np.vectorize only iterates over `pulse`.
+    excluded={"param_dict", "dt", "dT", "ret_electron_density", "kernel_type"},
 )
 
 
@@ -124,12 +127,12 @@ def residual_P(
     """
     return (
         _get_diabatic_ionization_probability_vec(
-            pulse=data_Nadiabatic.pulses,
+            pulse=data_Nadiabatic.pulses.to_numpy(),
             param_dict=params.valuesdict(),
             dt=dt,
             dT=dT,
         )
-        - data_Nadiabatic["Y"]
+        - data_Nadiabatic["Y"].to_numpy()
     ) / uncertainty_Nadiabatic
 
 
@@ -154,13 +157,13 @@ def residual_electronDensity(
     """
     return (
         _get_diabatic_ionization_probability_vec(
-            pulse=data_Nadiabatic.pulses,
+            pulse=data_Nadiabatic.pulses.to_numpy(),
             param_dict=params.valuesdict(),
             dt=dt,
             dT=dT,
             ret_electron_density=True,
         )
-        - data_Nadiabatic["Y"]
+        - data_Nadiabatic["Y"].to_numpy()
     ) / uncertainty_Nadiabatic
 
 

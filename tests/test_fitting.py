@@ -57,7 +57,7 @@ class TestFittingFunctions:
         
         # Test with default parameters
         residuals = residual_P(params, residual_data)
-        residuals = residuals.values
+        residuals = np.asarray(residuals)
         assert isinstance(residuals, np.ndarray)
         assert len(residuals) > 0
     
@@ -73,7 +73,7 @@ class TestFittingFunctions:
         
         # Test with default parameters
         residuals = residual_QS(params, qs_data)
-        residuals = residuals.values
+        residuals = np.asarray(residuals)
         assert isinstance(residuals, np.ndarray)
         assert len(residuals) > 0
     
@@ -115,7 +115,7 @@ class TestFittingFunctions:
         
         # Test with different laser parameters
         residuals = residual_P(params, different_residual_data)
-        residuals = residuals.values
+        residuals = np.asarray(residuals)
         assert isinstance(residuals, np.ndarray)
         assert len(residuals) > 0
 
@@ -125,7 +125,7 @@ class TestFittingFunctions:
         
         # Test with zero weights (should still work)
         residuals = residual_P(params, residual_data)
-        residuals = residuals.values
+        residuals = np.asarray(residuals)
         assert isinstance(residuals, np.ndarray)
         assert len(residuals) > 0
 
@@ -139,7 +139,7 @@ class TestFittingFunctions:
         
         # Test with negative data
         residuals = residual_P(params, negative_data)
-        residuals = residuals.values
+        residuals = np.asarray(residuals)
         assert isinstance(residuals, np.ndarray)
         assert len(residuals) > 0
 
@@ -148,8 +148,8 @@ class TestFittingFunctions:
         laser, params, residual_data, pulses, rates = sample_data
         
         # Test multiple calls give consistent results
-        residuals1 = residual_P(params, residual_data).values
-        residuals2 = residual_P(params, residual_data).values
+        residuals1 = np.asarray(residual_P(params, residual_data))
+        residuals2 = np.asarray(residual_P(params, residual_data))
         
         assert isinstance(residuals1, np.ndarray)
         assert isinstance(residuals2, np.ndarray)
@@ -168,7 +168,7 @@ class TestFittingFunctions:
         # Should complete in reasonable time
         import time
         start_time = time.time()
-        residuals = residual_P(params, large_data).values
+        residuals = np.asarray(residual_P(params, large_data))
         end_time = time.time()
         
         assert isinstance(residuals, np.ndarray)
