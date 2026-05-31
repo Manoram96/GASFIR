@@ -678,12 +678,34 @@ def run_global_search(
         print(f"  {name:12s} {p.value:14.4g} {lo:>14s} {hi:>14s}", flush=True)
     print(flush=True)
 
+    # ── parameter normalisation for CMA-ES ────────────────────────────────────
+    # CMA-ES starts with a spherical (isotropic) search. When bounds widths
+    # differ by orders of magnitude (e.g. a0 range 428 vs m_eff range 0.69)
+    # the initial sigma is shrunk to fit the tightest dimension, leaving
+    # the widest dimensions essentially frozen. Mapping each parameter to
+    # [0, 1] removes the scale disparity so CMA-ES explores all dimensions
+    # equally on the first generation.
+    lo_arr  = np.array([params[n].min for n in var_names])
+    hi_arr  = np.array([params[n].max for n in var_names])
+    width   = hi_arr - lo_arr
+
+    def _normalise(theta: npt.NDArray) -> npt.NDArray:
+        return (theta - lo_arr) / width          # physical → [0, 1]
+
+    def _denormalise(u: npt.NDArray) -> npt.NDArray:
+        return lo_arr + u * width                # [0, 1] → physical
+
+    # initial point and bounds in normalised space
+    x0_norm     = _normalise(np.array([params[n].value for n in var_names]))
+    bounds_norm = ([0.0] * len(var_names), [1.0] * len(var_names))
+
     _ndata = [1]   # captured from first residual call
 
-    def _scalar_objective(theta: npt.NDArray) -> float:
+    def _scalar_objective(u: npt.NDArray) -> float:
+        theta = _denormalise(u)
         p = params.copy()
         for name, val in zip(var_names, theta):
-            p[name].value = val
+            p[name].value = float(val)
         resid = residual_fn(p)
         if _ndata[0] == 1:
             _ndata[0] = max(len(resid) - len(var_names), 1)
@@ -713,12 +735,11 @@ def run_global_search(
                 "The 'cma' package is required for CMA-ES. "
                 "Install it with:  pip install cma"
             )
-        _log.info("Phase 1: CMA-ES (sigma0=%.3g)", cma_sigma0)
-        x0 = np.array([params[n].value for n in var_names])
-        # Scale sigma0 by the bounds width
-        scaled_sigma = cma_sigma0 * np.mean([hi - lo for lo, hi in bounds])
+        _log.info("Phase 1: CMA-ES (sigma0=%.3g, normalised)", cma_sigma0)
+        # Work in normalised [0,1]^n space — removes scale disparity between params
+        scaled_sigma = cma_sigma0   # sigma0 is now a fraction of [0,1]
         opts = cma.CMAOptions()
-        opts["bounds"]            = [list(lo for lo, _ in bounds), list(hi for _, hi in bounds)]
+        opts["bounds"]            = list(bounds_norm)
         opts["maxfevals"]         = 100 if trial_run else cma_maxiter
         opts["verbose"]           = -9  # suppress CMA's own output; we print selectively
         opts["verb_log"]          = 0   # disable log files
@@ -783,9 +804,9 @@ def run_global_search(
                     )
                     return False   # signals cma.optimize() to stop
 
-        es = cma.CMAEvolutionStrategy(x0, scaled_sigma, opts)
+        es = cma.CMAEvolutionStrategy(x0_norm, scaled_sigma, opts)
         es.optimize(_scalar_objective, callback=_cma_callback)
-        best_x   = es.result.xbest
+        best_x   = _denormalise(es.result.xbest)
         rchi2_final = es.result.fbest / _ndata[0]
         print(
             f"\n  CMA-ES finished — {es.result.evaluations} evals | "
