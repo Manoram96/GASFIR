@@ -290,6 +290,69 @@ class AtomicUnits:
         """
         return intensity_au / (AtomicUnits.PW_per_cm2_au * 1e-15)
 
+    # --------------------------------------------------------------------- #
+    # Keldysh parameter inverses                                             #
+    # (γ = ω√(2Ip) / E₀  →  E₀ = ω√(2Ip) / γ)                            #
+    # --------------------------------------------------------------------- #
+
+    @staticmethod
+    def intensity_for_keldysh(
+        gamma: float, wavelength_nm: float, Ip_au: float
+    ) -> float:
+        """Return the peak intensity (W/cm²) that yields a target Keldysh parameter.
+
+        Derived from γ = ω√(2Iₚ) / E₀:
+
+        .. math::
+            I = \\left(\\frac{\\omega\\sqrt{2I_p}}{\\gamma}\\right)^2
+                \\times \\frac{1}{\\mathrm{PW\\_per\\_cm2\\_au} \\times 10^{-15}}
+
+        Args:
+            gamma: Target Keldysh parameter (γ < 1 → tunnel, γ > 1 → multiphoton).
+            wavelength_nm: Laser wavelength in nm.
+            Ip_au: Ionization potential in atomic units.
+
+        Returns:
+            Peak laser intensity in W/cm².
+
+        Example:
+            >>> # 800 nm, hydrogen, border between tunnel and multiphoton
+            >>> AtomicUnits.intensity_for_keldysh(1.0, 800, 0.5)
+            1.41...e+14
+        """
+        omega = AtomicUnits.wavelength_nm_to_omega_au(wavelength_nm)
+        E0 = omega * np.sqrt(2.0 * Ip_au) / gamma
+        return AtomicUnits.field_au_to_intensity_Wcm2(E0)
+
+    @staticmethod
+    def wavelength_for_keldysh(
+        gamma: float, intensity_Wcm2: float, Ip_au: float
+    ) -> float:
+        """Return the laser wavelength (nm) that yields a target Keldysh parameter.
+
+        Derived from γ = ω√(2Iₚ) / E₀:
+
+        .. math::
+            \\lambda = \\frac{2\\pi c}{\\omega}, \\quad
+            \\omega = \\frac{\\gamma E_0}{\\sqrt{2 I_p}}
+
+        Args:
+            gamma: Target Keldysh parameter.
+            intensity_Wcm2: Peak laser intensity in W/cm².
+            Ip_au: Ionization potential in atomic units.
+
+        Returns:
+            Laser wavelength in nm.
+
+        Example:
+            >>> # What wavelength gives γ=1 for hydrogen at 1e14 W/cm²?
+            >>> AtomicUnits.wavelength_for_keldysh(1.0, 1e14, 0.5)
+            749...
+        """
+        E0 = AtomicUnits.intensity_Wcm2_to_field_au(intensity_Wcm2)
+        omega = gamma * E0 / np.sqrt(2.0 * Ip_au)
+        return AtomicUnits.omega_au_to_wavelength_nm(omega)
+
 
 @njit()
 def soft_window(

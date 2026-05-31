@@ -13,22 +13,21 @@ from gasfir import (
     get_quasi_static_rate_for_field,
     get_rate_quasi_static_limit,
 )
+from physics import WL_10PH_NM, I_TUNNEL_Wcm2, I_BORDER_Wcm2, I_MULTI_Wcm2, IP_H_AU, N_CYCLES
+
 
 @pytest.fixture
 def setup_laser_and_params():
-    """
-    Fixture to create a laser pulse and parameters for the tests.
-    """
+    """Pulse at γ=1 (10-photon wavelength, 6 cycles) with fitted H_SFA params."""
     laser_field = create_pulse(
-        wavel=600,  # 600 nm
-        intens=1e14,  # 1e14 W/cm^2
-        fwhmCyc=2,  # Full-width at half-maximum in optical cycles
-        cep=0  # Carrier-envelope phase
+        wavel=WL_10PH_NM,
+        intens=I_BORDER_Wcm2,
+        fwhmCyc=N_CYCLES,
+        cep=0,
     )
     params = get_parameters("H_SFA")
     params['div_p'] = 1
     params['div_theta'] = 1
-
     return laser_field, params
 
 class TestIonizationProbability:
@@ -89,20 +88,20 @@ class TestIonizationProbability:
     def test_edge_cases(self, setup_laser_and_params):
         """Test edge cases and potential error conditions."""
         _, params = setup_laser_and_params
-        
-        # Test with zero intensity pulse
-        zero_laser = create_pulse(600, 0, 0, 2)
+
+        # Zero intensity → probability must be exactly 0
+        zero_laser = create_pulse(WL_10PH_NM, 0, 0, N_CYCLES)
         result = get_diabatic_ionization_probability(pulse=zero_laser, param_dict=params)
         assert result == 0
-        
-        # Test with very short pulse
-        short_laser = create_pulse(600, 1e14, 0, 0.1)
+
+        # Sub-cycle pulse
+        short_laser = create_pulse(WL_10PH_NM, I_BORDER_Wcm2, 0, 0.1)
         result = get_diabatic_ionization_probability(pulse=short_laser, param_dict=params)
         assert isinstance(result, float)
         assert 0 <= result <= 1
-        
-        # Test with very long pulse
-        long_laser = create_pulse(200, 1e14, 0, 10)
+
+        # Multi-cycle pulse (6 cycles)
+        long_laser = create_pulse(WL_10PH_NM, I_BORDER_Wcm2, 0, N_CYCLES)
         result = get_diabatic_ionization_probability(pulse=long_laser, param_dict=params)
         assert isinstance(result, float)
         assert 0 <= result <= 1
@@ -116,14 +115,18 @@ class TestIonizationProbability:
         assert isinstance(result, float)
         assert 0 <= result <= 1
 
-    @pytest.mark.parametrize("intensity", [1e13, 1e14, 1e15])
-    def test_different_intensities(self, setup_laser_and_params, intensity):
-        """Test calculations with different intensities."""
+    @pytest.mark.parametrize("intensity,label", [
+        (I_MULTI_Wcm2,  "multiphoton γ=4"),
+        (I_BORDER_Wcm2, "border γ=1"),
+        (I_TUNNEL_Wcm2, "tunnel γ=0.25"),
+    ])
+    def test_different_intensities(self, setup_laser_and_params, intensity, label):
+        """Test calculations across tunnel, border, and multiphoton regimes."""
         _, params = setup_laser_and_params
-        laser = create_pulse(600, intensity, 0, 2)
+        laser = create_pulse(WL_10PH_NM, intensity, 0, N_CYCLES)
         result = get_diabatic_ionization_probability(pulse=laser, param_dict=params)
-        assert isinstance(result, float)
-        assert 0 <= result <= 1
+        assert isinstance(result, float), f"Expected float for {label}"
+        assert 0 <= result <= 1, f"Probability out of range for {label}"
 
     def test_invalid_parameters(self, setup_laser_and_params):
         """Test error handling for invalid parameters."""
@@ -222,9 +225,8 @@ class TestPulseCreation:
 
     def test_pulse_operations(self):
         """Test Pulse operations."""
-        pulse = create_pulse(800, 1e14, 0, 30)
-        
-        # Test time grid generation
+        pulse = create_pulse(WL_10PH_NM, I_BORDER_Wcm2, 0, N_CYCLES)
+
         t_grid = pulse.get_tgrid(dt=1)
         assert isinstance(t_grid, np.ndarray)
         assert len(t_grid) > 0
@@ -341,22 +343,22 @@ class TestErrorHandling:
     def test_invalid_laser_field(self):
         """Test error handling with invalid laser field."""
         params = get_parameters("Hydrogen_SFA")
-        
+
         with pytest.raises(TypeError):
             get_diabatic_ionization_probability(laser_field=None, param_dict=params)
-    
+
     def test_invalid_param_dict(self):
         """Test error handling with invalid parameter dictionary."""
-        laser_field = create_pulse(800, 1e14, 0, 3)
-        
+        laser_field = create_pulse(WL_10PH_NM, I_BORDER_Wcm2, 0, N_CYCLES)
+
         with pytest.raises(TypeError):
             get_diabatic_ionization_probability(laser_field=laser_field, param_dict=None)
-    
+
     def test_missing_required_parameters(self):
         """Test error handling with missing required parameters."""
-        laser_field = create_pulse(800, 1e14, 0, 3)
-        incomplete_params = {"E_g": 0.5}  # Missing other required parameters
-        
+        laser_field = create_pulse(WL_10PH_NM, I_BORDER_Wcm2, 0, N_CYCLES)
+        incomplete_params = {"E_g": IP_H_AU}  # missing a0, a1, a2
+
         with pytest.raises((SystemError, TypeError, KeyError)):
             get_diabatic_ionization_probability(pulse=laser_field, param_dict=incomplete_params)
 

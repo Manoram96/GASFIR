@@ -2,6 +2,11 @@
 
 These tests verify that different components work together correctly
 and that the complete workflow functions as expected.
+
+All standard pulses use hydrogen (Ip = 0.5 a.u.) as the reference:
+  - 10-photon wavelength  (ω = Ip/10 → λ ≈ 911 nm)
+  - Intensities indexed by Keldysh parameter (γ = 0.25, 1.0, 4.0)
+  - 6 optical cycles
 """
 
 import pytest
@@ -14,50 +19,51 @@ from gasfir import (
     create_pulse,
     get_parameters,
     Pulse,
-    CosNPulse
+    CosNPulse,
 )
+from physics import WL_10PH_NM, I_TUNNEL_Wcm2, I_BORDER_Wcm2, I_MULTI_Wcm2, IP_H_AU, N_CYCLES
 
 class TestCompleteWorkflow:
     """Test complete workflow from pulse creation to ionization calculation."""
     
     def test_basic_workflow(self):
-        """Test the complete basic workflow."""
-        # 1. Create laser pulse
-        laser = create_pulse(800, 1e14, 0, 3)
+        """Test the complete basic workflow at the γ=1 border."""
+        # 1. Create laser pulse: 10-photon wavelength, γ=1, 6 cycles
+        laser = create_pulse(WL_10PH_NM, I_BORDER_Wcm2, 0, N_CYCLES)
         assert isinstance(laser, Pulse)
-        
+
         # 2. Get parameters
         params = get_parameters("Hydrogen_SFA")
         assert isinstance(params, dict)
-        
+
         # 3. Calculate ionization probability
         prob = get_diabatic_ionization_probability(pulse=laser, param_dict=params)
         assert isinstance(prob, float)
         assert 0 <= prob <= 1
-        
+
         # 4. Calculate ionization rate
         t_grid = laser.get_tgrid(dt=1)
         rates = get_diabatic_ionization_rate(t_grid=t_grid, pulse=laser, param_dict=params)
         assert isinstance(rates, np.ndarray)
         assert len(rates) == len(t_grid)
-        assert np.all(rates >= -1e-6)  # Allow small negative values due to numerical precision
-        
+        assert np.all(rates >= -1e-6)
+
         # 5. Calculate quasi-static probability
         qs_prob = get_probability_quasi_static_limit(pulse=laser, param_dict=params)
         assert isinstance(qs_prob, float)
         assert 0 <= qs_prob <= 1
-        
+
         # 6. Calculate quasi-static rate
         qs_rates = get_rate_quasi_static_limit(t_grid=t_grid, pulse=laser, param_dict=params)
         assert isinstance(qs_rates, np.ndarray)
         assert len(qs_rates) == len(t_grid)
-        assert np.all(qs_rates >= -1e-6)  # Allow small negative values due to numerical precision
+        assert np.all(qs_rates >= -1e-6)
 
     def test_multi_pulse_workflow(self):
-        """Test workflow with multiple pulses."""
-        # 1. Create multiple laser pulses
-        laser1 = create_pulse(800, 1e14, 0, 3)
-        laser2 = create_pulse(400, 5e13, np.pi/2, 2)
+        """Test workflow with two pulses in different Keldysh regimes."""
+        # 1. Create two pulses: tunnel (γ=0.25) and multiphoton (γ=4)
+        laser1 = create_pulse(WL_10PH_NM, I_TUNNEL_Wcm2, 0,         N_CYCLES)
+        laser2 = create_pulse(WL_10PH_NM, I_MULTI_Wcm2,  np.pi / 2, N_CYCLES)
         
         # 2. Get parameters
         params = get_parameters("Hydrogen_SFA")
@@ -97,7 +103,7 @@ class TestCompleteWorkflow:
 
     def test_parameter_modification_workflow(self):
         """Test workflow with modified parameters."""
-        laser = create_pulse(800, 1e14, 0, 3)
+        laser = create_pulse(WL_10PH_NM, I_BORDER_Wcm2, 0, N_CYCLES)
         params = get_parameters("Hydrogen_SFA").copy()
         
         # Modify parameters
@@ -110,9 +116,8 @@ class TestCompleteWorkflow:
         assert 0 <= prob <= 1
 
     def test_quasi_static_workflow(self):
-        """Test quasi-static calculation workflow."""
-        # 1. Create laser pulse
-        laser = create_pulse(800, 1e14, 0, 30)
+        """Test quasi-static calculation workflow at the γ=1 border."""
+        laser = create_pulse(WL_10PH_NM, I_BORDER_Wcm2, 0, N_CYCLES)
         params = get_parameters("Hydrogen_SFA")
 
         # 2. Calculate quasi-static probability
@@ -129,7 +134,7 @@ class TestCompleteWorkflow:
 
     def test_parameter_consistency(self):
         """Test that different parameter sets give consistent results."""
-        laser_field = create_pulse(800, 1e14, 0, 3)
+        laser_field = create_pulse(WL_10PH_NM, I_BORDER_Wcm2, 0, N_CYCLES)
         
         # Test with different parameter sets that actually exist
         parameter_sets = ["H_SFA", "H_diabatic", "H_QS"]
@@ -152,7 +157,7 @@ class TestConsistencyChecks:
     
     def test_probability_rate_consistency(self):
         """Test that probability and rate calculations are consistent."""
-        laser = create_pulse(800, 1e14, 0, 3)
+        laser = create_pulse(WL_10PH_NM, I_BORDER_Wcm2, 0, N_CYCLES)
         params = get_parameters("Hydrogen_SFA")
         
         # Calculate probability
@@ -171,7 +176,7 @@ class TestConsistencyChecks:
 
     def test_kernel_consistency(self):
         """Test consistency between different kernel types."""
-        laser = create_pulse(800, 1e14, 0, 3)
+        laser = create_pulse(WL_10PH_NM, I_BORDER_Wcm2, 0, N_CYCLES)
         params = get_parameters("Hydrogen_SFA")
         
         # Calculate with GASFIR kernel
@@ -195,7 +200,7 @@ class TestConsistencyChecks:
 
     def test_quasi_static_consistency(self):
         """Test consistency of quasi-static calculations."""
-        laser = create_pulse(800, 1e14, 0, 3)
+        laser = create_pulse(WL_10PH_NM, I_BORDER_Wcm2, 0, N_CYCLES)
         params = get_parameters("Hydrogen_SFA")
         
         # Calculate quasi-static probability
@@ -216,7 +221,7 @@ class TestPerformanceIntegration:
     
     def test_large_scale_calculation(self):
         """Test performance with large-scale calculations."""
-        laser = create_pulse(800, 1e14, 0, 3)
+        laser = create_pulse(WL_10PH_NM, I_BORDER_Wcm2, 0, N_CYCLES)
         params = get_parameters("Hydrogen_SFA")
         
         # Large time grid
@@ -233,7 +238,7 @@ class TestPerformanceIntegration:
 
     def test_multiple_parameter_sets_performance(self):
         """Test performance with multiple parameter sets."""
-        laser = create_pulse(800, 1e14, 0, 3)
+        laser = create_pulse(WL_10PH_NM, I_BORDER_Wcm2, 0, N_CYCLES)
         
         # Test multiple parameter sets
         for i in range(10):
@@ -251,7 +256,7 @@ class TestErrorHandlingIntegration:
     
     def test_invalid_parameter_workflow(self):
         """Test error handling with invalid parameters in workflow."""
-        laser = create_pulse(800, 1e14, 0, 3)
+        laser = create_pulse(WL_10PH_NM, I_BORDER_Wcm2, 0, N_CYCLES)
         
         # Invalid parameter set
         with pytest.raises(ValueError):
@@ -268,7 +273,7 @@ class TestErrorHandlingIntegration:
     
     def test_missing_parameters_workflow(self):
         """Test error handling with missing parameters in workflow."""
-        laser = create_pulse(800, 1e14, 0, 3)
+        laser = create_pulse(WL_10PH_NM, I_BORDER_Wcm2, 0, N_CYCLES)
         incomplete_params = {"E_g": 0.5}  # Missing other required parameters
         
         with pytest.raises((SystemError, TypeError, KeyError)):
@@ -278,20 +283,20 @@ class TestRealWorldScenarios:
     """Test realistic usage scenarios."""
     
     def test_typical_laser_parameters(self):
-        """Test with typical laser parameters used in experiments."""
-        # Typical Ti:Sapphire laser
-        laser = create_pulse(800, 1e14, 0, 3)  # 800nm, 1e14 W/cm2, 30fs
+        """Test with physically motivated parameters covering both regimes."""
         params = get_parameters("Hydrogen_SFA")
-        
-        prob = get_diabatic_ionization_probability(pulse=laser, param_dict=params)
-        assert isinstance(prob, float)
-        assert 0 <= prob <= 1
-        
-        # Typical mid-IR laser
-        laser_midir = create_pulse(1000, 5e13, np.pi/4, 5)  # 3.2μm, 5e13 W/cm2, 50fs
-        prob_midir = get_diabatic_ionization_probability(pulse=laser_midir, param_dict=params)
-        assert isinstance(prob_midir, float)
-        assert 0 <= prob_midir <= 1
+
+        # Tunnel regime (γ=0.25): deep above-barrier ionization
+        laser_tunnel = create_pulse(WL_10PH_NM, I_TUNNEL_Wcm2, 0, N_CYCLES)
+        prob_tunnel = get_diabatic_ionization_probability(pulse=laser_tunnel, param_dict=params)
+        assert isinstance(prob_tunnel, float)
+        assert 0 <= prob_tunnel <= 1
+
+        # Multiphoton regime (γ=4): weak-field perturbative
+        laser_multi = create_pulse(WL_10PH_NM, I_MULTI_Wcm2, np.pi / 4, N_CYCLES)
+        prob_multi = get_diabatic_ionization_probability(pulse=laser_multi, param_dict=params)
+        assert isinstance(prob_multi, float)
+        assert 0 <= prob_multi <= 1
 
     def test_multi_wavelength_comparison(self):
         """Test comparison across different wavelengths."""
@@ -310,18 +315,21 @@ class TestRealWorldScenarios:
         assert len(set(results)) == len(results)
 
     def test_intensity_dependence(self):
-        """Test intensity dependence of ionization."""
+        """Test that ionization probability increases with intensity (γ=4→1→0.25)."""
         params = get_parameters("Hydrogen_SFA")
-        intensities = [1e13, 1e14, 1e15, 1e16]  # Different intensities
-        
+        # Ordered from weakest (multiphoton) to strongest (deep tunnel)
+        intensities = [I_MULTI_Wcm2, I_BORDER_Wcm2, I_TUNNEL_Wcm2]
+        labels = ["γ=4 multiphoton", "γ=1 border", "γ=0.25 tunnel"]
+
         results = []
-        for intensity in intensities:
-            laser = create_pulse(800, intensity, 0, 30)
+        for I, label in zip(intensities, labels):
+            laser = create_pulse(WL_10PH_NM, I, 0, N_CYCLES)
             prob = get_diabatic_ionization_probability(pulse=laser, param_dict=params)
             results.append(prob)
-            assert isinstance(prob, float)
-            assert 0 <= prob <= 1
-        
-        # Higher intensities should generally give higher probabilities
-        # (though this is not always true due to saturation effects)
-        assert len(set(results)) == len(results) 
+            assert isinstance(prob, float), f"Expected float at {label}"
+            assert 0 <= prob <= 1, f"Probability out of range at {label}"
+
+        # Probability must increase monotonically with intensity
+        assert results[0] < results[1] < results[2], (
+            f"Expected P(γ=4) < P(γ=1) < P(γ=0.25), got {results}"
+        )

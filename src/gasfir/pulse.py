@@ -134,6 +134,35 @@ class Pulse(ABC):
         Up = np.max(vpot)**2 / 4
         return float(Up)
 
+    def get_keldysh_parameter(self, Ip: float) -> float:
+        """Calculate the Keldysh parameter γ for this pulse and ionization potential.
+
+        The Keldysh parameter separates the tunnel (γ ≪ 1) and multiphoton
+        (γ ≫ 1) ionization regimes:
+
+        .. math::
+            \\gamma = \\sqrt{\\frac{I_p}{2 U_p}}
+                    = \\frac{\\omega_0 \\sqrt{2 I_p}}{E_0}
+
+        where :math:`U_p = E_0^2 / (4\\omega_0^2)` is the ponderomotive energy.
+
+        Args:
+            Ip: Ionization potential in atomic units.
+
+        Returns:
+            Dimensionless Keldysh parameter.
+            γ < 1 → tunnel ionization regime.
+            γ > 1 → multiphoton ionization regime.
+            γ ≈ 1 → intermediate regime.
+
+        Example:
+            >>> laser = create_pulse(800, 1e14, 0, 30)
+            >>> laser.get_keldysh_parameter(0.5)   # hydrogen, ~0.5 a.u. IP
+            1.0...
+        """
+        Up = self.get_ponderomotive_energy()
+        return float(np.sqrt(Ip / (2.0 * Up)))
+
     def get_average_initial_KE_energy(self, Ip: float) -> float:
         """Calculate initial kinetic energy.
 

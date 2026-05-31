@@ -1,61 +1,77 @@
-"""Shared fixtures for GASFIR tests."""
+"""Shared fixtures and physics constants for GASFIR tests.
 
-import pytest
+All standard test pulses are constructed from first principles using hydrogen
+(Ip = 0.5 a.u.) as the reference medium:
+
+  - Wavelength: 10-photon resonance  (ω = Ip/10, λ ≈ 911 nm)
+  - Intensities indexed by Keldysh parameter γ:
+      γ = 0.25  →  tunnel regime   (~1.4e15 W/cm²)
+      γ = 1.0   →  border regime   (~8.8e13 W/cm²)
+      γ = 4.0   →  multiphoton     (~5.5e12 W/cm²)
+  - Pulse duration: 6 optical cycles
+"""
+
 import numpy as np
+import pytest
 from gasfir import create_pulse
+from physics import IP_H_AU, WL_10PH_NM, I_TUNNEL_Wcm2, I_BORDER_Wcm2, I_MULTI_Wcm2, N_CYCLES
+
+
+# ---------------------------------------------------------------------------
+# Session-scoped fixtures
+# ---------------------------------------------------------------------------
 
 @pytest.fixture(scope="session")
 def standard_laser():
-    """Create a standard laser field for testing."""
-    return create_pulse(
-        wavel=800,  # 800 nm
-        intens=1e14,  # 1e14 W/cm^2
-        fwhmCyc=3,  # Full-width at half-maximum in optical cycles
-        cep=0  # Carrier-envelope phase
-    )
+    """Pulse at the γ=1 border: 10-photon wavelength, 6 optical cycles."""
+    return create_pulse(wavel=WL_10PH_NM, intens=I_BORDER_Wcm2, cep=0, fwhmCyc=N_CYCLES)
+
 
 @pytest.fixture(scope="session")
 def standard_params():
-    """Create standard parameters for testing."""
+    """Minimal custom parameter dict for unit tests (not a fitted set)."""
     return {
-        'E_g': 0.5,      # Ionization potential
-        'αPol': 0.0,     # Polarizability
-        'a1': 1.0,      # Time constant
-        'a2': 1.0,       # Exponential decay factor 1
-        'a3': 0.0,       # Exponential decay factor 2
-        'a0': 1.0,       # Normalization factor
-        'a5': 1.0,       # Multiplier of xi1
-        'a6': 1.0,       # Multiplier of xi2
-        'a4': 1.0,       # Power of denominator
-        't4': 1.0,       # Power of xi1 term
-        't5': 1.0,       # Power of xi2 term
-        'div_p': 2**-4,  # Momentum grid division
-        'div_theta': 1   # Angle grid division
+        'E_g': IP_H_AU,
+        'αPol': 0.0,
+        'a1': 1.0,
+        'a2': 1.0,
+        'a3': 0.0,
+        'a0': 1.0,
+        'a5': 1.0,
+        'a6': 1.0,
+        'a4': 1.0,
+        'div_p': 2**-4,
+        'div_theta': 1,
     }
+
 
 @pytest.fixture(scope="session")
 def time_grid():
-    """Create a standard time grid for testing."""
+    """Coarse time grid spanning the standard pulse."""
     return np.linspace(-100, 100, 1000)
+
 
 @pytest.fixture(scope="session")
 def multi_pulse_laser():
-    """Create multiple laser pulses for testing."""
-    laser1 = create_pulse(800, 1e14, 0, 30)
-    laser2 = create_pulse(400, 5e13, np.pi/2, 20)
-    return [laser1, laser2]
+    """Two pulses at the 10-photon wavelength in different regimes."""
+    laser_tunnel = create_pulse(WL_10PH_NM, I_TUNNEL_Wcm2, 0,          N_CYCLES)
+    laser_multi  = create_pulse(WL_10PH_NM, I_MULTI_Wcm2,  np.pi / 2, N_CYCLES)
+    return [laser_tunnel, laser_multi]
+
 
 @pytest.fixture(scope="session")
 def zero_laser():
-    """Create a laser field with zero intensity for testing edge cases."""
-    return create_pulse(800, 0, 0, 3)
+    """Zero-intensity pulse — edge case for ionization probability = 0."""
+    return create_pulse(WL_10PH_NM, 0, 0, N_CYCLES)
+
 
 @pytest.fixture(scope="session")
 def short_laser():
-    """Create a very short laser pulse for testing edge cases."""
-    return create_pulse(800, 1e14, 0, 0.1)
+    """Sub-cycle pulse — edge case for very short duration."""
+    return create_pulse(WL_10PH_NM, I_BORDER_Wcm2, 0, 0.1)
+
 
 @pytest.fixture(scope="session")
 def long_laser():
-    """Create a very long laser pulse for testing edge cases."""
-    return create_pulse(800, 1e14, 0, 100) 
+    """Multi-cycle pulse at the γ=1 border (6 cycles)."""
+    return create_pulse(WL_10PH_NM, I_BORDER_Wcm2, 0, N_CYCLES)
