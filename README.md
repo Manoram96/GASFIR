@@ -20,27 +20,34 @@ All internal quantities are in **atomic units** unless stated otherwise.
 
 ## Installation
 
-### From PyPI
+### Core only — ionization calculations
 
 ```bash
 pip install gasfir
 ```
 
-### With dev and docs extras
+Installs: `numba`, `numpy`, `scipy`, `pandas`. No fitting library required.
+
+### With fitting & retrieval pipeline
 
 ```bash
-pip install gasfir[dev,docs]
+pip install gasfir[retrieval]
 ```
 
-### Conda environment (recommended for development)
+Adds: `lmfit`, `emcee`, `cma` (CMA-ES), `tqdm`, `corner`.
+
+### Full development install
 
 ```bash
-# Create and activate the environment
+pip install gasfir[retrieval,dev,docs]
+```
+
+### Conda environment (recommended)
+
+```bash
 conda env create -f environment.yml
 conda activate gasfir
-
-# Install in editable mode with all extras
-pip install -e ".[dev,docs]"
+pip install -e ".[retrieval,dev,docs]"
 ```
 
 To recreate `environment.yml` after changing dependencies:
@@ -182,14 +189,40 @@ print(f"λ for γ=1 at 1e14 W/cm²: {wl:.0f} nm")   # ≈ 749 nm
 
 ---
 
-## Batch Fitting
+## Parameter Fitting & Retrieval
 
-Pre-compute the heavy pulse integrals once and fit rapidly:
+> **Requires** `pip install gasfir[retrieval]`
+>
+> Fitting functions live in `gasfir.fitting` and `gasfir.retrieval` — they are
+> **not** exported from the top-level `gasfir` namespace.
+
+### Automated pipeline (CMA-ES → least-squares → emcee)
+
+```python
+import pandas as pd
+from gasfir import create_pulse
+from gasfir.retrieval import RetrievalConfig, retrieve
+
+data = pd.DataFrame({
+    "pulses": [create_pulse(800, I, 0, 6) for I in intensities],
+    "Y":      measured_probabilities,
+})
+
+cfg = RetrievalConfig(medium_name="Hydrogen_SFA", output_dir="results/H_SFA")
+result = retrieve(data_NA=data, config=cfg)
+
+for name in result.var_names:
+    v = result.params[name]
+    print(f"  {name} = {v.value:.4g} ± {v.stderr:.2g}")
+```
+
+### Low-level: residual function + manual lmfit
 
 ```python
 import lmfit
 import pandas as pd
-from gasfir import create_pulse, ret_residual_function
+from gasfir import create_pulse
+from gasfir.fitting import ret_residual_function
 
 data = pd.DataFrame({
     "pulses": [create_pulse(800, I, 0, 6) for I in intensities],
@@ -221,7 +254,7 @@ git clone https://gitlab.mpcdf.mpg.de/gaf/gasfir.git
 cd gasfir
 conda env create -f environment.yml
 conda activate gasfir
-pip install -e ".[dev,docs]"
+pip install -e ".[retrieval,dev,docs]"
 ```
 
 ### Running tests

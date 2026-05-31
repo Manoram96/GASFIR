@@ -129,14 +129,20 @@ autodoc_typehints_signature = False
 # Don't show typehints in the description
 autodoc_typehints_description_target = 'documented'
 
-# Mock imports for external dependencies
+# Mock imports for external dependencies (core + retrieval extras)
 autodoc_mock_imports = [
     'numpy',
     'scipy',
     'numba',
+    'pandas',
+    # retrieval extras (optional)
     'lmfit',
     'uncertainties',
     'asteval',
+    'emcee',
+    'cma',
+    'tqdm',
+    'corner',
 ]
 
 # -- Options for autosummary -------------------------------------------------
