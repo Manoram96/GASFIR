@@ -1,9 +1,19 @@
-"""Residual functions for fitting GASFIR parameters to experimental data."""
+"""Residual functions for fitting GASFIR parameters to experimental data.
+
+``lmfit`` is an optional dependency (``pip install gasfir[retrieval]``).
+The residual functions defined here accept ``lmfit.Parameters`` objects
+duck-typed — they never call any ``lmfit`` constructor themselves, so the
+import is only required for type-checking tools, not at runtime.
+"""
+
+from __future__ import annotations
 
 import logging
-from typing import Callable, Optional, Union
+from typing import TYPE_CHECKING, Callable, Optional, Union
 
-import lmfit
+if TYPE_CHECKING:
+    import lmfit
+
 import numpy as np
 import numpy.typing as npt
 import pandas

@@ -51,18 +51,19 @@ from ._parameter_store import (
     _save_parameters
 )
 
-from .fitting import ret_residual_function
-
-from .retrieval import (
-    RetrievalConfig,
-    RetrievalResult,
-    retrieve,
-    setup_parameters,
-    get_cleanest_value,
-    save_result,
-    load_result,
-    make_emcee_pool,
-)
+try:
+    from .retrieval import (
+        RetrievalConfig,
+        RetrievalResult,
+        retrieve,
+        setup_parameters,
+        get_cleanest_value,
+        save_result,
+        load_result,
+        make_emcee_pool,
+    )
+except ImportError:
+    pass  # retrieval extras not installed; gasfir.retrieval still importable directly
 
 __all__ = [
     "AtomicUnits",
@@ -82,8 +83,7 @@ __all__ = [
     "precompute_pulse_batch",
     "ret_gasfir_P_for_dataFrame",
     "get_parameters",
-    "ret_residual_function",
-    # retrieval pipeline
+    # retrieval pipeline (requires gasfir[retrieval])
     "RetrievalConfig",
     "RetrievalResult",
     "retrieve",

@@ -3,9 +3,9 @@
 Three-phase pipeline
 --------------------
 1. **Global search** — :func:`run_global_search`
-   Differential Evolution (scipy, ``workers=-1``) or CMA-ES (``cma`` package,
-   optional).  Finds the basin of attraction robustly without a good initial
-   guess.
+   CMA-ES (default, ``cma`` package) or Differential Evolution (scipy,
+   ``workers=-1``).  Finds the basin of attraction robustly without a good
+   initial guess.
 
 2. **Local polish** — :func:`run_local_polish`
    Levenberg–Marquardt least squares (lmfit).  Takes the DE/CMA-ES output and
@@ -54,14 +54,25 @@ import multiprocessing
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Tuple, Union
+from typing import TYPE_CHECKING, Callable, Dict, List, Optional, Tuple, Union
 
-import lmfit
+if TYPE_CHECKING:
+    import lmfit
+    from lmfit.minimizer import MinimizerResult
+
 import numpy as np
 import numpy.typing as npt
 import pandas as pd
-from lmfit.minimizer import MinimizerResult
 from scipy.optimize import differential_evolution
+
+try:
+    import lmfit
+    from lmfit.minimizer import MinimizerResult
+    _HAS_LMFIT = True
+except ImportError:
+    lmfit = None  # type: ignore[assignment]
+    MinimizerResult = None  # type: ignore[assignment,misc]
+    _HAS_LMFIT = False
 
 try:
     import emcee
@@ -82,6 +93,20 @@ from .fitting import ret_residual_function
 from ._parameter_store import get_parameters
 
 _log = logging.getLogger(__name__)
+
+_RETRIEVAL_INSTALL_HINT = (
+    "Install the retrieval extras with:  pip install gasfir[retrieval]"
+)
+
+
+def _require_lmfit() -> None:
+    """Raise a helpful ImportError if lmfit is not installed."""
+    if not _HAS_LMFIT:
+        raise ImportError(
+            "lmfit is required for parameter fitting and retrieval. "
+            + _RETRIEVAL_INSTALL_HINT
+        )
+
 
 # ---------------------------------------------------------------------------
 # Optional dependency: CMA-ES
@@ -158,7 +183,7 @@ class RetrievalConfig:
     dT: float = 0.25
     ret_electron_density: bool = False
     # --- global search ---
-    global_method: str = "differential_evolution"
+    global_method: str = "cma"
     de_workers: int = 1
     de_maxiter: int = 1000
     de_tol: float = 1e-7
@@ -303,6 +328,8 @@ def setup_parameters(
     Returns:
         A :class:`lmfit.Parameters` instance with bounds set.
     """
+    _require_lmfit()
+
     if fixed_params is None:
         fixed_params = [] if is_crystal else ["E_g", "m_eff"]
 
@@ -592,6 +619,7 @@ def run_local_polish(
     Returns:
         Tuple of (updated params, :class:`lmfit.MinimizerResult`).
     """
+    _require_lmfit()
     _log.info("Phase 2: Local polish with %s", method)
     mini = lmfit.Minimizer(residual_fn, params, nan_policy="omit")
     ls_result = mini.minimize(method=method)
@@ -648,10 +676,10 @@ def run_mcmc(
         *final_params* has ``stderr`` set to posterior standard deviations and
         values snapped to clean estimates via :func:`get_cleanest_value`.
     """
+    _require_lmfit()
     if not _HAS_EMCEE:
         raise ImportError(
-            "emcee is required for MCMC sampling. "
-            "Install it with:  pip install gasfir[retrieval]"
+            "emcee is required for MCMC sampling. " + _RETRIEVAL_INSTALL_HINT
         )
 
     var_names = sorted([n for n in params if params[n].vary])

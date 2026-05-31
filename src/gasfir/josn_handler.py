@@ -1,8 +1,15 @@
 import json
+from datetime import datetime
+
 import numpy as np
 import pandas as pd
-import lmfit
-from datetime import datetime
+
+try:
+    import lmfit
+    _HAS_LMFIT = True
+except ImportError:
+    lmfit = None  # type: ignore[assignment]
+    _HAS_LMFIT = False
 
 def save_fit_results(out_result, fit_dataframe, json_filename, pulse_config=None):
     """
@@ -62,6 +69,11 @@ def load_fit_results(json_filename):
         data = json.load(f)
 
     # 1. Reconstruct the lmfit.Parameters object
+    if not _HAS_LMFIT:
+        raise ImportError(
+            "lmfit is required to reconstruct fit results. "
+            "Install it with:  pip install gasfir[retrieval]"
+        )
     loaded_params = lmfit.Parameters()
     loaded_params.loads(json.dumps(data["parameters_verbose"]))
 
