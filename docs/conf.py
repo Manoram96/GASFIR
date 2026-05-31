@@ -140,9 +140,11 @@ autodoc_mock_imports = [
     'uncertainties',
     'asteval',
     'emcee',
+    'h5py',
     'cma',
     'tqdm',
     'corner',
+    'matplotlib',
 ]
 
 # -- Options for autosummary -------------------------------------------------

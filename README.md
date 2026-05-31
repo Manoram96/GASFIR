@@ -189,14 +189,31 @@ print(f"λ for γ=1 at 1e14 W/cm²: {wl:.0f} nm")   # ≈ 749 nm
 
 ---
 
+## Ionization Potentials
+
+GASFIR ships NIST first ionization potentials for all 118 elements:
+
+```python
+from gasfir import get_ionization_potential
+
+get_ionization_potential("Ar")      # 0.5792 a.u. (15.76 eV)
+get_ionization_potential("helium")  # 0.9036 a.u. — full names work too
+get_ionization_potential("Diamond") # None — not an element
+```
+
+---
+
 ## Parameter Fitting & Retrieval
 
 > **Requires** `pip install gasfir[retrieval]`
 >
-> Fitting functions live in `gasfir.fitting` and `gasfir.retrieval` — they are
-> **not** exported from the top-level `gasfir` namespace.
+> Fitting functions live in `gasfir.fitting` and `gasfir.retrieval` — **not**
+> in the top-level `gasfir` namespace.
+>
+> Results are saved to `<medium_name>/` by default (JSON, HDF5 chain, corner
+> plot, trace plot, LaTeX summary).
 
-### Automated pipeline (CMA-ES → least-squares → emcee)
+### Known medium — full pipeline
 
 ```python
 import pandas as pd
@@ -208,7 +225,8 @@ data = pd.DataFrame({
     "Y":      measured_probabilities,
 })
 
-cfg = RetrievalConfig(medium_name="Hydrogen_SFA", output_dir="results/H_SFA")
+# output saved to ./Hydrogen_SFA/
+cfg = RetrievalConfig(medium_name="Hydrogen_SFA")
 result = retrieve(data_NA=data, config=cfg)
 
 for name in result.var_names:
@@ -216,18 +234,68 @@ for name in result.var_names:
     print(f"  {name} = {v.value:.4g} ± {v.stderr:.2g}")
 ```
 
+After the LS phase the pipeline automatically compares fitted values against the
+stored reference and prints a Nσ table. After emcee it saves:
+
+* `Hydrogen_SFA_publication_corner.pdf` — posterior corner plot
+* `Hydrogen_SFA_trace.pdf` — walker trace
+* `Hydrogen_SFA_fit_summary.tex` — LaTeX parameter table + correlation matrix
+* `Hydrogen_SFA_retrieval_result.json` — full result for reload
+
+### Cold start — atom (E_g from NIST)
+
+For elements not yet in the GASFIR parameter store, E_g is looked up
+automatically from the NIST database; no initial guess is required:
+
+```python
+cfg = RetrievalConfig(
+    medium_name="Kr",        # krypton — E_g auto-resolved: 0.5145 a.u.
+    cma_maxiter=5000,        # broader search for an unknown system
+)
+result = retrieve(data_NA=data, config=cfg)
+```
+
+### Cold start — crystal (E_g must be supplied)
+
+For crystals, the gamma-point band gap from DFT is unreliable for ultrafast
+dynamics — E_g must always be provided explicitly:
+
+```python
+cfg = RetrievalConfig(
+    medium_name="MyMaterial",
+    initial_params={"E_g": 0.30},   # a.u. — only required field
+    is_crystal=True,
+    ret_electron_density=True,
+    cma_maxiter=5000,
+)
+result = retrieve(data_NA=data, config=cfg)
+```
+
+Physical defaults are used for all other parameters; the cold-start notice
+prints the energy scale and source so you always know what was assumed.
+
+### Post-processing an existing MCMC chain
+
+```python
+from gasfir.retrieval import post_process_mcmc
+
+# Drop a parameter, add a derived one, re-snap and re-plot
+post_process_mcmc(
+    medium_name="Diamond_TBmBJ",
+    output_dir="Diamond_TBmBJ",
+    original_stored_params={"E_g": 0.235, "a1": 14, ...},
+    drop_vars=["a0"],
+    derived_exprs={"a0_per_au3": f"a0 / {6.74**3}"},
+    latex_mapping={"E_g": r"$E_g$ [a.u.]"},
+    is_crystal=True,
+)
+```
+
 ### Low-level: residual function + manual lmfit
 
 ```python
 import lmfit
-import pandas as pd
-from gasfir import create_pulse
 from gasfir.fitting import ret_residual_function
-
-data = pd.DataFrame({
-    "pulses": [create_pulse(800, I, 0, 6) for I in intensities],
-    "Y":      measured_probabilities,
-})
 
 residual = ret_residual_function(data, uncertainty_Nadiabatic=0.05)
 

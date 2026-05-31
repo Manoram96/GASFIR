@@ -39,6 +39,15 @@ Parameter Store
 
 .. autofunction:: gasfir.get_parameters
 
+Atomic Data
+-----------
+
+.. autofunction:: gasfir.get_ionization_potential
+
+.. automodule:: gasfir._atomic_data
+   :members: get_ionization_potential, list_elements, IONIZATION_POTENTIALS_eV
+   :undoc-members:
+
 Classes
 -------
 
@@ -89,7 +98,55 @@ gasfir.retrieval  *(requires* ``gasfir[retrieval]`` *)*
 
       from gasfir.retrieval import RetrievalConfig, retrieve
 
-.. automodule:: gasfir.retrieval
+Pipeline entry point
+~~~~~~~~~~~~~~~~~~~~
+
+.. autofunction:: gasfir.retrieval.retrieve
+
+.. autoclass:: gasfir.retrieval.RetrievalConfig
    :members:
    :undoc-members:
-   :show-inheritance:
+
+.. autoclass:: gasfir.retrieval.RetrievalResult
+   :members:
+   :undoc-members:
+
+Individual phases
+~~~~~~~~~~~~~~~~~
+
+.. autofunction:: gasfir.retrieval.run_global_search
+
+.. autofunction:: gasfir.retrieval.run_local_polish
+
+.. autofunction:: gasfir.retrieval.run_mcmc
+
+Output & reporting
+~~~~~~~~~~~~~~~~~~
+
+.. autofunction:: gasfir.retrieval.generate_publication_corner
+
+.. autofunction:: gasfir.retrieval.generate_trace_plot
+
+.. autofunction:: gasfir.retrieval.generate_latex_summary
+
+.. autofunction:: gasfir.retrieval.compare_to_stored
+
+Post-processing
+~~~~~~~~~~~~~~~
+
+.. autofunction:: gasfir.retrieval.post_process_mcmc
+
+Utilities
+~~~~~~~~~
+
+.. autofunction:: gasfir.retrieval.setup_parameters
+
+.. autofunction:: gasfir.retrieval.get_cleanest_value
+
+.. autofunction:: gasfir.retrieval.make_emcee_pool
+
+.. autofunction:: gasfir.retrieval.save_result
+
+.. autofunction:: gasfir.retrieval.load_result
+
+.. autofunction:: gasfir.retrieval._cold_start_params
