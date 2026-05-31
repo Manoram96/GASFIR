@@ -1058,6 +1058,71 @@ def compute_validation_metrics(
 
 
 # ---------------------------------------------------------------------------
+# Stored-parameter comparison
+# ---------------------------------------------------------------------------
+
+def compare_to_stored(
+    ls_result: MinimizerResult,
+    stored_params: Dict[str, float],
+    sigma: float = 2.0,
+) -> None:
+    """Print a table comparing LS-fitted values to stored reference parameters.
+
+    For each varied parameter, reports the stored value, fitted value,
+    standard error, number of standard deviations separating them, and
+    whether the stored value falls within *sigma*-σ of the fitted value.
+
+    Args:
+        ls_result: :class:`lmfit.minimizer.MinimizerResult` from the LS phase.
+        stored_params: Reference parameter dict (e.g. from
+            :func:`~gasfir.get_parameters`).  Only keys that appear in
+            ``ls_result.params`` and were varied are compared.
+        sigma: Confidence threshold in units of stderr (default 2 → 95 % CI).
+    """
+    _require_lmfit()
+    var_names = [n for n in ls_result.params if ls_result.params[n].vary]
+    # filter to only those present in stored_params
+    names_to_check = [n for n in var_names if n in stored_params]
+    if not names_to_check:
+        print("  (no overlap between fitted and stored parameters — skipping comparison)", flush=True)
+        return
+
+    _section(f"Stored vs LS-fitted parameters  ({sigma:.0f}σ tolerance)")
+    print(
+        f"  {'Param':10s}  {'Stored':>12s}  {'Fitted':>12s}  {'±stderr':>10s}  "
+        f"{'Nσ away':>9s}  {f'In {sigma:.0f}σ?':>8s}",
+        flush=True,
+    )
+    print(f"  {'─'*10}  {'─'*12}  {'─'*12}  {'─'*10}  {'─'*9}  {'─'*8}", flush=True)
+
+    all_pass = True
+    for name in names_to_check:
+        p   = ls_result.params[name]
+        s   = stored_params[name]
+        f   = p.value
+        err = p.stderr if p.stderr is not None else float("nan")
+        nsigma = abs(s - f) / err if err > 0 else float("inf")
+        ok = nsigma <= sigma
+        if not ok:
+            all_pass = False
+        icon = "✅" if ok else "❌"
+        print(
+            f"  {name:10s}  {s:12.4g}  {f:12.4g}  {err:10.4g}  "
+            f"{nsigma:9.2f}  {icon:>8s}",
+            flush=True,
+        )
+
+    if all_pass:
+        print(f"\n  All stored values are within {sigma:.0f}σ of the LS fit. ✅", flush=True)
+    else:
+        print(
+            f"\n  Some stored values lie outside {sigma:.0f}σ — the stored parameters "
+            "may be rough starting guesses rather than a prior fit to this dataset.",
+            flush=True,
+        )
+
+
+# ---------------------------------------------------------------------------
 # Visualisation & reporting
 # ---------------------------------------------------------------------------
 
@@ -1639,6 +1704,18 @@ def retrieve(
         phases_run.append("least_squares")
         _section("Phase 2 — Least Squares Fit Report")
         print(lmfit.fit_report(ls_result), flush=True)
+
+        # Compare to stored reference parameters if they exist
+        if config.medium_name and config.medium_name != "unknown":
+            try:
+                stored_ref = get_parameters(config.medium_name)
+                # For crystals: convert a0_per_au3 → a0 for the comparison
+                if "a0_per_au3" in stored_ref and "lattice_constant_au" in stored_ref:
+                    stored_ref = stored_ref.copy()
+                    stored_ref["a0"] = stored_ref["a0_per_au3"] * stored_ref["lattice_constant_au"]**3
+                compare_to_stored(ls_result, stored_ref)
+            except (ValueError, KeyError):
+                pass  # medium not in store — skip silently
 
     # === Phase 3: MCMC ===
     flat_samples: Optional[npt.NDArray] = None
