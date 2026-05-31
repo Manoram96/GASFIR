@@ -61,6 +61,11 @@ Classes
    :undoc-members:
    :show-inheritance:
 
+.. autoclass:: gasfir.DataPulse
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
 .. autoclass:: gasfir.EllipticalCosNPulse
    :members:
    :undoc-members:

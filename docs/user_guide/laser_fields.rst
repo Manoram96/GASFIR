@@ -2,10 +2,12 @@ Laser Fields
 ============
 
 GASFIR represents laser pulses as objects derived from the abstract base class
-:class:`gasfir.Pulse`. Two concrete implementations are provided:
+:class:`gasfir.Pulse`. The concrete implementations are:
 
 * :class:`gasfir.CosNPulse` — linearly polarized cos\ :sup:`N` envelope pulse.
 * :class:`gasfir.EllipticalCosNPulse` — elliptically polarized cos\ :sup:`N` envelope pulse.
+* :class:`gasfir.DataPulse` — pulse from user-supplied E(t) or A(t) numerical data.
+* ``SumOfPulses`` — superposition of any number of ``Pulse`` objects (``gasfir.pulse``).
 
 Creating a Pulse
 ----------------
@@ -15,7 +17,7 @@ The convenience factory :func:`gasfir.create_pulse` is the recommended entry poi
     from gasfir import create_pulse
 
     # create_pulse(wavelength_nm, intensity_W_per_cm2, CEP_rad, duration_optical_cycles)
-    laser = create_pulse(800, 1e14, 0, 30)
+    laser = create_pulse(800, 1e14, 0, 6)
 
 Constructing Directly
 ---------------------
@@ -56,3 +58,45 @@ Use the :class:`gasfir.AtomicUnits` class for unit conversions::
 
     t_fs = t * AtomicUnits.fs          # convert from a.u. to femtoseconds
     E_SI = E * AtomicUnits.Volts_per_meter  # convert to V/m
+
+Numerical / data-driven pulses
+-------------------------------
+
+:class:`gasfir.DataPulse` wraps an arbitrary numerically-sampled field so it
+can be used wherever a :class:`~gasfir.Pulse` is accepted.  Supply either the
+electric field *E(t)* **or** the vector potential *A(t)* on a uniform time grid
+— both in **atomic units**::
+
+    import numpy as np
+    from gasfir import DataPulse
+
+    # Build a simple sinusoidal A(t) that vanishes at both ends
+    t = np.linspace(0, 2000, 80_000)          # atomic units
+    A = np.sin(np.pi * t / t[-1]) * np.sin(0.057 * t)  # vanishes at t=0 and t=T
+    pulse = DataPulse(t=t, A=A)
+
+    # Use it exactly like any other Pulse
+    from gasfir import get_diabatic_ionization_probability, get_parameters
+    prob = get_diabatic_ionization_probability(pulse=pulse, param_dict=get_parameters("H_SFA"))
+
+**Physical requirement — boundary condition on A.**  The strong-field
+ionization integrals require :math:`A(t) \to 0` at both the start and end of
+the time window.  If you supply *E(t)* instead, GASFIR integrates it
+numerically to obtain *A(t)*; ensure the pulse is switched on and off smoothly
+so the resulting *A* satisfies the boundary condition.
+
+**Combining pulses.**  :class:`gasfir.SumOfPulses` adds two or more
+:class:`~gasfir.Pulse` objects together.  To create a combination that no
+analytic class supports, sample the sum onto a grid and feed the result back
+as a :class:`~gasfir.DataPulse`::
+
+    from gasfir import DataPulse, create_pulse
+    from gasfir.pulse import SumOfPulses
+
+    fundamental = create_pulse(800, 1e14, 0, 6)
+    harmonic    = create_pulse(400, 2e13, 0, 6)
+    combined    = SumOfPulses([fundamental, harmonic])  # takes a list
+
+    t = combined.get_tgrid(dt=0.25)
+    A = combined.get_vector_potential(t)
+    data_pulse = DataPulse(t=t, A=A)   # now usable with any GASFIR routine
