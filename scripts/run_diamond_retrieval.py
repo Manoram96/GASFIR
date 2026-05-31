@@ -8,6 +8,16 @@ Run with the gasfir conda environment:
 Results are saved to  ./Diamond_TBmBJ/  (JSON, HDF5 chain, corner plot,
 trace plot, LaTeX summary).  Re-run with run_phases=(False, False, True)
 to extend the MCMC chain without repeating CMA-ES + LS.
+
+Notes on parameterisation
+--------------------------
+E_g and m_eff are genuine fit parameters here — ultrafast electron dynamics
+are Γ-point limited and neither the band gap nor the effective mass can be
+read reliably from TBmBJ band structure.
+
+The initial guess uses a previously converged result (redchi≈3.73) as the
+starting point for CMA-ES rather than the rough stored reference values,
+which live in a very different basin (a1≈14 vs a1≈70, a0≈107 vs a0≈1540).
 """
 
 from __future__ import annotations
@@ -58,17 +68,18 @@ val["pulses"]   = ret_pulse_from_pandas_table(val)
 print(f"  Train: {len(train)} points   Val: {len(val)} points", flush=True)
 
 # ── initial parameters ────────────────────────────────────────────────────────
-ref = get_parameters("Diamond_TBmBJ")
-lat = ref["lattice_constant_au"]   # 6.74 a.u.
-a0  = ref["a0_per_au3"] * lat**3   # ≈ 107
-
+# Use the previously converged best-fit values as the CMA-ES starting point.
+# The stored reference params (a1≈14, a0≈107) are rough guesses that live in
+# a completely different basin from the true minimum (a1≈70, a0≈1540).
+# CMA-ES doesn't need variable transformations, but it does need to start
+# near the correct basin.
 initial_params = {
-    "E_g":   ref["E_g"],    # 0.235 a.u.  (free for crystal)
-    "m_eff": ref["m_eff"],  # 0.115       (free for crystal)
-    "a0":    a0,             # ≈ 107
-    "a1":    ref["a1"],     # 14
-    "a2":    ref["a2"],     # 1.7
-    "a3":    ref["a3"],     # -3.0
+    "E_g":   0.256,    # previously converged value
+    "m_eff": 0.111,    # previously converged value
+    "a0":    1540.7,   # previously converged value
+    "a1":    69.67,    # previously converged value
+    "a2":    0.248,    # previously converged value
+    "a3":   -2.838,    # previously converged value
 }
 
 # ── LaTeX labels ──────────────────────────────────────────────────────────────
@@ -92,7 +103,8 @@ cfg = RetrievalConfig(
     fixed_params=["a4"],          # only a4 held fixed at 0
     is_crystal=True,
     ret_electron_density=True,    # Y is electron density
-    relative_bound=5.0,
+    relative_bound=3.0,           # ±3× initial value; keeps bounds reasonable
+                                  # around the known good region
     # --- global search ---
     global_method="cma",
     cma_sigma0=0.15,              # tighter than default — good starting point
