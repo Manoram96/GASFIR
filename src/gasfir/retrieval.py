@@ -121,6 +121,90 @@ except ImportError:
 
 
 # ---------------------------------------------------------------------------
+# Pretty-print helpers
+# ---------------------------------------------------------------------------
+
+def _section(title: str) -> None:
+    """Print a bold section header to stdout."""
+    bar = "═" * 62
+    print(f"\n{bar}", flush=True)
+    print(f"  {title}", flush=True)
+    print(bar, flush=True)
+
+
+def _build_emcee_minimizer_result(
+    params: lmfit.Parameters,
+    var_names: List[str],
+    flat_samples: npt.NDArray[np.float64],
+    ndata: int,
+    n_walkers: int,
+    n_steps: int,
+    chisqr: float,
+) -> MinimizerResult:
+    """Wrap emcee output in an lmfit MinimizerResult for full fit_report() support.
+
+    Sets ``stderr`` on each varied parameter to the posterior standard deviation
+    and populates ``flatchain`` as a DataFrame so lmfit corner/trace plotting works.
+
+    Args:
+        params: Parameters at the emcee median (stderr already set by run_mcmc).
+        var_names: Ordered list of varied parameter names.
+        flat_samples: Flattened MCMC chain, shape (n_samples, ndim).
+        ndata: Number of data points used in the fit.
+        n_walkers: Number of emcee walkers.
+        n_steps: Total MCMC steps per walker.
+        chisqr: Sum of squared residuals at the median parameter values.
+
+    Returns:
+        A :class:`lmfit.minimizer.MinimizerResult` ready for ``lmfit.fit_report()``.
+    """
+    nvarys = len(var_names)
+
+    covar = (
+        np.cov(flat_samples, rowvar=False)
+        if flat_samples.ndim == 2 and flat_samples.shape[1] > 1
+        else None
+    )
+
+    # Build correlation dicts on each parameter (used by fit_report)
+    p = params.copy()
+    if covar is not None:
+        stds = np.sqrt(np.diag(covar))
+        for i, name in enumerate(var_names):
+            p[name].correl = {
+                var_names[j]: float(covar[i, j] / (stds[i] * stds[j]))
+                for j in range(nvarys) if j != i
+            }
+
+    redchi = chisqr / max(ndata - nvarys, 1)
+    aic    = chisqr + 2 * nvarys
+    bic    = chisqr + nvarys * float(np.log(ndata))
+
+    result = MinimizerResult()
+    result.method    = "emcee"
+    result.var_names = var_names
+    result.params    = p
+    result.covar     = covar
+    result.nvarys    = nvarys
+    result.ndata     = ndata
+    result.nfev      = n_walkers * n_steps
+    result.success   = True
+    result.errorbars = True
+    result.chisqr    = chisqr
+    result.redchi    = redchi
+    result.aic       = aic
+    result.bic       = bic
+    result.residual  = np.array([])   # individual residuals not retained
+
+    try:
+        result.flatchain = pd.DataFrame(flat_samples, columns=var_names)
+    except Exception:
+        pass
+
+    return result
+
+
+# ---------------------------------------------------------------------------
 # Configuration
 # ---------------------------------------------------------------------------
 
@@ -589,9 +673,15 @@ def run_global_search(
         opts = cma.CMAOptions()
         opts["bounds"] = [list(lo for lo, _ in bounds), list(hi for _, hi in bounds)]
         opts["maxfevals"] = 100 if trial_run else cma_maxiter
-        opts["verbose"] = -9
+        opts["verbose"] = 1   # print progress every generation
+        opts["verb_log"] = 0  # disable log files
         es = cma.CMAEvolutionStrategy(x0, scaled_sigma, opts)
-        es.optimize(_scalar_objective)
+        es.optimize(_scalar_objective, callback=lambda es: print(
+            f"  CMA-ES gen {es.result.iterations:4d} | "
+            f"evals {es.result.evaluations:6d} | "
+            f"f_best = {es.result.fbest:.6g}",
+            flush=True,
+        ))
         best_x = es.result.xbest
         _log.info("CMA-ES finished: f=%g  evals=%d", es.result.fbest, es.result.evaluations)
         for name, val in zip(var_names, best_x):
@@ -623,8 +713,27 @@ def run_local_polish(
     """
     _require_lmfit()
     _log.info("Phase 2: Local polish with %s", method)
-    mini = lmfit.Minimizer(residual_fn, params, nan_policy="omit")
+    print(f"  [LS] Starting {method} …", flush=True)
+
+    _ls_iter = [0]
+
+    def _iter_cb(params, iter_num, resid, **kw):
+        _ls_iter[0] = iter_num
+        if iter_num % 10 == 0:
+            print(
+                f"  [LS] iter {iter_num:4d} | "
+                f"‖resid‖ = {float(np.sum(resid**2)):.6g}",
+                flush=True,
+            )
+
+    mini = lmfit.Minimizer(residual_fn, params, nan_policy="omit",
+                           iter_cb=_iter_cb)
     ls_result = mini.minimize(method=method)
+    print(
+        f"  [LS] done — {_ls_iter[0]} iters | "
+        f"success={ls_result.success} | redchi={ls_result.redchi:.4g}",
+        flush=True,
+    )
     _log.info(
         "LS finished: success=%s  redchi=%.4g",
         ls_result.success, ls_result.redchi,
@@ -917,6 +1026,9 @@ def retrieve(
         is_crystal=config.is_crystal,
     )
 
+    _section(f"Initial Parameters — {config.medium_name}")
+    params.pretty_print()
+
     # --- residual function ---
     base_residual = ret_residual_function(
         data_NA, uncertainty_NA,
@@ -945,11 +1057,15 @@ def retrieve(
             trial_run=config.trial_run,
         )
         phases_run.append(config.global_method)
+        _section(f"Phase 1 — {config.global_method.upper()} best parameters")
+        params.pretty_print()
 
     # === Phase 2: Local polish ===
     if run_polish:
         params, ls_result = run_local_polish(residual_fn, params, method=config.ls_method)
         phases_run.append("least_squares")
+        _section("Phase 2 — Least Squares Fit Report")
+        print(lmfit.fit_report(ls_result), flush=True)
 
     # === Phase 3: MCMC ===
     flat_samples: Optional[npt.NDArray] = None
@@ -980,6 +1096,18 @@ def retrieve(
     nvarys = len(var_names)
     chisqr = float(np.sum(best_resid**2))
     redchi = chisqr / max(ndata - nvarys, 1)
+
+    # === MCMC fit report (needs chisqr computed above) ===
+    if run_mcmc_flag and flat_samples is not None and len(flat_samples) > 0:
+        emcee_mr = _build_emcee_minimizer_result(
+            params, var_names, flat_samples,
+            ndata=ndata,
+            n_walkers=max(32, 4 * nvarys),
+            n_steps=config.emcee_nsteps,
+            chisqr=chisqr,
+        )
+        _section("Phase 3 — MCMC Posterior Report")
+        print(lmfit.fit_report(emcee_mr), flush=True)
 
     # === Out-of-sample validation ===
     val_stats: Dict = {}
@@ -1024,10 +1152,23 @@ def retrieve(
         method="+".join(phases_run),
     )
 
+    # === Final summary ===
+    _section(f"Pipeline Complete — {config.medium_name}  [{'+'.join(phases_run)}]")
+    print(f"  Phases run    : {' → '.join(phases_run)}", flush=True)
+    print(f"  N data points : {ndata}", flush=True)
+    print(f"  N free params : {nvarys}", flush=True)
+    print(f"  χ²            : {chisqr:.4g}", flush=True)
+    print(f"  red-χ²        : {redchi:.4g}", flush=True)
+    if val_stats:
+        print(f"  Validation:", flush=True)
+        for name, v in val_stats.items():
+            print(f"    {name:30s}  N={v['N']:4d}  red-χ²={v['redchi']:.3f}  RMSE={v['rmse']:.2e}", flush=True)
+    print(f"  Output dir    : {output_dir}", flush=True)
+
     # === Persist ===
     json_path = output_dir / f"{config.medium_name}_retrieval_result.json"
     save_result(result, json_path)
-    _log.info("Pipeline complete. Result saved to %s", json_path)
+    print(f"  JSON saved    : {json_path}", flush=True)
     return result
 
 

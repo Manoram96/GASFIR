@@ -739,7 +739,7 @@ def FourierTransform(t, Y, omega=None, is_periodic=False, a0=None):
     else:
         if len(omega) == 1: # no need to do FFT
             integrand = Y * np.exp(1j * omega * t.reshape((N_t, 1)))
-            result = np.trapz(integrand, t, axis=0)
+            result = np.trapezoid(integrand, t, axis=0)
             if is_periodic:
                 result += 0.5 * dt * (integrand[0] + integrand[-1])
             return result

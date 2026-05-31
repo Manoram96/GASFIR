@@ -336,8 +336,8 @@ def exact_SFA_jit_helper(tar, Tar, params, EF, EF2, VP, intA, intA2, dT, N, n, n
                 VP_p=VP[tp]-VPt
                 VP_m=VP[tm]-VPt
                 f_t_1= (pz+VP_p)*(pz+VP_m)/(p**2+VP_p**2+2*pz*VP_p+2*E_g)**3/(p**2+VP_m**2+2*pz*VP_m+2*E_g)**3
-                G1_T_p=np.trapz(f_t_1*np.exp(1j*pz*DelA)*np.sin(theta), Theta_grid)
-                G1_T=np.trapz(G1_T_p*window*p_grid**2*np.exp(1j*p_grid**2*T), p_grid)
+                G1_T_p=np.trapezoid(f_t_1*np.exp(1j*pz*DelA)*np.sin(theta), Theta_grid)
+                G1_T=np.trapezoid(G1_T_p*window*p_grid**2*np.exp(1j*p_grid**2*T), p_grid)
                 # G1_T_p = IOF(p_grid,f_t_1,phase_t)
                 # G1_T=IOF(p_grid,G1_T_p*window*p_grid**2,p_grid**2*T)
                 DelA = DelA + 2 * VPt * T
@@ -459,7 +459,7 @@ def get_diabatic_ionization_rate(
     else:
         f, phase=Kernel_jit(t_grid, T_grid, pulse, param_dict, kernel_type=kernel_type)
         rate=2*np.real(IOF(T_grid, f, phase))
-        #rate=2*np.real(np.trapz(f*np.exp(phase), x=T_grid, axis=0))
+        #rate=2*np.real(np.trapezoid(f*np.exp(phase), x=T_grid, axis=0))
         # the factor two is to account for the fact that the kernel 
         # is symmetric in T and we integrate from 0 to inf
         if ret_tgrid:
@@ -722,7 +722,13 @@ def precompute_pulse_batch(pulse_list, dt_val=4.0, dT_val=0.25):
     # Standard lists for scalars (we convert to numpy arrays at the end)
     dT_vals, N_vals, n_vals, nmin_vals = [], [], [], []
     
-    for pulse in pulse_list:
+    try:
+        from tqdm.auto import tqdm as _tqdm
+        _pulse_iter = _tqdm(pulse_list, desc="Precomputing pulses", unit="pulse")
+    except ImportError:
+        _pulse_iter = pulse_list
+
+    for pulse in _pulse_iter:
         t_min, t_max = pulse.get_time_interval()
         if pulse.get_central_wavelength()<140:
             dt_val=min(1., dt_val)
