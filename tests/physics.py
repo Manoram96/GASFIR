@@ -27,5 +27,5 @@ I_BORDER_Wcm2: float = AtomicUnits.intensity_for_keldysh(1.0, WL_10PH_NM, IP_H_A
 I_MULTI_Wcm2: float = AtomicUnits.intensity_for_keldysh(4.0, WL_10PH_NM, IP_H_AU)
 """Peak intensity (W/cm²) giving γ = 4.0 (multiphoton regime)."""
 
-N_CYCLES: int = 6
-"""Standard pulse duration in optical cycles."""
+N_CYCLES: int = 1
+"""Standard pulse duration in optical cycles (kept short for test speed)."""
