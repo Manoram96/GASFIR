@@ -53,6 +53,17 @@ from ._parameter_store import (
 
 from .fitting import ret_residual_function
 
+from .retrieval import (
+    RetrievalConfig,
+    RetrievalResult,
+    retrieve,
+    setup_parameters,
+    get_cleanest_value,
+    save_result,
+    load_result,
+    make_emcee_pool,
+)
+
 __all__ = [
     "AtomicUnits",
     "Pulse",
@@ -72,5 +83,14 @@ __all__ = [
     "ret_gasfir_P_for_dataFrame",
     "get_parameters",
     "ret_residual_function",
+    # retrieval pipeline
+    "RetrievalConfig",
+    "RetrievalResult",
+    "retrieve",
+    "setup_parameters",
+    "get_cleanest_value",
+    "save_result",
+    "load_result",
+    "make_emcee_pool",
 ]
 

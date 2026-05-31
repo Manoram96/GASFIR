@@ -42,6 +42,12 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+retrieval = [
+    "emcee>=3.1.0",
+    "tqdm>=4.60.0",
+    "corner>=2.2.0",
+    "cma>=3.0.0",        # optional: CMA-ES global search
+]
 dev = [
     "pytest>=7.0.0",
     "pytest-cov>=4.0.0",
