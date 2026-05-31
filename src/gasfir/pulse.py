@@ -7,6 +7,7 @@ from abc import ABC, abstractmethod
 from typing import Tuple
 from .utils import FourierTransform, AtomicUnits, get_cummulative_integral_spline
 from .cosN_envelope_analytical import cosN_int_A, cosN_int_A2, cosN_int_E2
+from scipy.special import sici
 # import matplotlib.pyplot as plt
 
 def _hash_grid(arr: np.ndarray):
@@ -441,7 +442,118 @@ class pump_probe_CosNPulse(CosNPulse):
     def _cummulative_electric_field_squared(self, t):
         return cosN_int_E2(t - self.t0, self.A0, self.w0, self.tau, self.cep, self.N) + cosN_int_E2(t - self.t0, self.A0_2, self.w0, self.tau, self.cep+np.pi/2, self.N)
     
+class FlatFrequencyPulse(Pulse):
+    def __init__(self, 
+                 peak_intensity: float, 
+                 bandwidth_au: float, 
+                 time_window_au: float = 500.0, 
+                 taper_fraction: float = 0.2,
+                 cep: float = 0.0,
+                 t0: float = 0.0) -> None:
+        """Create a 'Sinc' pulse with a Tukey window applied to eliminate boundary artifacts.
+        
+        Args:
+            peak_intensity: Peak intensity in W/cm^2.
+            bandwidth_au: The maximum photon energy (angular frequency) in atomic units.
+            time_window_au: Total duration the pulse is allowed to exist before being forced to 0.
+            taper_fraction: Fraction of the window used to taper to 0 (e.g., 0.2 means 10% 
+                            of the time is spent smoothing down to zero on each side).
+            cep: Carrier-envelope phase in radians
+            t0: Time offset (delay) in au.
+        """
+        super().__init__()
+        self.peak_intensity = peak_intensity
+        self.bandwidth_au = bandwidth_au
+        self.time_window_au = time_window_au
+        self.taper_fraction = taper_fraction
+        self.t0 = t0
+        self.cep = cep
+        self.E0 = np.sqrt(self.peak_intensity / 1e15 * 0.02849451308)
+        self.w_c = self.bandwidth_au
+        self.w0 = 1e-10 
 
+    def _tukey_window(self, t: float | npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+        """Calculates a smooth Tukey (tapered cosine) window centered at t0."""
+        # Shift time relative to pulse center
+        t_centered = t - self.t0
+        t_abs = np.abs(t_centered)
+        
+        L = self.time_window_au
+        alpha = self.taper_fraction
+        
+        # Calculate the boundary where the flat top ends and the taper begins
+        flat_limit = (L / 2) * (1 - alpha)
+        
+        window = np.zeros_like(t_centered)
+        
+        # 1. Flat region (W = 1)
+        flat_mask = t_abs <= flat_limit
+        window[flat_mask] = 1.0
+        
+        # 2. Taper region (Cosine roll-off to 0)
+        taper_mask = (t_abs > flat_limit) & (t_abs <= L / 2)
+        window[taper_mask] = 0.5 * (1 + np.cos(np.pi * (t_abs[taper_mask] - flat_limit) / (alpha * L / 2)))
+        
+        return window
+
+    def _e_field(self, t: float | npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+        """E(t) = Window(t) * E0 * sinc(w_c * (t - t0) + cep)
+        cep handeled by combining the even and odd components of the sinc function, which are cos(cep) and sin(cep) weighted respectively."""
+        t_arr = np.atleast_1d(t)
+        
+        # x = w_c * (t - t0)
+        x = self.w_c * (t_arr - self.t0)
+        
+        # 1. The Even Component (using np.sinc)
+        # We divide by pi because np.sinc(x) calculates sin(pi*x)/(pi*x)
+        E_even = np.sinc(x / np.pi)
+        
+        # 2. The Odd Component (The Hilbert partner)
+        # This part still needs a manual handle for the 1/x singularity
+        E_odd = np.zeros_like(x)
+        mask = np.abs(x) > 1e-10
+        E_odd[mask] = (1.0 - np.cos(x[mask])) / x[mask]
+        # E_odd[~mask] is already 0.0, which is the correct limit
+        
+        # 3. Combine with User Phase
+        E_raw = self.E0 * (E_even * np.cos(self.cep) + E_odd * np.sin(self.cep))
+        
+        # 4. Window and Return
+        return E_raw * self._tukey_window(t_arr)
+
+    def _vector_potential(self, t: float | npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+        """Numerical integration for vector potential A(t) = - integral(E(t)dt)"""
+        # Create a dense grid strictly within the non-zero window to save memory
+        t_start, t_end = self.get_time_interval()
+        timeGrid = np.arange(t_start, t_end + 0.125, 0.125)
+        
+        # Note: Assuming standard A = -int(E)dt. If your solver expects A = int(E)dt, remove the minus sign.
+        spline = get_cummulative_integral_spline(t=timeGrid, Y=-self._e_field(timeGrid))
+        
+        # The spline is only valid inside timeGrid. Outside, it should flatline at the max/min.
+        A = np.where(t < t_start, 0.0, 
+                     np.where(t > t_end, spline(t_end), spline(t)))
+        return A.astype(np.float64)
+
+    def _cummulative_vector_potential(self, t: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+        timeGrid = self.get_tgrid(dt=0.125)
+        return get_cummulative_integral_spline(t=timeGrid, Y=self._vector_potential(timeGrid))(t).astype(np.float64)
+
+    def _cummulative_vector_potential_squared(self, t: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+        timeGrid = self.get_tgrid(dt=0.125)
+        return get_cummulative_integral_spline(t=timeGrid, Y=self._vector_potential(timeGrid)**2)(t).astype(np.float64)
+
+    def _cummulative_electric_field_squared(self, t: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+        timeGrid = self.get_tgrid(dt=0.125)
+        return get_cummulative_integral_spline(t=timeGrid, Y=self._e_field(timeGrid)**2)(t).astype(np.float64)
+
+    def get_w0(self) -> float:
+        return self.w0
+
+    def get_time_interval(self) -> Tuple[float, float]:
+        # Return exactly the edges of the Tukey window
+        half_width = self.time_window_au / 2.0
+        return (self.t0 - half_width, self.t0 + half_width)
     
            
 class flatTopPulse(Pulse):

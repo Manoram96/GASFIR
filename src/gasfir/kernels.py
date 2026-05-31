@@ -22,6 +22,7 @@ from typing import Dict,  Tuple, Union
 import numpy.typing as npt
 import warnings
 import matplotlib.pyplot as plt
+import pandas
 from numba.typed import List
 
 """Kernel functions for computing ionization rates and probabilities.
@@ -70,22 +71,24 @@ class KernelParams(NamedTuple):
     a0: Normalization factor
     a1: Time constant related to smearing of Gaussian /tunneling time
     a2: correction for Stark shift
-    a3: correction for dynbamic stark shift
+    a3: correction for dynamic stark shift
     a4: Power of denominator (Coulomb effects)
     E_g: band gap or ionization potential
     m_eff: effective mass to account for dispersion relation in solids
     T_thresh:  threshold for maximum diabatic time (au) beyond which the kernel is replaced with its analytic continuation
     a5: Multiplier of xi2**2 in numerator
     a6: Multiplier of xi1**2 in numerator
-    internal_param_pxi1: Power of xi1 term in numerator (currently commented out)
-    internal_param_pxi2: Power of xi2 term in numerator (currently commented out)"""
+    div_theta: division factor for theta grid in exact SFA (default: 1.0, smaller values increase resolution)
+    div_p: division factor for p grid in exact SFA (default: 1.0, smaller values increase resolution)"""
+    # internal_param_pxi1: Power of xi1 term in numerator (currently commented out)
+    # internal_param_pxi2: Power of xi2 term in numerator (currently commented out)
     # required parameters with no defaults
     a0: float
     a1: float
     a2: float
-    a3: float
-    a4: float
     E_g: float
+    a3: float 
+    a4: float = 0.0
     m_eff: float= 1.0  # only necessary for solids
     # mostly for internal testing 
     T_thresh: float = 200.0  # 100 atomic units (2.5 fs) threshold before the explicit evaluation of the kernel is replaced with analyctical continuation
@@ -94,8 +97,57 @@ class KernelParams(NamedTuple):
     αPol: float = 0.0 
     # internal_param_pxi1 : float = 1.0 
     # internal_param_pxi2 : float= 1.0 
+    div_theta: float = 1.0
+    div_p: float = 1.0
+from scipy.special import gamma, factorial    
+def C_n_star_sq_asymptotic(n_star):
+    """
+    Calculates the standard asymptotic ADK coefficient.
+    Bypasses the Gamma function pole for atoms where n* < l.
+    """
+    e = np.e
+    return (1.0 / (2 * np.pi * n_star)) * ((2 * e / n_star)**(2 * n_star))
 
-@njit(fastmath=aggressive_safe_fastmath, cache=True, inline='always')
+def f_lm(l, m):
+    """Calculates the magnetic quantum number geometric factor"""
+    m_abs = abs(m)
+    numerator = (2 * l + 1) * factorial(l + m_abs)
+    denominator = (2**m_abs) * factorial(m_abs) * factorial(l - m_abs)
+    return numerator / denominator
+
+def adk_rate(F, Ip, Z=1, l=0, m=None):
+    """
+    Standard ADK tunneling ionization rate using the asymptotic coefficient.
+    """
+    n_star = Z / np.sqrt(2 * Ip)
+    kappa = np.sqrt(2 * Ip)
+    
+    # Calculate constants
+    C2 = C_n_star_sq_asymptotic(n_star)
+   
+    
+    rate = np.zeros_like(F)
+    mask = np.abs(F) > 0
+    F_m = np.abs(F[mask])
+    
+    exponent = - (2 * (kappa**3)) / (3 * F_m)
+    
+    # Full prefactor including the f(l,m) factor
+    if l == 0 and m is None:  # s-orbital case, m=0
+        m=0
+        prefactor = C2 * f_lm(l, m) * Ip * ( (2 * (kappa**3)) / F_m )**(2 * n_star - 1)
+    elif m is None:
+        prefactor = 0
+        for m in range(-l, l+1):
+            flm = f_lm(l, m)
+            prefactor+= C2 * flm * Ip * ( (2 * (kappa**3)) / F_m )**(2 * n_star - abs(m) - 1)
+    else:
+        prefactor = C2 * f_lm(l, m) * Ip * ( (2 * (kappa**3)) / F_m )**(2 * n_star - abs(m) - 1)
+    
+    rate[mask] = prefactor * np.exp(exponent)
+    return rate
+
+@njit(parallel=True, fastmath=aggressive_safe_fastmath, cache=True, inline='always')
 def Kernel_f_term(
     EFp: float | npt.NDArray[np.float64],
     EFm: float | npt.NDArray[np.float64],
@@ -118,14 +170,15 @@ def Kernel_f_term(
     Returns:
         Complex value representing the pre-exponential factor
     """
+    a1 = params.a1
     a0 = params.a0
-    a4 = params.a4
+    a4 = params.a4 
     a5 = params.a5
     a6 = params.a6
-    m_eff = params.m_eff
-    return (1j*np.pi)**1.5 * a0/m_eff**2 * EFp * EFm * term0**(1.5+a4) * (
-        2*term0*m_eff - 4*a6*term1 - 4*a5*term2*term0**2*Ti**2
-    )
+    # m_eff = params.m_eff
+    return (1j*np.pi)**1.5 * a0  * EFp * EFm * (term0)**(1.5+a4) * (
+        2*term0 - 4*a6*term1 - 4*a5*term2*term0**2*Ti**2
+    )#/m_eff**2
             # pxi1 = params.internal_param_pxi1
             # pxi2 = params.internal_param_pxi2
             
@@ -134,7 +187,7 @@ def Kernel_f_term(
             # )
 
 
-@njit(fastmath=aggressive_safe_fastmath, cache=True, inline='always')
+@njit(parallel=True, fastmath=aggressive_safe_fastmath, cache=True, inline='always')
 def Kernel_phase_term(
     term0: complex | npt.NDArray[np.complex128],
     term1: float | npt.NDArray[np.float64],
@@ -175,7 +228,7 @@ def Kernel_phase_term(
     # 1j*(Ti*(2*E_g+DelA2bar-DelAbar**2) + 3*np.pi/4 + αPol * E2diff/2 ) -  a1*(a2*term1) is UNTOUCHED
     # term2 is zero in QS case so changes there are irrelevant
     
-    return 1j*(Ti*(2*E_g+DelA2bar/m_eff-DelAbar**2/m_eff) + αPol * E2diff/2/m_eff ) -  a1*(a2*term1+a3*term2*Ti/(Ti+1j*a1))/m_eff -3j*np.pi/4
+    return 1j*(Ti*(2*E_g+DelA2bar/m_eff-DelAbar**2/m_eff) + αPol * E2diff/2/m_eff ) -  a1*(a2*term1+a3*term2*Ti/(Ti+1j*a1)) -3j*np.pi/4
 
 @njit(parallel=False, fastmath=aggressive_safe_fastmath, cache=True, inline='always')
 def Kernel_jit_helper(tar, Tar, params, EF, EF2, VP, intA, intA2, dT, N, n, nmin, Ti_ar, EF_max):
@@ -201,7 +254,7 @@ def Kernel_jit_helper(tar, Tar, params, EF, EF2, VP, intA, intA2, dT, N, n, nmin
     a1=params.a1
     E2diff=0.
     calc_E2=True
-    a4_pos= (params.a4>=0)
+    # a4_pos= (params.a4>=0)
     if params.αPol==0.0:
         calc_E2=False
     for i in prange(Tar.size):
@@ -241,12 +294,13 @@ def Kernel_jit_helper(tar, Tar, params, EF, EF2, VP, intA, intA2, dT, N, n, nmin
                     # upto T=threshold*dT, computes integral explitely 
                     # without relying on the cummulant
                     # default threshold = 10
-                    if calc_E2: E2diff = safe_diff_squared(EF, EF2, tm, tp, dT)
+                    # if calc_E2: E2diff = safe_diff_squared(EF, EF2, tm, tp, dT)
                     # DelAbar = safe_diff_linear(VP, intA, tm, tp, dT) / (2.0 * T)
                     # DelA2bar = safe_diff_squared(VP, intA2, tm, tp, dT) / (2.0 * T)
                     # -----------------------------
                     DelAbar = (intA[tp] - intA[tm])/ (2.0 * T)
                     DelA2bar = (intA2[tp] - intA2[tm])/ (2.0 * T)
+                    if calc_E2: E2diff = (EF2[tp] - EF2[tm]) / (2.0 * T)
 
                     term2 = (VP[tp]/2 + VP[tm]/2-DelAbar)**2
                     phase0[i, j] = Kernel_phase_term(term0,term1, term2, DelAbar, DelA2bar, E2diff, T, params)
@@ -276,7 +330,7 @@ def exact_SFA_jit_helper(tar, Tar, params, EF, EF2, VP, intA, intA2, dT, N, n, n
     """
     f0 = np.zeros((Tar.size, tar.size), dtype=np.cdouble)
     phase0 = np.zeros((Tar.size, tar.size), dtype=np.cdouble)
-    E_g = params['E_g']
+    E_g = params.E_g
     pz=p*np.cos(theta)
     for i in prange(Tar.size):
         Ti=Ti_ar[i]
@@ -320,7 +374,10 @@ def Kernel_jit(
     """
     t=t_grid
     T=T_grid
-    dt=min(np.round(np.diff(t),4)) # rounding just to remove any numerical artifact
+    if len(t) > 1:
+        dt=min(np.round(np.diff(t),4)) # rounding just to remove any numerical artifact
+    else:
+        dt=1.0
     dT=min(np.diff(T))#/2
     t_min, t_max = pulse.get_time_interval()
     a1_injection=int(max(abs(t_min), abs(t_max)))+1
@@ -341,9 +398,12 @@ def Kernel_jit(
     # f0 = np.zeros((T.size, t.size), dtype=np.cdouble)
     # phase0 = np.zeros((T.size, t.size), dtype=np.cdouble)
     if kernel_type=="exact_SFA":
-        div_theta=param_dict["div_theta"]
-        div_p=param_dict["div_p"]
-        p_grid, Theta_grid, window = get_momentum_grid(div_p, div_theta, pulse, Ip=param_dict["E_g"])
+        valid_keys = KernelParams._fields
+        filtered_dict = {k: v for k, v in param_dict.items() if k in valid_keys}
+        params = KernelParams(**filtered_dict) # NamedTuple
+        # div_theta=param_dict["div_theta"]
+        # div_p=param_dict["div_p"]
+        p_grid, Theta_grid, window = get_momentum_grid(params.div_p, params.div_theta, pulse, Ip=param_dict["E_g"])
         #print(p_grid.size, Theta_grid.size)
         p, theta = meshgrid(p_grid, Theta_grid)
         f0, phase0 = exact_SFA_jit_helper(t, T, params, EF, EF2, VP, intA, intA2, dT, N, n, nmin, Ti_ar, p_grid, Theta_grid, window, p, theta)
@@ -420,53 +480,76 @@ def get_diabatic_ionization_rate(
 #@njit(parallel=True,fastmath = False, cache=True)
 def get_quasi_static_rate_for_field(
         field: float | npt.NDArray[np.float64], 
-        param_dict: Dict[str, float]
-        ) -> npt.NDArray[np.float64]:
+        param_dict: Dict[str, float],
+        type = "GASFIR", 
+        Z=1, l=0, m=None) -> npt.NDArray[np.float64]:
     """ return the ionization rate for a define pulse computed with provided parameters  
     Args:
         field (float64/np.ndarray): the grid of electric field strengths
         param_dict: dictionary defining the medium's parameters
+        type: GASFIR or ADK or Tong-Lin (default: GASFIR)
+        Z: charge of the residual ion (default: 1 for neutral atoms)
+        l: orbital angular momentum quantum number (default: 0)
+        m: magnetic quantum number (default: None, if None, sums over all m for given l)
     Returns:
         np.ndarray, shape=(field.size): the ionization rates for given array of electric field strengths"""
     valid_keys = KernelParams._fields
     filtered_dict = {k: v for k, v in param_dict.items() if k in valid_keys}
     params = KernelParams(**filtered_dict) # NamedTuple
     E_g = params.E_g
-    αPol = params.αPol
-    a1=params.a1
-    a2 = params.a2
-    # Ensure field is always a numpy array
-    if np.isscalar(field):
-        field = np.array([field], dtype=np.float64)
-        scalar_input = True
+    if type=="GASFIR":
+        αPol = params.αPol
+        a1=params.a1
+        a2 = params.a2
+        m_eff = params.m_eff
+        # Ensure field is always a numpy array
+        if np.isscalar(field):
+            field = np.array([field], dtype=np.float64)
+            scalar_input = True
+        else:
+            field = np.asarray(field, dtype=np.float64)
+            scalar_input = False
+        tmp=np.zeros(field.size, dtype=np.complex128)
+        field = np.abs(field)
+        cond=(field>0)
+        field=field[cond]
+        
+        T_saddle = 1j*(-a2*a1 + np.sqrt(αPol*m_eff+a2**2*a1**2 + 2*E_g*m_eff**2/field**2))/m_eff
+        
+        E2diff=2*field**2*T_saddle
+        term1 = (-2*field*T_saddle)**2/4
+        DelAbar = 0
+        term2 = 0
+        DelA2bar = (field*T_saddle)**2/3
+        term0=1j/(T_saddle+1j*a1)
+        # saddle_contribution=np.sqrt(np.pi/(a2*a1-1j*T_saddle))/field
+        saddle_contribution=np.sqrt(np.pi*m_eff/(a1*a2-1j*T_saddle*m_eff))/field #  (np.sqrt(2 * E_g*m_eff**2/field**2 +  (a2**2 * a1**2 + αPol*m_eff)))
+        tmp[cond] = np.exp(Kernel_phase_term(term0, term1, term2, DelAbar, DelA2bar, E2diff, T_saddle, params))*Kernel_f_term(field, field, term0, term1, term2, T_saddle, params)*saddle_contribution
+        rate=np.real(tmp)
+        assert np.all(abs(np.imag(rate))<=1e-10)
+        return rate
+    elif type=="ADK":
+        return adk_rate(field, E_g, Z=Z, l=l, m=m)
+    elif type=="Tong-Lin":
+        # map tong-lin alpha values for Hydrogen, Helium, Argon, Neon
+        alpha_dic = { 0.5: 6.0,   # Hydrogen
+                     0.90: 7.0,  # Helium
+                     0.58: 9.0, # Argon
+                     0.79: 9.0 } # Neon
+        kappa = np.sqrt(2 * E_g)
+        #print(f"Using Tong-Lin correction with alpha={alpha_dic.get(np.round(E_g, 2), 'unknown')} for E_g={E_g}")
+        correction = np.exp(-alpha_dic.get(np.round(E_g, 2)) * field / (kappa**3)/E_g)
+        return adk_rate(field, E_g, Z=Z, l=l, m=m) * correction
     else:
-        field = np.asarray(field, dtype=np.float64)
-        scalar_input = False
-    tmp=np.zeros(field.size, dtype=np.complex128)
-    field = np.abs(field)
-    cond=(field>0)
-    field=field[cond]
-    
-    T_saddle = 1j*(-a2*a1 + np.sqrt(αPol+a2**2*a1**2 + 2*E_g/field**2))
-    
-    E2diff=2*field**2*T_saddle
-    term1 = (-2*field*T_saddle)**2/4
-    DelAbar = 0
-    term2 = 0
-    DelA2bar = (field*T_saddle)**2/3
-    term0=1j/(T_saddle+1j*a1)
-    # saddle_contribution=np.sqrt(np.pi/(a2*a1-1j*T_saddle))/field
-    saddle_contribution=np.sqrt(np.pi/field/np.sqrt(2 * E_g + field**2 * (a2**2 * a1**2 + αPol)))
-    tmp[cond] = np.exp(Kernel_phase_term(term0, term1, term2, DelAbar, DelA2bar, E2diff, T_saddle, params))*Kernel_f_term(field, field, term0, term1, term2, T_saddle, params)*saddle_contribution
-    rate=np.real(tmp)
-    assert np.all(abs(np.imag(rate))<=1e-10)
-    return rate
+        raise NotImplementedError(f"Unsupported type {type}. Use 'GASFIR' or 'ADK'.")
 
 #@njit(parallel=True,fastmath = False, cache=True)
 def get_rate_quasi_static_limit(
         t_grid: npt.NDArray[np.float64], 
         pulse: Pulse,
-        param_dict: Dict[str, float]
+        param_dict: Dict[str, float],
+        type = "GASFIR",
+        Z=1, l=0, m=None
         ) -> npt.NDArray[np.float64]:
     """Calculate the quasi-static ionization rate.
 
@@ -474,14 +557,17 @@ def get_rate_quasi_static_limit(
         t_grid: Time grid for the calculation
         pulse: Pulse object defining the laser field
         param_dict: Dictionary containing the parameters
-
+        type: Type of rate to compute ("GASFIR" or "ADK" or "Tong-Lin") default is "GASFIR"
+        Z: Charge of the residual ion (default: 1 for neutral atoms, relevant for ADK)
+        l: Orbital angular momentum quantum number (default: 0, relevant for ADK)
+        m: Magnetic quantum number (default: None, if None, sums over all m for given l, relevant for ADK)
     Returns:
         Array of ionization rates at each time point
     """
 
     
     field = np.abs(pulse.get_electric_field(t_grid))
-    return get_quasi_static_rate_for_field(field, param_dict)
+    return get_quasi_static_rate_for_field(field, param_dict, type=type, Z=Z, l=l, m=m)
 
 #@njit(parallel=True,fastmath = False, cache=True)
 def get_probability_quasi_static_limit(
@@ -508,7 +594,7 @@ def get_diabatic_ionization_probability(
     pulse: Pulse,
     param_dict: Dict[str, float],
     dt: float = 2.0,
-    dT: float = 0.5,
+    dT: float = 0.25,
     filterTreshold: float = 0.0,
     kernel_type: str = "GASFIR",
     ret_Rate: bool = False,
@@ -574,7 +660,7 @@ def get_diabatic_ionization_probability_vec(
     pulses: List[Pulse],
     param_dict: Dict[str, float],
     dt: float = 2.0,
-    dT: float = 0.5,
+    dT: float = 0.25,
     kernel_type: str = "GASFIR",
     ret_electron_density: bool = False
     ) -> List[float | Tuple[float, npt.NDArray[np.float64], npt.NDArray[np.float64]]]:
@@ -600,7 +686,7 @@ def get_diabatic_ionization_probability_batch(
      t_grid_list, T_grid_list, Ti_ar_list, 
      dT_arr, N_arr, n_arr, nmin_arr, EF_max_list) = precomputed_tuple
     
-    num_pulses = len(EF_list)
+    num_pulses = np.int64(len(EF_list))
     probabilities = np.zeros(num_pulses, dtype=np.float64)
     
     # DISTRIBUTE THE PULSES ACROSS THE CPU CORES
@@ -619,16 +705,18 @@ def get_diabatic_ionization_probability_batch(
         
         # 3. Final time integration using the JIT trapezoidal rule
         integral = trapz_jit(rate, t_grid_list[p])
-        
+        if integral is np.inf or integral < 0 or np.isnan(integral) or integral is -np.inf:  
+            probabilities[p] = 0.0
         # 4. Store the final probability
-        if ret_electron_density:
-            probabilities[p] = integral
         else:
-            probabilities[p] = 1.0 - np.exp(-1.0 * integral)
+            if ret_electron_density:
+                probabilities[p] = integral
+            else:
+                probabilities[p] = 1.0 - np.exp(-1.0 * integral)
 
     return probabilities
 
-def precompute_pulse_batch(pulse_list, dt_val=4.0, dT_val=1.):
+def precompute_pulse_batch(pulse_list, dt_val=4.0, dT_val=0.25):
     """
     Strips the raw NumPy arrays out of Python Pulse objects and packs them 
     into Numba-compatible typed Lists for zero-overhead C-level processing.
@@ -647,14 +735,15 @@ def precompute_pulse_batch(pulse_list, dt_val=4.0, dT_val=1.):
     for pulse in pulse_list:
         t_min, t_max = pulse.get_time_interval()
         if pulse.get_central_wavelength()<140:
-            dt_val=1.
-            dT_val=0.25
+            dt_val=min(1., dt_val)
+            dT_val=min(0.25, dT_val)
         elif pulse.get_central_wavelength()<500:
-            dt_val=2.
-            dT_val=0.5
+            dt_val=min(2., dt_val)
+            dT_val=min(0.5, dT_val)
         else:
-            dt_val=4.
-            dT_val=1.
+            dt_val=min(4., dt_val)
+            dT_val=min(0.5, dT_val)
+        
         a1_injection = int(max(abs(t_min), abs(t_max))) + 1
         
         t_grid = np.ascontiguousarray(np.arange(int(t_min), int(t_max) + dt_val, dt_val, dtype=np.float64))
@@ -695,6 +784,32 @@ def precompute_pulse_batch(pulse_list, dt_val=4.0, dT_val=1.):
             np.array(nmin_vals, dtype=np.int64),
             EF_max_list)
 
+def ret_gasfir_P_for_dataFrame(
+    data_Nadiabatic: pandas.DataFrame,
+    dt: float = 2,
+    dT: float = 0.25,
+    ret_electron_density: bool = False
+    ) -> np.ndarray:
+    """
+    This function runs once for given dataset
+    It pre-computes the heavy math, locks it in memory, and returns the 
+    actual diabatic probability function that only needs parametrs.
+    """
+    print("Initializing Optimization Engine...")
+    
+    # 1. Run the heavy pre-computation ONCE
+    pulse_list = data_Nadiabatic.pulses.tolist()
+    precomputed_tuple = precompute_pulse_batch(pulse_list, dt, dT)
+
+    def diabatic_P(params):
+        # Unpack params safely
+        valid_keys = KernelParams._fields
+        filtered_dict = {k: v for k, v in params.items() if k in valid_keys}
+        kernel_params = KernelParams(**filtered_dict)
+        probs = get_diabatic_ionization_probability_batch(kernel_params, precomputed_tuple, ret_electron_density)
+        # Return normalized residuals
+        return probs
+    return diabatic_P
 
 if __name__ == "__main__":
     import time

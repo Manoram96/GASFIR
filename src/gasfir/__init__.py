@@ -28,12 +28,15 @@ from .pulse import (
 )
 
 from .kernels import (
+    Kernel_jit,
     get_diabatic_ionization_rate,
     get_diabatic_ionization_probability,
     get_diabatic_ionization_probability_vec,
     get_rate_quasi_static_limit,
     get_probability_quasi_static_limit,
     get_quasi_static_rate_for_field,
+    precompute_pulse_batch,
+    ret_gasfir_P_for_dataFrame,
 )
 
 
@@ -58,6 +61,7 @@ __all__ = [
     "create_pulse",
     "OptCyc_au",
     "ret_pulse_from_pandas_table",
+    "Kernel_jit",
     "get_diabatic_ionization_rate",
     "get_diabatic_ionization_probability", 
     "get_rate_quasi_static_limit",
@@ -65,6 +69,9 @@ __all__ = [
     "get_quasi_static_rate_for_field",
     "get_parameters",
     "ret_residual_function",
+    "precompute_pulse_batch",
+    "ret_gasfir_P_for_dataFrame",
+    "get_diabatic_ionization_probability_vec"
     # "residual_P",
     # "residual_QS",
     # "get_residuals_concat_QS_NA",

@@ -1,3 +1,5 @@
+from calendar import c
+
 import lmfit
 import numpy as np
 import pandas as pd
@@ -36,9 +38,69 @@ def save_result_to_json(res, filepath):
         json.dump(result_dict, f, indent=4)
     print(f"💾 Fit statistics successfully saved to JSON at: {filepath}")
 
+from dataclasses import dataclass
+@dataclass
 class DummyResult:
-    """A lightweight object to hold loaded JSON data so the rest of your script (like LaTeX generation) still works."""
-    pass
+    """A structured mock object to mimic lmfit.MinimizerResult for downstream reporting."""
+    var_names: list
+    params: lmfit.Parameters
+    method: str = "emcee"  # <--- Add this
+    covar: np.ndarray = None
+    flatchain: pd.DataFrame = None
+    chisqr: float = 0.0
+    redchi: float = 0.0
+    aic: float = 0.0
+    bic: float = 0.0
+    ndata: int = 0
+    nfev: int = 0          # <--- Good to have for reporting
+
+import matplotlib as mpl
+import corner
+
+def generate_publication_corner(flat_samples, var_names, output_dir, medium_name):
+    # Temporarily override matplotlib settings for this plot
+    with mpl.rc_context({'font.size': 14, 'font.family': 'serif'}):
+        fig = corner.corner(
+            flat_samples,
+            labels=[f"${name}$" for name in var_names], # Format labels in LaTeX
+            quantiles=[0.16, 0.5, 0.84], # 1-sigma intervals
+            show_titles=True,
+            title_kwargs={"fontsize": 14},
+            label_kwargs={"fontsize": 16},
+            # Map contours strictly to 1-sigma, 2-sigma, and 3-sigma limits
+            levels=(1 - np.exp(-0.5), 1 - np.exp(-2), 1 - np.exp(-4.5)),
+            plot_datapoints=False, # Hiding points makes the contours cleaner for dense chains
+            fill_contours=True,
+            smooth=1.0, # Slight smoothing removes pixelation
+            color="#005b96", # Use a professional, print-safe blue or black
+            truth_color="firebrick"
+        )
+        
+        out_path = Path(output_dir) / f"{medium_name}_publication_corner.pdf"
+        fig.savefig(out_path, dpi=300, bbox_inches='tight')
+        plt.close(fig)
+        print(f"Publication corner plot saved to: {out_path}")
+def generate_trace_plot(sampler, var_names, output_dir, medium_name):
+    ndim = len(var_names)
+    fig, axes = plt.subplots(ndim, figsize=(10, 2 * ndim), sharex=True)
+    samples = sampler.get_chain()
+    
+    with mpl.rc_context({'font.size': 12, 'font.family': 'serif'}):
+        for i in range(ndim):
+            ax = axes[i]
+            # Plot the chains with low opacity to see the density
+            ax.plot(samples[:, :, i], "k", alpha=0.3)
+            ax.set_xlim(0, len(samples))
+            ax.set_ylabel(f"${var_names[i]}$", fontsize=14)
+            ax.yaxis.set_label_coords(-0.1, 0.5)
+            
+        axes[-1].set_xlabel("Step Number", fontsize=14)
+        
+        out_path = Path(output_dir) / f"{medium_name}_trace.pdf"
+        fig.tight_layout()
+        fig.savefig(out_path, dpi=300, bbox_inches='tight')
+        plt.close(fig)
+        print(f"Trace plot saved to: {out_path}")
 
 def load_result_from_json(filepath):
     """Rebuilds the essential fit statistics from a JSON file."""
@@ -64,10 +126,10 @@ class ProgressTracker:
     A custom callback tracker to provide a tqdm progress bar, monitor drift,
     and save parameter checkpoints periodically.
     """
-    def __init__(self, original_params, threshold=0.5, checkpoint_file='checkpoint.json', save_interval=50):
+    def __init__(self, original_params, threshold=0.5, checkpoint_file='checkpoint.json', save_interval=50, method="leastsq"):
             # dynamic_ncols adjusts to your window size, position=0 forces it to the bottom
             self.pbar = tqdm(
-                desc="Running leastsqdifferential_evolution",
+                desc=f"Running {method}",
                 unit=" eval",
                 dynamic_ncols=True,
                 position=0,
@@ -80,6 +142,9 @@ class ProgressTracker:
             self.drift_warnings_issued = set()
             self.checkpoint_file = checkpoint_file
             self.save_interval = save_interval
+            self.res_ar = [1e10]
+            self.argmin_res = 0
+            self.params = original_params
 
     def callback(self, params, iter_num, resid, *args, **kws):
         # 1. Update the progress bar steps
@@ -87,31 +152,25 @@ class ProgressTracker:
         if steps > 0:
             self.pbar.update(steps)
             self.current_iter = iter_num
-
+        self.res_ar.append(np.sum((resid)**2)/len(resid))
         # 2. Calculate drift every N intervals
-        max_drift = 0.0
         if iter_num % self.save_interval == 0:
-            for name, orig_val in self.original_params.items():
-                if name in params and params[name].vary:
-                    current_val = params[name].value
-                    if orig_val != 0:
-                        drift = abs((current_val - orig_val) / orig_val)
-                    else:
-                        drift = abs(current_val)
+            argmin_res = np.argmin(np.asarray(self.res_ar))
+            if argmin_res!=self.argmin_res:
+                self.argmin_res = argmin_res
+                with open(self.checkpoint_file, 'w') as f:
+                    json.dump(params.valuesdict(), f)
+                self.params = params.valuesdict()
+        param_str = ", ".join([f"{k}:{f'{v:.2f}'.replace("0.", ".", 1)}" for k, v in self.params.items()])
 
-                    max_drift = max(max_drift, drift)
+        # Truncate to a safe length (e.g., 60 chars) so it doesn't wrap
+        max_len = 62
+        if len(param_str) > max_len:
+            param_str = param_str[:max_len]
 
-                    # Issue warning if threshold is crossed
-                    if drift > self.threshold and name not in self.drift_warnings_issued:
-                        tqdm.write(f"⚠️  WARNING: '{name}' drifted by {drift:.2%} at eval {iter_num}. (Old: {orig_val:.4g}, Current: {current_val:.4g})")
-                        self.drift_warnings_issued.add(name)
-
-        self.pbar.set_postfix({'Max Drift': f"{max_drift:.2%}"})
-
-        # 3. Save a checkpoint every N intervals
-        if iter_num % self.save_interval == 0:
-            with open(self.checkpoint_file, 'w') as f:
-                json.dump(params.valuesdict(), f)
+        # Use set_postfix_str to pass the custom string
+        postfix = f"Min res: {self.res_ar[self.argmin_res]:.3f} ({self.argmin_res}th) | params: {param_str}"
+        self.pbar.set_postfix_str(postfix)
 
     def close(self):
         self.pbar.close()
@@ -136,7 +195,7 @@ def load_and_filter_data(medium_name, simultaneous=False):
 
     # --- Load NA Data ---
     dataNA = Gas_data[Gas_data[fit_col] == True].copy()
-    #dataNA = Gas_data.copy() #[Gas_data[fit_col] == True].copy()
+    #dataNA = Gas_data[(Gas_data["FWHM_OC"]==2)  & (Gas_data["wavel"]%20==0)].copy()
     # dataNA = Gas_data[((Gas_data["intens"]==1e14)|(Gas_data["intens"]==8e13)) & (Gas_data["FWHM_OC"]==2)].copy()
     # dataNA = Gas_data[(Gas_data["intens"]==1e14) & (Gas_data["FWHM_OC"]==2)].copy()
     if len(dataNA) == 0:
@@ -158,26 +217,88 @@ def load_and_filter_data(medium_name, simultaneous=False):
 
     return dataNA, uncertaintyNA
 
-def setup_bounded_parameters(stored_params, relative_bound=2.0):
+def setup_bounded_parameters_old(stored_params, relative_bound=2.0, is_crystal=False):
     """
-    Creates lmfit Parameters from a dictionary and sets bounds to +/- 300%.
+    Creates lmfit Parameters from a dictionary and sets bounds to +/- rel_bounds.
     """
     params = lmfit.Parameters()
     for name, val in stored_params.items():
-        if name in ['E_g', 'm_eff'] or float(val) == 0.:
+        if name in ['E_g', 'm_eff'] and not is_crystal:
+            params.add(name, value=val, vary=False)
+        elif name in ['a0_per_au3']:
             params.add(name, value=val, vary=False)
         else:
             bound_offset = relative_bound * abs(val)
             if bound_offset==0:
                 val=1e-6
-                bound_offset=0.5
-            upper_bound = val + bound_offset
-            if name in ['a0', 'a1']:
-                lower_bound = max(1e-6, val - bound_offset)
+                bound_offset=4
+            elif abs(bound_offset)<0.3:
+                print(f"Warning: Relative bound of {relative_bound} is very tight for parameter '{name}' with value {val}. Increasing to 2")
+                bound_offset = 4 
+            if name in ['a0', 'a1', 'a2']:
+                upper_bound = min(val + bound_offset, 1e3)
+                lower_bound = max(1e-4, val - bound_offset)
+                if name in ['a2']: upper_bound = min(10, val+bound_offset)
+            elif name in ['a3']:
+                lower_bound = max(-15, val-bound_offset)
+                upper_bound = min(15, val+bound_offset)
+            elif name in ['a4']:
+                lower_bound = max(-5, val-bound_offset)
+                upper_bound = min(5, val+bound_offset)
+                if is_crystal:
+                    lower_bound = max(-1., val - bound_offset)
+            elif name in ['E_g']:
+                lower_bound = val*0.7
+                upper_bound = val*1.2
+                # params.add(name, value=val, min=val*0.7, max=val*1.3, vary=True)
+            elif name in ['m_eff']:
+                lower_bound = 0.05
+                upper_bound = 3
+                # params.add(name, value=val, min=0.05, max=2, vary=True)
             else:
                 lower_bound = val - bound_offset
+                upper_bound = val + bound_offset
 
             params.add(name, value=val, min=lower_bound, max=upper_bound, vary=True)
+    print(params.pretty_print())
+    return params
+
+def setup_bounded_parameters(stored_params, relative_bound=2.0, is_crystal=False):
+    """
+    Creates lmfit Parameters from a dictionary and sets bounds to +/- rel_bounds.
+    """
+    params = lmfit.Parameters()
+    for name, val in stored_params.items():
+        if name in ['E_g', 'm_eff'] and not is_crystal: # keep bandgap and effective mass fixed for gases, but allow them to vary for crystals where DFT errors can be large
+            params.add(name, value=val, vary=False) 
+        elif name in ['lattice_constant_au']:
+            continue
+        else:
+            bound_offset = relative_bound * abs(val)
+            if name in ['a0_per_au3']: # calculate relevant a0
+                a0_offset = bound_offset * (stored_params['lattice_constant_au']**3)
+                a0 = val*(stored_params['lattice_constant_au']**3)
+                params.add('a0', value=a0, vary=True, min=max(1e-8, a0 - a0_offset), max=a0 + a0_offset)
+            elif name in ['a4']:
+                if float(val)==0.:
+                    continue
+                else:
+                    lower_bound = max(-5, val-bound_offset)
+                    upper_bound = min(5, val+bound_offset)
+                    if is_crystal:
+                        lower_bound = max(-1., val - bound_offset)
+                    params.add(name, value=val, vary=True, min=lower_bound, max=upper_bound)
+            else:
+                if bound_offset==0:
+                    val=1e-6
+                    bound_offset=4
+                if name in ['a0', 'a1']:
+                    upper_bound = min(val + bound_offset, 1e3)
+                    lower_bound = max(1e-8, val - bound_offset)
+                else:
+                    lower_bound = val - bound_offset
+                    upper_bound = val + bound_offset
+                params.add(name, value=val, min=lower_bound, max=upper_bound, vary=True)
     print(params.pretty_print())
     return params
 
@@ -312,7 +433,7 @@ def generate_latex_summary(res, medium_name, method, output_dir):
         f.write(latex_str)
     print(f"LaTeX summary saved to: {out_path}")
 
-def run_fit(medium_name, method='leastsq', output_dir='.', trial_run=False, simultaneous=False, resume=False, rel_bound=2.0, given_params=None):
+def run_fit(medium_name, method='leastsq', output_dir='.', trial_run=False, simultaneous=False, resume=False, rel_bound=2.0, given_params=None, is_crystal=False):
     """
     Main function to run the optimization, save checkpoints, and generate reports.
     """
@@ -340,7 +461,7 @@ def run_fit(medium_name, method='leastsq', output_dir='.', trial_run=False, simu
         dataNA, uncertaintyNA = load_and_filter_data(medium_name, simultaneous=False)
         dataQS = None
         uncertaintyQS = None
-    base_res_func = ret_residual_function(dataNA, uncertaintyNA, dataQS, uncertaintyQS, dt=2, dT=0.5, ret_electron_density=False)
+    base_res_func = ret_residual_function(dataNA, uncertaintyNA, dataQS, uncertaintyQS, dt=4, dT=0.25, ret_electron_density=is_crystal)
     # --- THE FIX: Safe Residual Wrapper ---
     def safe_res_func(params, *args, **kwargs):
         # Call your original function
@@ -348,17 +469,18 @@ def run_fit(medium_name, method='leastsq', output_dir='.', trial_run=False, simu
         res_array = np.asarray(res_array)
         # Check if there are any valid numbers to base our scale on
         valid_mask = np.isfinite(res_array)
+        SAFE_MAX = 1e100
 
         if np.any(valid_mask):
-            # Find the maximum absolute valid error and make the penalty slightly worse (e.g., 10x)
+            # Find max valid, but forcefully cap it so the penalty doesn't get out of hand
             max_valid = np.max(np.abs(res_array[valid_mask]))
-            #print(f"total residual function gives NaN, max valid value is {max_valid}")
+            max_valid = min(max_valid, SAFE_MAX / 10) # Prevent penalty from exceeding safe max
             penalty = max_valid * 10
         else:
-            # Fallback if the entire array is NaN/Inf
-            penalty = 10/5e-2 # Keep this much smaller than 1e9!
-
-        return np.nan_to_num(res_array, nan=penalty, posinf=penalty, neginf=-penalty)
+            penalty = 200.0 # 10/5e-2
+        cleaned_array = np.nan_to_num(res_array, nan=penalty, posinf=penalty, neginf=-penalty)
+        clipped_array = np.clip(cleaned_array, -SAFE_MAX, SAFE_MAX)
+        return clipped_array
 
     # 3. Retrieve Stored Parameters and Apply Bounds
     if given_params is not None:
@@ -366,7 +488,7 @@ def run_fit(medium_name, method='leastsq', output_dir='.', trial_run=False, simu
             stored_params = given_params
     else:
         stored_params = get_parameters(medium_name)
-    params = setup_bounded_parameters(stored_params, relative_bound=rel_bound)
+    params = setup_bounded_parameters(stored_params, relative_bound=rel_bound, is_crystal=is_crystal)
 
     # 4. Set up leastsq checkpointing
     checkpoint_path = f"{output_dir}{medium_name}_leastsq_checkpoint.json"
@@ -389,34 +511,146 @@ def run_fit(medium_name, method='leastsq', output_dir='.', trial_run=False, simu
         if method == 'leastsq':
             minimizer_kws['max_nfev'] = 20
         elif method == 'differential_evolution':
-            minimizer_kws['options'] = {'maxfev': 20}
-    emcee_steps = 20 if trial_run else 1000
+            minimizer_kws['max_nfev'] = 200
+            # 2. Reduce population size. Total evaluations are roughly (maxiter + 1) * popsize * N_params
+            minimizer_kws['popsize'] = 1 
+            # Optional: Turn off the final polish step which does extra evaluations
+            minimizer_kws['polish'] = False
+    emcee_steps = 10 if trial_run else 1000
     emcee_burn = 0 if trial_run else 200
 
     # 6. Perform the Fit
     if method in ['leastsq', 'differential_evolution']:
         # Initialize Tracker for leastsq
-        tracker = ProgressTracker(stored_params, threshold=0.5, checkpoint_file=checkpoint_path, save_interval=25)
+        tracker = ProgressTracker(stored_params, threshold=0.5, checkpoint_file=checkpoint_path, save_interval=25, method=method)
         res = lmfit.minimize(safe_res_func, #args=fit_args,
                                 method=method, nan_policy='propagate',
                                 iter_cb=tracker.callback,
                                 params=params,
+                                calc_covar=True,
                                 **minimizer_kws)
 
+    # elif method == 'emcee':
+    #     # --- EMCEE HDF5 BACKEND SETUP ---
+    #     backend_file = f"{output_dir}{medium_name}_emcee_chain.h5"
+    #     backend = emcee.backends.HDFBackend(backend_file)
+
+    #     # If a backend file exists, emcee will automatically append to it
+    #     if not trial_run and os.path.exists(backend_file):
+    #         print(f"🔄 Found emcee backend '{backend_file}'. Resuming walkers...")
+
+    #     res = lmfit.minimize(safe_res_func, #args=fit_args,
+    #                             method='emcee', nan_policy='propagate',
+    #                             burn=emcee_burn, steps=emcee_steps, thin=10,
+    #                             params=params, is_weighted=True, progress=True)#,
+    #                             #backend=backend) # Pass the backend to lmfit!
+    
     elif method == 'emcee':
-        # --- EMCEE HDF5 BACKEND SETUP ---
-        backend_file = f"{output_dir}{medium_name}_emcee_chain.h5"
-        backend = emcee.backends.HDFBackend(backend_file)
+        # --- THE FIX: Native emcee implementation for true resuming ---
+        print("Setting up native emcee sampler for reliable checkpointing...")
+        
+        # 1. Identify which parameters are actually varying
+        var_names = [name for name in params if params[name].vary]
+        ndim = len(var_names)
+        nwalkers = max(32, ndim * 4) # Standard emcee heuristic for walker count
 
-        # If a backend file exists, emcee will automatically append to it
-        if not trial_run and os.path.exists(backend_file):
-            print(f"🔄 Found emcee backend '{backend_file}'. Resuming walkers...")
+        # 2. Define the log-probability function natively
+        def log_prob(theta):
+            # Apply parameters and strictly enforce boundaries
+            for i, name in enumerate(var_names):
+                if theta[i] < params[name].min or theta[i] > params[name].max:
+                    return -np.inf # Hard boundary to prevent unphysical values
+                params[name].value = theta[i]
 
-        res = lmfit.minimize(safe_res_func, #args=fit_args,
-                                method='emcee', nan_policy='propagate',
-                                burn=emcee_burn, steps=emcee_steps, thin=10,
-                                params=params, is_weighted=True, progress=True)#,
-                                #backend=backend) # Pass the backend to lmfit!
+            # Calculate residuals
+            resid = safe_res_func(params)
+            
+            # If the residual array hit your safety penalty plateau, reject the step
+            if np.any(np.abs(resid) >= 1e99):
+                return -np.inf
+                
+            # Return log-likelihood: ln(p) ∝ -0.5 * Σ(resid^2)
+            return -0.5 * np.sum(resid**2)
+
+        # 3. Safely handle the HDF5 backend file path
+        backend_file = Path(output_dir) / f"{medium_name}_emcee_chain.h5"
+        backend = emcee.backends.HDFBackend(str(backend_file))
+
+        # 4. Check if we are resuming or starting fresh
+        if not trial_run and backend.iteration > 0:
+            print(f"🔄 Found existing backend. Resuming cleanly from iteration {backend.iteration}...")
+            initial_state = None # Emcee will automatically read the last walker positions from the file
+            steps_to_run = max(0, emcee_steps - backend.iteration)
+        else:
+            print("🚀 Starting fresh emcee run...")
+            backend.reset(nwalkers, ndim)
+            initial_theta = np.array([params[n].value for n in var_names])
+            # Initialize walkers in a tiny Gaussian ball around the best-fit/initial guess
+            initial_state = initial_theta + 1e-4 * np.random.randn(nwalkers, ndim)
+            steps_to_run = emcee_steps
+
+        # 5. Run the sampler
+        sampler = emcee.EnsembleSampler(nwalkers, ndim, log_prob, backend=backend)
+
+        if steps_to_run > 0:
+            for _ in tqdm(sampler.sample(initial_state, iterations=steps_to_run), 
+                          total=steps_to_run, desc="emcee sampling"):
+                pass # The backend handles saving state to disk automatically
+
+        
+        # Flatten the chain (discarding burn-in) and save as DataFrame
+        # Calculate autocorrelation time dynamically
+        try:
+            tau = sampler.get_autocorr_time()
+            burnin = int(2 * np.max(tau))
+            thin = int(0.5 * np.min(tau))
+            print(f"Convergence achieved! Max tau: {np.max(tau):.1f} steps.")
+            print(f"Dynamically setting discard={burnin} and thin={thin}.")
+        except emcee.autocorr.AutocorrError:
+            print("Warning: Chain is too short to accurately estimate tau. Using conservative estimates.")
+            # Fallback if the chain hasn't fully converged
+            tau = sampler.get_autocorr_time(tol=0)
+            burnin = int(2 * np.max(tau))
+            thin = 1  # Don't thin if we are starved for samples
+        full_chain = sampler.get_chain()
+        flat_samples = sampler.get_chain(discard=burnin, thin=thin, flat=True)
+        lnprob = sampler.get_log_prob(discard=burnin, thin=thin, flat=True)
+
+        # 2. Rebuild the Parameters object with MCMC stats
+        rebuilt_params = lmfit.Parameters()
+        for i, name in enumerate(var_names):
+            p = params[name]
+            mcmc_val = np.median(flat_samples[:, i])
+            mcmc_err = np.std(flat_samples[:, i])
+            rebuilt_params.add(name, value=mcmc_val, vary=p.vary, min=p.min, max=p.max)
+            rebuilt_params[name].stderr = mcmc_err
+
+        # 3. USE THE ACTUAL LMFIT OBJECT
+        # Pass all necessary attributes as kwargs
+        res = lmfit.MinimizerResult(
+            method='emcee',
+            params=rebuilt_params,
+            var_names=var_names,
+            chain=full_chain,
+            flatchain=pd.DataFrame(flat_samples, columns=var_names),
+            lnprob=lnprob,
+            ndata=len(dataNA),
+            nvarys=len(var_names),
+            nfev=sampler.iteration * nwalkers,
+            success=True,
+            errorbars=True
+        )
+
+        # 4. Optional: Manually calculate frequentist stats for the report
+        # These aren't standard for MCMC, but fit_report() likes them
+        best_resid = safe_res_func(rebuilt_params)
+        res.chisqr = np.sum(best_resid**2)
+        res.redchi = res.chisqr / (res.ndata - res.nvarys)
+
+        generate_publication_corner(flat_samples, var_names, output_dir, medium_name)
+        generate_trace_plot(sampler, var_names, output_dir, medium_name)
+    
+    
     else:
         raise ValueError("Method must be 'leastsq' or 'emcee'")
 
@@ -441,17 +675,55 @@ def run_fit(medium_name, method='leastsq', output_dir='.', trial_run=False, simu
     generate_latex_summary(res, medium_name, method, output_dir)
 
     return res
+
 if __name__ == "__main__":
     output_directory = "/home/manoram/Synchronised/PhDThesis/goodness_of_fit/"
     os.makedirs(output_directory, exist_ok=True)
 
-    target_medium = "Ar_SAE"
-    result = run_fit(target_medium, method='differential_evolution', output_dir=output_directory, trial_run=False, simultaneous=False, rel_bound=1.5)
-    result = run_fit(target_medium, method='leastsq', output_dir=output_directory, trial_run=False, simultaneous=False, rel_bound=1.0, given_params=result.params.valuesdict())
-    result = run_fit(target_medium, method='emcee', output_dir=output_directory, trial_run=False, simultaneous=False, rel_bound=0.5, given_params=result.params.valuesdict())
+    target_medium = "Diamond_TBmBJ"
+    # target_medium = "Si_TBmBJ"
+    simultaneous = False
+    trial_run = True
+    # result = run_fit(target_medium, method='leastsq', output_dir=output_directory, trial_run=trial_run, simultaneous=simultaneous, rel_bound=1.0, given_params=result.params.valuesdict(), is_crystal=True)
+    result = run_fit(target_medium, method='emcee', output_dir=output_directory, trial_run=trial_run, simultaneous=simultaneous, rel_bound=0.5, given_params=get_parameters(target_medium), is_crystal=True)
+    
+    # # target_medium = "He_Hacc5"
+    # # simultaneous=True # because we want to constrain the fit with the QS data as well, since the NA data is very sparse and does not constrain the parameters well on its own. The QS data will help to break degeneracies and provide more reliable parameter estimates, especially for parameters that are not well-constrained by the NA data alone.
+    # #result = run_fit(target_medium, method='differential_evolution', output_dir=output_directory, trial_run=False, simultaneous=simultaneous, rel_bound=40, is_crystal=True)
+    # result = run_fit(target_medium, method='differential_evolution', output_dir=output_directory, trial_run=trial_run, simultaneous=simultaneous, rel_bound=4, is_crystal=True)
+    # a4_value=result.params['a4'].value
+    # a4_stderr=result.params['a4'].stderr if result.params['a4'].stderr is not None else 0.0
+    # if result.covar is None:
+    #     print("diff_evolution failed at computing covar matrix. Using least_sq with optimized params to obtain covariance estimate")
+    #     result = run_fit(target_medium, method='leastsq', output_dir=output_directory, trial_run=trial_run, simultaneous=simultaneous, rel_bound=4, given_params=result.params.valuesdict(), is_crystal=True)
 
-    # # Helium hacc
-    # target_medium = "He_Hacc5"
-    # result = run_fit(target_medium, method='differential_evolution', output_dir=output_directory, trial_run=False, simultaneous=True, rel_bound=1.5)
-    # result = run_fit(target_medium, method='leastsq', output_dir=output_directory, trial_run=False, simultaneous=True, rel_bound=1.0, given_params=result.params.valuesdict())
-    # result = run_fit(target_medium, method='emcee', output_dir=output_directory, trial_run=False, simultaneous=True, rel_bound=0.5, given_params=result.params.valuesdict())
+    # if result.covar is not None:
+    #     if a4_value - a4_stderr < 0 and a4_value + a4_stderr > 0:
+    #         # check if there is high correlations with other parameters, if so print a warning about fixing a4 to zero
+    #         corr_matrix = result.covar / np.outer(np.sqrt(np.diag(result.covar)), np.sqrt(np.diag(result.covar)))
+    #         a4_index = result.var_names.index('a4')
+    #         high_corr = False
+    #         for i, name in enumerate(result.var_names):
+    #             if i != a4_index and abs(corr_matrix[a4_index, i]) > 0.9:
+    #                 high_corr = True
+    #                 print(f"⚠️  WARNING: 'a4' is highly correlated with '{name}' (Correlation Coefficient: {corr_matrix[a4_index, i]:.2f}). Fixing it to zero")
+    #         if not high_corr:
+    #             print(f"⚠️  WARNING: 'a4' is consistent with zero within its uncertainty. (Value: {a4_value:.4g}, StdErr: {a4_stderr:.4g}) Consider fixing 'a4' to zero and re-running the fit for more stable results. The correlations are not high so it might be just that the data does not constrain a4 well.")
+    #         else:
+    #             result.params['a4'].value = 0
+    #             result.params['a4'].vary = False
+    #             result = run_fit(target_medium, method='differential_evolution', output_dir=output_directory, trial_run=trial_run, simultaneous=simultaneous, rel_bound=4, given_params=result.params.valuesdict(), is_crystal=True)
+    #     # check correlations between a1 and a2, if they are highly correlated, print a warning about fixing a2 to closest integer within error bars, since a1 is more physically meaningful and a2 is more of a correction term that might be less constrained by the data
+    #     corr_matrix = result.covar / np.outer(np.sqrt(np.diag(result.covar)), np.sqrt(np.diag(result.covar)))
+    #     a1_index = result.var_names.index('a1')
+    #     a2_index = result.var_names.index('a2')
+    #     if abs(corr_matrix[a1_index, a2_index]) > 0.95:
+    #         a2_value = result.params['a2'].value
+    #         a2_stderr = result.params['a2'].stderr if result.params['a2'].stderr is not None else 0.0
+    #         closest_int = int(round(a2_value))
+    #         if abs(closest_int - a2_value) < a2_stderr:
+    #             print(f"⚠️  WARNING: 'a1' and 'a2' are highly correlated (Correlation Coefficient: {corr_matrix[a1_index, a2_index]:.2f}). Consider fixing 'a2' to {closest_int} for more stable results.")
+    #             result.params['a2'].value = closest_int
+    #             result.params['a2'].vary = False
+    #             result = run_fit(target_medium, method='differential_evolution', output_dir=output_directory, trial_run=False, simultaneous=simultaneous, rel_bound=4, given_params=result.params.valuesdict())
+

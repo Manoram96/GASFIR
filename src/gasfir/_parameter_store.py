@@ -9,6 +9,8 @@ from pathlib import Path
 from typing import Dict, Optional, Union, List
 import warnings
 
+from regex import E
+
 # Get the package's data directory
 _PACKAGE_DIR = Path(__file__).parent
 _PARAMS_FILE = _PACKAGE_DIR / 'data' / 'parameters.json'
@@ -103,44 +105,11 @@ _DEFAULT_PARAMETERS = {
     # a2:   3.07709554 +/- 0.19297934 (6.27%) (init = 3.062264)
     # a3:   1.34374361 +/- 1.27474573 (94.87%) (init = 1.541954)
     # a4:   0 (fixed)
-    "He_Hacc5": {
-        'E_g': 0.9035551276303314, 
-        'a0': 0.8632452715572241, 
-        'a1': 2.234336674454786, 
-        'a2': 3.077095538435184, 
-        'a3': 1.343743605658311, 
-        'a4': 0},
-    "SiO2_Ulmic": {
-        'E_g': 0.31836247077374047, 
-        'a0': 0.011028018518269626, 
-        'a1': 9.414469579794286, 
-        'a2': 1.1250564524638418, 
-        'a3': 4.93953791453194, 
-        'a4': -0.07957120274963803, 
-        'm_eff': 0.6999533525193815},
-    "Diamond_TBmBJ" : 
-    {'E_g': 0.2343243360236396, 
-     'a0': 40.51704288116306, 
-     'a1': 2.8952423825026163, 
-     'a2': 1.581709665503643, 
-     'a3': -1.1376716600135879, 
-     'a4': -0.18416992524788034, 
-     'm_eff': 0.13911842554526946},
-     "Ar_SAE": 
-    #  {
-    #     'E_g': 0.5791543250255408, 
-    #     'a0': 17.699142294871823, 
-    #     'a1': 4.896545473825615, 
-    #     'a2': 2.5, 
-    #     'a3': 2.737406641640818, 
-    #     'a4': 0}
-     {
-        'E_g': 0.5791543250255408, 
-        'a0': 27.50633690757376, 
-        'a1': 7.707740697527466, 
-        'a2': 1.5, 
-        'a3': 1.9511107404976613, 
-        'a4': 0}
+    "He_Hacc5": {'E_g': 0.9035551,  'a1': 2., 'a2': 3.26, 'a3': 0.38, 'a0': 0.82},
+    "SiO2_Ulmic":{'E_g': 0.346,  'a1': 1.6, 'm_eff': 0.235, 'a2': 1., 'a3': -6., 'a0_per_au3': 0.01835, 'lattice_constant_au': 1.},
+    "Diamond_TBmBJ" :  {'E_g': 0.235, 'a1': 14, 'm_eff': 0.115, 'a2': 1.7, 'a3': -3., 'a0_per_au3':0.35, 'lattice_constant_au': 6.74},
+    "Ar_SAE": {'E_g': 0.5791543, 'a1': 4., 'a2': 3.2, 'a3': 3.5, 'a0': 14.},
+    "Si_TBmBJ": {'E_g': 0.105,  'a1': 21, 'a4': 0, 'm_eff': 0.09, 'a2': 0.4, 'a3': 10., 'a0_per_au3': 16., 'lattice_constant_au': 10.21},
 
 
 }
@@ -267,8 +236,11 @@ def return_parameter_table():
         replaced_medium = medium.replace("_diabatic", "^\\mathrm{diabatic}").replace("_QS", "^\\mathrm{QS}").replace("_SAE", "^\\mathrm{SAE}").replace("_Ulmic", "^\\mathrm{Ulmic}").replace("_TBmBJ", "^\\mathrm{TBmBJ}")
         medium = medium.replace("_", "_\\mathrm{") + "}"
         medium = f"${medium}$"
-
-        table_str += f"    {medium} & {a0} & {a1} & {a2} & {a3} & {a4} & {E_g*27.21138} & {m_eff} \\\\\n"
+        if isinstance(E_g, (int, float)):
+            E_g_eV = E_g * 27.21138
+        else:            
+            E_g_eV = 'N/A'
+        table_str += f"    {medium} & {a0} & {a1} & {a2} & {a3} & {a4} & {E_g_eV} & {m_eff} \\\\\n"
     table_str += "    \\bottomrule\n"
     table_str += "    \\end{tabularx}"
     return table_str
