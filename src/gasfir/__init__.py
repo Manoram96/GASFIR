@@ -67,6 +67,8 @@ from ._parameter_store import (
     get_parameters,
 )
 
+from ._atomic_data import get_ionization_potential
+
 # ---------------------------------------------------------------------------
 # gasfir.fitting and gasfir.retrieval are intentionally NOT imported here.
 # Install gasfir[retrieval] and then:
@@ -96,4 +98,5 @@ __all__ = [
     "ret_gasfir_P_for_dataFrame",
     # parameters
     "get_parameters",
+    "get_ionization_potential",
 ]

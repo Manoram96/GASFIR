@@ -110,6 +110,7 @@ except ImportError:
 
 from .fitting import ret_residual_function
 from ._parameter_store import get_parameters
+from ._atomic_data import get_ionization_potential
 
 _log = logging.getLogger(__name__)
 
@@ -1780,21 +1781,35 @@ def retrieve(
         # Medium not in store. E_g must be provided — it sets the energy
         # scale and cannot be inferred from data alone.
         hints = config.initial_params or {}
-        if "E_g" not in hints:
+
+        # Try to auto-resolve E_g from the atomic database if medium_name
+        # looks like an element symbol or name (atoms/molecules only).
+        _auto_E_g: Optional[float] = None
+        if not config.is_crystal and "E_g" not in hints:
+            _auto_E_g = get_ionization_potential(config.medium_name)
+
+        if "E_g" not in hints and _auto_E_g is None:
             raise ValueError(
                 f"No stored parameters found for '{config.medium_name}'.\n"
-                "For a cold start, supply at minimum:\n"
+                "For a cold start, supply E_g (ionization potential in a.u.):\n"
                 f"  config.initial_params = {{'E_g': <value_in_au>}}\n"
-                "All other parameters are initialised from broad physical "
-                "defaults.  Increase config.cma_maxiter for a thorough search."
+                "For atoms/molecules the ionization potential can be looked up:\n"
+                "  from gasfir import get_ionization_potential\n"
+                "  E_g = get_ionization_potential('Ar')  # example\n"
+                "For crystals, E_g must always be provided explicitly.\n"
+                "All other parameters are initialised from broad physical defaults."
             )
-        E_g_init = hints["E_g"]
+
+        E_g_init = hints.get("E_g", _auto_E_g)
         stored, _explicit_bounds = _cold_start_params(E_g_init, config.is_crystal)
         stored.update(hints)   # user hints override defaults
         _cold_start = True
+        _src = "NIST atomic database" if _auto_E_g is not None else "user-supplied"
+        _E_g_eV = E_g_init * 27.21138383
         print(
             f"\n  ⚠  Cold start — no stored parameters for '{config.medium_name}'.\n"
-            f"     Physical defaults + E_g = {E_g_init:.4g} a.u.\n"
+            f"     E_g = {E_g_init:.4g} a.u.  ({_E_g_eV:.4g} eV, {_src})\n"
+            f"     Physical defaults used for all other parameters.\n"
             f"     Consider increasing cma_maxiter for a thorough global search.",
             flush=True,
         )
