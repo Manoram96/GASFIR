@@ -281,7 +281,7 @@ class RetrievalConfig:
     Defaults to a folder named after *medium_name* in the current directory."""
     initial_params: Optional[Dict[str, float]] = None
     fixed_params: Optional[List[str]] = None
-    relative_bound: float = 2.0
+    relative_bound: float = 5.0
     is_crystal: bool = False
     simultaneous: bool = False
     dt: float = 4.0
@@ -422,7 +422,7 @@ def load_result(path: Union[str, Path]) -> RetrievalResult:
 
 def setup_parameters(
     params_dict: Dict[str, float],
-    relative_bound: float = 2.0,
+    relative_bound: float = 5.0,
     fixed_params: Optional[List[str]] = None,
     is_crystal: bool = False,
 ) -> lmfit.Parameters:
@@ -474,6 +474,9 @@ def setup_parameters(
             val = 1e-6
             offset = 4.0
 
+        # Parameters that are physically positive-definite
+        _positive = {"E_g", "a0", "a1"}
+
         if name == "a4":
             if float(val) == 0.0:
                 params.add(name, value=val, vary=False)
@@ -483,11 +486,11 @@ def setup_parameters(
                 if is_crystal:
                     lb = max(-1.0, val - offset)
                 params.add(name, value=val, vary=True, min=lb, max=ub)
-        elif name in ("a0", "a1"):
+        elif name in _positive:
             params.add(
                 name, value=val, vary=True,
                 min=max(1e-8, val - offset),
-                max=min(1e3, val + offset),
+                max=val + offset,
             )
         else:
             params.add(name, value=val, vary=True, min=val - offset, max=val + offset)
@@ -665,11 +668,26 @@ def run_global_search(
     var_names = [n for n in params if params[n].vary]
     bounds = [(params[n].min, params[n].max) for n in var_names]
 
+    # Print parameter bounds table before search begins
+    print(f"\n  {'Parameter':12s} {'Initial':>14s} {'Lower':>14s} {'Upper':>14s}", flush=True)
+    print(f"  {'─'*12} {'─'*14} {'─'*14} {'─'*14}", flush=True)
+    for name in var_names:
+        p = params[name]
+        lo = f"{p.min:.4g}" if p.min is not None and not np.isinf(p.min) else "−∞"
+        hi = f"{p.max:.4g}" if p.max is not None and not np.isinf(p.max) else "+∞"
+        print(f"  {name:12s} {p.value:14.4g} {lo:>14s} {hi:>14s}", flush=True)
+    print(flush=True)
+
+    _ndata = [1]   # captured from first residual call
+
     def _scalar_objective(theta: npt.NDArray) -> float:
         p = params.copy()
         for name, val in zip(var_names, theta):
             p[name].value = val
-        return float(np.sum(residual_fn(p) ** 2))
+        resid = residual_fn(p)
+        if _ndata[0] == 1:
+            _ndata[0] = max(len(resid) - len(var_names), 1)
+        return float(np.sum(resid ** 2))
 
     if method == "differential_evolution":
         _log.info("Phase 1: Differential Evolution (workers=%d)", de_workers)
@@ -700,19 +718,80 @@ def run_global_search(
         # Scale sigma0 by the bounds width
         scaled_sigma = cma_sigma0 * np.mean([hi - lo for lo, hi in bounds])
         opts = cma.CMAOptions()
-        opts["bounds"] = [list(lo for lo, _ in bounds), list(hi for _, hi in bounds)]
-        opts["maxfevals"] = 100 if trial_run else cma_maxiter
-        opts["verbose"] = 1   # print progress every generation
-        opts["verb_log"] = 0  # disable log files
-        es = cma.CMAEvolutionStrategy(x0, scaled_sigma, opts)
-        es.optimize(_scalar_objective, callback=lambda es: print(
-            f"  CMA-ES gen {es.result.iterations:4d} | "
-            f"evals {es.result.evaluations:6d} | "
-            f"f_best = {es.result.fbest:.6g}",
+        opts["bounds"]            = [list(lo for lo, _ in bounds), list(hi for _, hi in bounds)]
+        opts["maxfevals"]         = 100 if trial_run else cma_maxiter
+        opts["verbose"]           = -9  # suppress CMA's own output; we print selectively
+        opts["verb_log"]          = 0   # disable log files
+        # ── disable all early-stopping criteria ──────────────────────────────
+        # CMA-ES has several heuristic stopping rules that fire long before
+        # maxfevals when the landscape is flat or the optimum has been found.
+        # We disable them all so that the run always reaches the requested
+        # budget — the user can then judge convergence from the f_best trace.
+        opts["tolx"]              = 0          # disable position-change tolerance
+        opts["tolfun"]            = 0          # disable function-value tolerance
+        opts["tolstagnation"]     = int(1e9)   # disable stagnation criterion
+        opts["tolconditioncov"]   = 1e30       # disable ill-conditioning stop
+        opts["tolflatfitness"]    = int(1e9)   # disable flat-fitness stop
+        opts["maxiter"]           = int(1e9)   # disable default generation cap
+        #   (default = 100 + 50*ndim/popsize ≈ 133 for ndim=6, fires before maxfevals)
+        # ─────────────────────────────────────────────────────────────────────
+        budget = 100 if trial_run else cma_maxiter
+        print(
+            f"\n  {'Gen':>5s}  {'Evals':>6s}  {'Budget':>7s}  {'red-χ² (best)':>15s}  {'Improvement':>12s}",
             flush=True,
-        ))
-        best_x = es.result.xbest
-        _log.info("CMA-ES finished: f=%g  evals=%d", es.result.fbest, es.result.evaluations)
+        )
+        print(f"  {'─'*5}  {'─'*6}  {'─'*7}  {'─'*15}  {'─'*12}", flush=True)
+
+        _last_rchi2    = [np.inf]
+        _print_every   = max(1, budget // 50)   # ~50 progress lines over the full run
+        _plateau_win   = max(20, budget // 100) # plateau window: 1% of budget, min 20 gens
+        _plateau_thr   = 0.005                  # stop if <0.5% improvement over the window
+        _history: List[float] = []
+
+        def _cma_callback(es: object) -> None:
+            chi2  = es.result.fbest
+            rchi2 = chi2 / _ndata[0]
+            gen   = es.result.iterations
+            ev    = es.result.evaluations
+            pct   = 100.0 * ev / budget
+
+            improved = rchi2 < _last_rchi2[0] * 0.99   # >1 % drop
+            if gen == 1 or gen % _print_every == 0 or improved:
+                delta = (
+                    f"↓{100*(1 - rchi2/_last_rchi2[0]):5.1f}%"
+                    if improved and _last_rchi2[0] < np.inf
+                    else "—"
+                )
+                print(
+                    f"  {gen:5d}  {ev:6d}  {pct:6.1f}%  {rchi2:15.4g}  {delta:>12s}",
+                    flush=True,
+                )
+                if improved:
+                    _last_rchi2[0] = rchi2
+
+            # ── plateau detection ──────────────────────────────────────────
+            _history.append(rchi2)
+            if len(_history) >= _plateau_win:
+                oldest = _history[-_plateau_win]
+                rel_improvement = (oldest - rchi2) / max(oldest, 1e-12)
+                if rel_improvement < _plateau_thr:
+                    print(
+                        f"\n  [CMA-ES] Plateau — red-χ² improved < {_plateau_thr*100:.1f}% "
+                        f"over {_plateau_win} gens. Stopping at {ev} evals "
+                        f"({pct:.1f}% of budget).",
+                        flush=True,
+                    )
+                    return False   # signals cma.optimize() to stop
+
+        es = cma.CMAEvolutionStrategy(x0, scaled_sigma, opts)
+        es.optimize(_scalar_objective, callback=_cma_callback)
+        best_x   = es.result.xbest
+        rchi2_final = es.result.fbest / _ndata[0]
+        print(
+            f"\n  CMA-ES finished — {es.result.evaluations} evals | "
+            f"best red-χ² = {rchi2_final:.4g}",
+            flush=True,
+        )
         for name, val in zip(var_names, best_x):
             params[name].value = val
         return params, es.result
