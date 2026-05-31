@@ -43,4 +43,5 @@ logs/
 .idea/
 .vscode/
 *.sublime-workspace
-*.sublime-project
+*.sublime-projectDiamond_TBmBJ/
+results/

@@ -42,6 +42,7 @@ retrieval = [
     "asteval>=1.0.6",       # lmfit dependency
     "uncertainties>=3.2.3", # lmfit dependency
     "emcee>=3.1.0",
+    "h5py>=3.0.0",          # emcee HDF5 chain backend
     "tqdm>=4.60.0",
     "corner>=2.2.0",
     "cma>=3.0.0",
