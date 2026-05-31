@@ -67,19 +67,27 @@ val["pulses"]   = ret_pulse_from_pandas_table(val)
 
 print(f"  Train: {len(train)} points   Val: {len(val)} points", flush=True)
 
+# ── clean stale chain ─────────────────────────────────────────────────────────
+# Delete any existing HDF5 chain so emcee starts from the CMA-ES/LS result
+# rather than resuming from a chain produced with different parameters.
+_chain_file = _REPO / "Diamond_TBmBJ" / "Diamond_TBmBJ_emcee_chain.h5"
+if _chain_file.exists():
+    _chain_file.unlink()
+    print(f"  Removed stale chain: {_chain_file}", flush=True)
+
 # ── initial parameters ────────────────────────────────────────────────────────
-# Use the previously converged best-fit values as the CMA-ES starting point.
-# The stored reference params (a1≈14, a0≈107) are rough guesses that live in
-# a completely different basin from the true minimum (a1≈70, a0≈1540).
-# CMA-ES doesn't need variable transformations, but it does need to start
-# near the correct basin.
+# The stored parameters are the MCMC medians from a previous run (confirmed by
+# the corner plot); they are the correct starting point for CMA-ES.
+ref = get_parameters("Diamond_TBmBJ")
+lat = ref["lattice_constant_au"]   # 6.74 a.u.
+
 initial_params = {
-    "E_g":   0.256,    # previously converged value
-    "m_eff": 0.111,    # previously converged value
-    "a0":    1540.7,   # previously converged value
-    "a1":    69.67,    # previously converged value
-    "a2":    0.248,    # previously converged value
-    "a3":   -2.838,    # previously converged value
+    "E_g":   ref["E_g"],              # 0.235 a.u.  (6.4 eV)
+    "m_eff": ref["m_eff"],            # 0.115
+    "a0":    ref["a0_per_au3"] * lat**3,  # 0.35 × 6.74³ ≈ 107
+    "a1":    ref["a1"],               # 14
+    "a2":    ref["a2"],               # 1.7
+    "a3":    ref["a3"],               # -3.0
 }
 
 # ── LaTeX labels ──────────────────────────────────────────────────────────────
