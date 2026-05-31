@@ -7,290 +7,325 @@
 [![Tests](https://gitlab.mpcdf.mpg.de/gaf/gasfir/badges/main/pipeline.svg)](https://gitlab.mpcdf.mpg.de/gaf/gasfir/-/pipelines)
 [![Coverage](https://gitlab.mpcdf.mpg.de/gaf/gasfir/badges/main/coverage.svg)](https://gitlab.mpcdf.mpg.de/gaf/gasfir/-/pipelines)
 
-A comprehensive Python package for calculating ionization rates and probabilities in atoms and molecules under strong laser fields. GASFIR implements three different methods:
+A Python package for calculating strong-field ionization rates and probabilities in atoms,
+molecules, and solids. GASFIR implements three methods:
 
-1. **GASFIR** (Gaussian Smoothed Field Ionization Rates)
-2. **Exact SFA** (Strong Field Approximation)
-3. **QS** (Quasi-Static)
+1. **GASFIR** — Gaussian Smoothed Field Ionization Rates (semi-analytic, fast)
+2. **Exact SFA** — Strong Field Approximation (numerical saddle-point)
+3. **QS** — Quasi-Static (tunnel-ionization limit)
 
-## Features
+All internal quantities are in **atomic units** unless stated otherwise.
 
-- **Multiple Ionization Methods**: Support for GASFIR, exact SFA, and quasi-static calculations
-- **Flexible Laser Field Modeling**: Create single or multiple laser pulses with various parameters
-- **Pre-built Parameter Sets**: Ready-to-use parameters for common atoms and molecules
-- **High Performance**: Optimized with Numba for fast calculations
-- **Comprehensive Documentation**: Detailed API documentation and examples
-- **Extensive Testing**: Thorough test suite with high coverage
-- **CI/CD Pipeline**: Automated testing, building, and publishing to PyPI
+---
 
-## Quick Start
+## Installation
 
-### Installation
+### From PyPI
 
 ```bash
 pip install gasfir
 ```
 
-For development installation with all optional dependencies:
+### With dev and docs extras
 
 ```bash
 pip install gasfir[dev,docs]
 ```
 
-### Basic Usage
+### Conda environment (recommended for development)
+
+```bash
+# Create and activate the environment
+conda env create -f environment.yml
+conda activate gasfir
+
+# Install in editable mode with all extras
+pip install -e ".[dev,docs]"
+```
+
+To recreate `environment.yml` after changing dependencies:
+
+```bash
+conda env export -n gasfir --no-builds | grep -v "^prefix:" > environment.yml
+```
+
+---
+
+## Quick Start
+
+### Ionization probability
 
 ```python
 from gasfir import create_pulse, get_parameters, get_diabatic_ionization_probability
 
-# Create a laser pulse (FWHM specified in optical cycles)
-laser = create_pulse(800, 1e14, 0, 30)  # 800nm, 1e14 W/cm2, CEP=0, 30 optical cycles
+# create_pulse(wavelength_nm, intensity_Wcm2, CEP_rad, duration_optical_cycles)
+laser = create_pulse(800, 1e14, 0, 6)
 
-# Get parameters for hydrogen
 params = get_parameters("Hydrogen_SFA")
-
-# Calculate ionization probability
-prob = get_diabatic_ionization_probability(laser_field=laser, param_dict=params)
-print(f"Ionization probability: {prob:.6f}")
+prob = get_diabatic_ionization_probability(pulse=laser, param_dict=params)
+print(f"P = {prob:.4e}")
 ```
 
-### Multiple Laser Pulses
+### Time-resolved ionization rate
 
 ```python
-from gasfir import create_pulse, get_parameters, get_diabatic_ionization_probability
-
-# Create multiple laser pulses
-laser1 = create_pulse(800, 1e14, 0, 30)      # Main pulse
-laser2 = create_pulse(400, 5e13, np.pi/2, 20) # Second harmonic
-
-# Calculate ionization probability for each pulse
-params = get_parameters("Hydrogen_SFA")
-prob1 = get_diabatic_ionization_probability(laser_field=laser1, param_dict=params)
-prob2 = get_diabatic_ionization_probability(laser_field=laser2, param_dict=params)
-print(f"Main pulse ionization probability: {prob1:.6f}")
-print(f"Second harmonic ionization probability: {prob2:.6f}")
-```
-
-### Creating CosNPulse Directly
-
-```python
-from gasfir import CosNPulse, fwhmOC_to_fwhmAU, get_parameters, get_diabatic_ionization_probability
-
-# Convert optical cycles to atomic units for CosNPulse constructor
-fwhm_oc = 30  # optical cycles
-fwhm_au = fwhmOC_to_fwhmAU(fwhm_oc, 800)  # Convert to atomic units
-
-# Create CosNPulse directly (requires FWHM in atomic units)
-laser = CosNPulse(800, 1e14, 0, fwhm_au, N=8)
-
-# Calculate ionization probability
-params = get_parameters("Hydrogen_SFA")
-prob = get_diabatic_ionization_probability(laser_field=laser, param_dict=params)
-print(f"Ionization probability: {prob:.6f}")
-```
-
-### Rate Calculations
-
-```python
-from gasfir import create_pulse, get_parameters, get_diabatic_ionization_rate
-
-# Create laser pulse
-laser = create_pulse(800, 1e14, 0, 30)
-params = get_parameters("Hydrogen_SFA")
-
-# Calculate ionization rate over time
-t_grid = laser.get_tGrid_dt(dt=0.1)
-rates = get_diabatic_ionization_rate(t_grid=t_grid, laser_field=laser, param_dict=params)
-
-# Plot the results
+from gasfir import get_diabatic_ionization_rate
 import matplotlib.pyplot as plt
-plt.plot(t_grid, rates)
-plt.xlabel('Time (a.u.)')
-plt.ylabel('Ionization Rate (a.u.)')
-plt.title('Ionization Rate vs Time')
+
+t = laser.get_tgrid(dt=0.25)   # time grid in atomic units
+rates = get_diabatic_ionization_rate(t_grid=t, pulse=laser, param_dict=params)
+
+plt.semilogy(t, rates)
+plt.xlabel("Time (a.u.)")
+plt.ylabel("Ionization rate (a.u.)")
+plt.tight_layout()
 plt.show()
 ```
 
-## Documentation
+### Available parameter sets
 
-Comprehensive documentation is available at [https://gasfir.readthedocs.io](https://gasfir.readthedocs.io).
+```python
+from gasfir import get_parameters
 
-The documentation includes:
-- **Installation Guide**: Detailed installation instructions and troubleshooting
-- **User Guide**: Step-by-step tutorials and examples
-- **API Reference**: Complete API documentation with examples
-- **Development Guide**: Contributing guidelines and development setup
+print(get_parameters())           # list all names
+params = get_parameters("He_Hacc5_QS")
+```
+
+---
+
+## Unit Conversions — `AtomicUnits`
+
+`AtomicUnits` provides named two-way conversions so you never have to reason about
+which direction to multiply or divide.
+
+```python
+from gasfir import AtomicUnits
+
+# Length
+AtomicUnits.nm_to_au(800)          # 800 nm → a.u.
+AtomicUnits.au_to_nm(1.0)          # Bohr radius in nm (≈ 0.0529)
+AtomicUnits.angstrom_to_au(0.529)
+AtomicUnits.m_to_au(5.29e-11)
+
+# Time
+AtomicUnits.fs_to_au(2.42)         # 2.42 fs → a.u.
+AtomicUnits.au_to_fs(100)          # 100 a.u. → fs
+
+# Energy
+AtomicUnits.eV_to_au(13.6)         # hydrogen IP in a.u. (≈ 0.5)
+AtomicUnits.au_to_eV(0.5)          # ≈ 13.6 eV
+
+# Electric field
+AtomicUnits.Vm_to_au(5.14e11)      # ≈ 1 a.u. of field
+AtomicUnits.VA_to_au(51.4)         # same in V/Å
+
+# Laser wavelength ↔ angular frequency
+AtomicUnits.wavelength_nm_to_omega_au(800)     # ≈ 0.0570 a.u.
+AtomicUnits.omega_au_to_wavelength_nm(0.0570)  # ≈ 800 nm
+
+# Photon energy ↔ angular frequency (ħ = 1 in a.u.)
+AtomicUnits.photon_energy_eV_to_omega_au(1.55)
+AtomicUnits.omega_au_to_photon_energy_eV(0.057)
+
+# Laser intensity ↔ field amplitude
+AtomicUnits.intensity_Wcm2_to_field_au(1e14)   # E₀ in a.u. (≈ 0.0534)
+AtomicUnits.field_au_to_intensity_Wcm2(0.0534) # back to W/cm²
+AtomicUnits.intensity_Wcm2_to_au(1e14)         # intensity in a.u. (≠ field amplitude)
+```
+
+> **Note** `intensity_Wcm2_to_au` returns *intensity* in atomic units
+> (`I × factor`, dimensionally I in a.u.).
+> `intensity_Wcm2_to_field_au` returns the *electric field amplitude*
+> (`√(I × factor)`), which is ~18× larger and what you usually need.
+
+---
+
+## Keldysh Parameter
+
+The Keldysh parameter γ = ω√(2Iₚ) / E₀ separates the tunnel (γ ≪ 1) and
+multiphoton (γ ≫ 1) ionization regimes.
+
+### Compute γ for a given pulse
+
+```python
+laser = create_pulse(800, 1e14, 0, 6)
+gamma = laser.get_keldysh_parameter(Ip_au=0.5)   # hydrogen
+print(f"γ = {gamma:.3f}")  # ≈ 1.07 → near the tunnel/multiphoton border
+```
+
+### Design a pulse for a target γ
+
+```python
+from gasfir import AtomicUnits
+
+Ip = 0.5   # hydrogen (a.u.)
+
+# 10-photon resonance wavelength (ω = Ip/10)
+wl = AtomicUnits.omega_au_to_wavelength_nm(Ip / 10)   # ≈ 911 nm
+
+# Intensities for the three main regimes
+I_multi  = AtomicUnits.intensity_for_keldysh(4.0,  wl, Ip)  # γ=4, multiphoton
+I_border = AtomicUnits.intensity_for_keldysh(1.0,  wl, Ip)  # γ=1, border
+I_tunnel = AtomicUnits.intensity_for_keldysh(0.25, wl, Ip)  # γ=0.25, deep tunnel
+
+print(f"γ=4   →  I = {I_multi:.2e} W/cm²")
+print(f"γ=1   →  I = {I_border:.2e} W/cm²")
+print(f"γ=0.25→  I = {I_tunnel:.2e} W/cm²")
+```
+
+### Find the wavelength for a target γ at fixed intensity
+
+```python
+wl = AtomicUnits.wavelength_for_keldysh(gamma=1.0, intensity_Wcm2=1e14, Ip_au=0.5)
+print(f"λ for γ=1 at 1e14 W/cm²: {wl:.0f} nm")   # ≈ 749 nm
+```
+
+---
+
+## Batch Fitting
+
+Pre-compute the heavy pulse integrals once and fit rapidly:
+
+```python
+import lmfit
+import pandas as pd
+from gasfir import create_pulse, ret_residual_function
+
+data = pd.DataFrame({
+    "pulses": [create_pulse(800, I, 0, 6) for I in intensities],
+    "Y":      measured_probabilities,
+})
+
+residual = ret_residual_function(data, uncertainty_Nadiabatic=0.05)
+
+p = lmfit.Parameters()
+p.add("E_g", value=0.5, vary=False)
+p.add("a0",  value=5.0, min=0.01)
+p.add("a1",  value=3.5, min=0.1)
+p.add("a2",  value=2.0, min=0.0)
+p.add("a3",  value=1.0)
+p.add("a4",  value=0.0, vary=False)
+
+result = lmfit.minimize(residual, p, method="least_squares")
+lmfit.report_fit(result)
+```
+
+---
 
 ## Development
 
-### Setting Up Development Environment
-
-1. Clone the repository:
-   ```bash
-   git clone https://gitlab.mpcdf.mpg.de/gaf/gasfir.git
-   cd gasfir
-   ```
-
-2. Install in development mode:
-   ```bash
-   pip install -e ".[dev,docs]"
-   ```
-
-3. Run tests:
-   ```bash
-   pytest tests/ -v
-   ```
-
-### Running Tests
+### Environment setup
 
 ```bash
-# Run all tests
-pytest tests/
-
-# Run with coverage
-pytest tests/ --cov=src/gasfir --cov-report=html
-
-# Run specific test file
-pytest tests/test_gasfir.py
-
-# Run performance tests
-pytest tests/test_integration.py::TestPerformanceIntegration
+git clone https://gitlab.mpcdf.mpg.de/gaf/gasfir.git
+cd gasfir
+conda env create -f environment.yml
+conda activate gasfir
+pip install -e ".[dev,docs]"
 ```
 
-### Code Quality
+### Running tests
 
 ```bash
-# Format code
-black src/ tests/
-
-# Sort imports
-isort src/ tests/
-
-# Lint code
-flake8 src/ tests/
-
-# Type checking
-mypy src/
+pytest tests/                                            # all tests
+pytest tests/ --cov=src/gasfir --cov-report=html        # with coverage
+pytest tests/test_gasfir.py -v                          # one file, verbose
+pytest tests/test_integration.py::TestPerformanceIntegration  # performance only
 ```
 
-### Building Documentation
+Test pulses use physically motivated parameters defined in `tests/physics.py`
+(hydrogen Ip = 0.5 a.u., 10-photon wavelength ≈ 911 nm, intensities at
+γ = 0.25 / 1.0 / 4.0, 1 optical cycle).
+
+### Code quality
 
 ```bash
-cd docs
-make html
-make livehtml  # For live reload during development
+black src/ tests/         # format
+isort src/ tests/         # sort imports
+flake8 src/ tests/        # lint
+mypy src/                 # type-check
 ```
 
-## CI/CD Pipeline
+### Building documentation
 
-This project uses GitLab CI/CD for automated testing, building, and publishing:
+```bash
+cd docs && make html
+cd docs && make livehtml   # live reload
+```
 
-### Pipeline Stages
+---
 
-1. **Test**: Runs linting, type checking, and tests on multiple Python versions
-2. **Build**: Creates distribution packages and builds documentation
-3. **Publish**: Publishes to PyPI (production) or TestPyPI (release candidates)
+## Versioning and Releases
 
-### Automated Tasks
+The version is defined **only** in `pyproject.toml`; `__init__.__version__`
+reads it at runtime via `importlib.metadata`.
 
-- **Testing**: Runs on all branches and merge requests
-- **Security Scanning**: Checks for vulnerabilities in dependencies
-- **Performance Testing**: Validates calculation performance
-- **Documentation Building**: Auto-generates and builds documentation
-- **Package Publishing**: Automatically publishes to TestPyPI for development, PyPI for stable releases
+### Tagging a release
 
-### Release Process
+```bash
+# 1. Bump version in pyproject.toml
+# 2. Update CHANGELOG.md
+# 3. Commit: git commit -m "chore: release vX.Y.Z"
+# 4. Tag and push:
+git tag vX.Y.Z
+git push origin vX.Y.Z
+```
 
-1. Create a new version tag:
-   ```bash
-   python scripts/release.py patch  # or minor, major
-   ```
+### CI/CD pipeline (GitLab)
 
-2. The CI/CD pipeline will automatically:
-   - Run all tests
-   - Build the package
-   - Publish to TestPyPI (for development and testing)
-   - Update documentation
+| Trigger | Stage | Action |
+|---|---|---|
+| Every branch / MR | test | lint, type-check, pytest (Python 3.8–3.12) |
+| `main` push | build | wheel + sdist, Sphinx docs |
+| `main` push | publish | **TestPyPI** (automatic) |
+| `vX.Y.Z-alpha/beta/rc` tag | publish | **TestPyPI** (automatic) |
+| `vX.Y.Z` stable tag | publish | **PyPI** (manual approval) |
 
-3. For production releases:
-   - Manual approval required for PyPI publishing
-   - Only stable releases (no alpha/beta/rc) are published to PyPI
-   - TestPyPI is used for all development and pre-release versions
+Install from TestPyPI to verify before the production release:
 
-### Publishing Strategy
+```bash
+pip install --index-url https://test.pypi.org/simple/ \
+            --extra-index-url https://pypi.org/simple/ \
+            gasfir==X.Y.Z
+```
 
-- **TestPyPI**: Used for all development, testing, and pre-release versions
-  - Automatic publishing on every commit to main branch
-  - Automatic publishing for alpha, beta, and release candidate tags
-  - Great for testing and development feedback
-
-- **PyPI (Production)**: Used only for stable releases
-  - Manual approval required
-  - Only for tags matching `vX.Y.Z` (no alpha/beta/rc)
-  - Reserved for significant, stable releases
+---
 
 ## Contributing
 
-We welcome contributions! Please see our [Contributing Guide](docs/development/contributing.rst) for details.
+1. Fork and create a branch: `git checkout -b feature/my-feature`
+2. Follow the code style (Black + isort + flake8 + mypy, Google-style docstrings)
+3. Add tests; all new public functions need type annotations and a docstring
+4. Open a merge request against `main`
 
-### Development Workflow
+Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/):
+`feat:`, `fix:`, `docs:`, `refactor:`, `test:`, `chore:`
 
-1. Fork the repository
-2. Create a feature branch: `git checkout -b feature/your-feature`
-3. Make your changes
-4. Add tests for new functionality
-5. Run the test suite: `pytest tests/`
-6. Commit your changes: `git commit -m "feat: add new feature"`
-7. Push to your fork: `git push origin feature/your-feature`
-8. Create a merge request
-
-### Code Style
-
-We use:
-- **Black** for code formatting
-- **isort** for import sorting
-- **flake8** for linting
-- **mypy** for type checking
-
-### Commit Messages
-
-We follow the [Conventional Commits](https://www.conventionalcommits.org/) specification:
-
-- `feat:` for new features
-- `fix:` for bug fixes
-- `docs:` for documentation changes
-- `style:` for formatting changes
-- `refactor:` for code refactoring
-- `test:` for adding tests
-- `chore:` for maintenance tasks
+---
 
 ## License
 
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
+MIT — see [LICENSE](LICENSE).
 
 ## Citation
 
-If you use GASFIR in your research, please cite:
-
 ```bibtex
 @software{gasfir2024,
-  title={GASFIR: General Approximator for Strong Field Ionization Rates},
-  author={Agarwal, Manoram},
-  year={2024},
-  url={https://gitlab.mpcdf.mpg.de/gaf/gasfir}
+  title  = {GASFIR: General Approximator for Strong Field Ionization Rates},
+  author = {Agarwal, Manoram},
+  year   = {2024},
+  url    = {https://gitlab.mpcdf.mpg.de/gaf/gasfir}
 }
 ```
 
 ## Support
 
-- **Documentation**: [https://gasfir.readthedocs.io](https://gasfir.readthedocs.io)
-- **Issues**: [GitLab Issues](https://gitlab.mpcdf.mpg.de/gaf/gasfir/issues)
-- **Email**: manoram.agarwal@mpq.mpg.de
+- Documentation: <https://gasfir.readthedocs.io>
+- Issues: <https://gitlab.mpcdf.mpg.de/gaf/gasfir/issues>
+- Email: manoram.agarwal@mpq.mpg.de
 
 ## Acknowledgments
 
-This work was supported by the Max Planck Institute for Quantum Optics (MPQ).
+Developed at the Max Planck Institute for Quantum Optics (MPQ).
 
-## Changelog
-
-See [CHANGELOG.md](CHANGELOG.md) for a detailed list of changes.
-
+See [CHANGELOG.md](CHANGELOG.md) for a full history of changes.
