@@ -96,3 +96,6 @@ minversion = "7.0"
 addopts = "-ra -q"
 testpaths = ["tests"]
 pythonpath = ["tests"]
+markers = [
+    "slow: tests that run the full fitting pipeline (deselect with -m 'not slow')",
+]
