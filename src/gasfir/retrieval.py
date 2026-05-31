@@ -84,6 +84,22 @@ except ImportError:
     _HAS_EMCEE = False
 
 try:
+    import matplotlib as mpl
+    import matplotlib.pyplot as plt
+    _HAS_MPL = True
+except ImportError:
+    mpl = None  # type: ignore[assignment]
+    plt = None  # type: ignore[assignment]
+    _HAS_MPL = False
+
+try:
+    import corner as _corner_lib
+    _HAS_CORNER = True
+except ImportError:
+    _corner_lib = None  # type: ignore[assignment]
+    _HAS_CORNER = False
+
+try:
     from tqdm.auto import tqdm
     _HAS_TQDM = True
 except ImportError:
@@ -286,6 +302,14 @@ class RetrievalConfig:
     emcee_max_autocorr_loops: int = 5
     emcee_pool: Optional[object] = field(default=None, repr=False)
     trial_run: bool = False
+    # --- reporting ---
+    latex_mapping: Optional[Dict[str, str]] = field(default=None, repr=False)
+    """LaTeX label overrides for parameter names used in plots and .tex output.
+
+    Example::
+
+        {"E_g": r"$E_g$ [a.u.]", "m_eff": r"$m_{\\mathrm{eff}}$"}
+    """
 
 
 # ---------------------------------------------------------------------------
@@ -326,6 +350,8 @@ class RetrievalResult:
     de_result: object = field(default=None, repr=False)
     ls_result: object = field(default=None, repr=False)
     method: str = "emcee"
+    chain_path: Optional[Path] = field(default=None, repr=False)
+    """Path to the HDF5 emcee chain file, if one was written."""
 
 
 # ---------------------------------------------------------------------------
@@ -950,6 +976,470 @@ def compute_validation_metrics(
 
 
 # ---------------------------------------------------------------------------
+# Visualisation & reporting
+# ---------------------------------------------------------------------------
+
+def _latex_label(name: str, latex_mapping: Dict[str, str]) -> str:
+    """Return the LaTeX label for a parameter, falling back to auto-escaped name."""
+    escaped = name.replace("_", r"\_")
+    return latex_mapping.get(name, f"${escaped}$")
+
+
+def generate_publication_corner(
+    flat_samples: npt.NDArray[np.float64],
+    var_names: List[str],
+    output_dir: Union[str, Path],
+    medium_name: str,
+    truths: Optional[List[float]] = None,
+    latex_mapping: Optional[Dict[str, str]] = None,
+    constants: Optional[Dict[str, float]] = None,
+) -> Optional[Path]:
+    """Save a publication-quality corner plot as a PDF.
+
+    The corner plot shows 1-D marginal distributions on the diagonal and
+    2-D contour projections off-diagonal.  When *truths* are provided, two
+    inset tables are added: one with adopted parameter values and one with
+    the correlation matrix.
+
+    Args:
+        flat_samples: Flattened MCMC chain, shape ``(n_samples, ndim)``.
+        var_names: Ordered parameter names matching the chain columns.
+        output_dir: Directory where the PDF is saved.
+        medium_name: Used as the file-name stem.
+        truths: Best-fit / snapped values to mark on the plot (one per param).
+        latex_mapping: ``{name: latex_string}`` overrides for axis labels.
+        constants: Fixed parameter values to list in the adopted-values table.
+
+    Returns:
+        Path to the saved PDF, or ``None`` if matplotlib / corner are absent.
+    """
+    if not _HAS_MPL or not _HAS_CORNER:
+        _log.warning("corner / matplotlib not installed — skipping corner plot.")
+        return None
+
+    if latex_mapping is None:
+        latex_mapping = {}
+    if constants is None:
+        constants = {}
+
+    display_labels = [_latex_label(n, latex_mapping) for n in var_names]
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    with mpl.rc_context({"font.size": 14, "font.family": "serif"}):
+        fig = _corner_lib.corner(
+            flat_samples,
+            labels=display_labels,
+            quantiles=[0.16, 0.5, 0.84],
+            show_titles=True,
+            truths=truths,
+            truth_color="firebrick",
+            title_kwargs={"fontsize": 14},
+            label_kwargs={"fontsize": 16},
+            levels=(1 - np.exp(-0.5), 1 - np.exp(-2), 1 - np.exp(-4.5)),
+            plot_datapoints=False,
+            fill_contours=True,
+            smooth=1.0,
+            color="#005b96",
+        )
+
+        if truths is not None:
+            # Inset table 1: adopted values + fixed constants
+            ax_params = fig.add_axes([0.60, 0.75, 0.35, 0.25])
+            ax_params.axis("off")
+            table_data = [["Parameter", "Adopted Value"]]
+            for i, name in enumerate(var_names):
+                table_data.append([display_labels[i], f"{truths[i]:.4g}"])
+            for c_name, c_val in constants.items():
+                table_data.append([_latex_label(c_name, latex_mapping), f"{c_val:.4g} (Fixed)"])
+            tbl = ax_params.table(cellText=table_data, loc="center", cellLoc="center", edges="horizontal")
+            tbl.auto_set_font_size(False)
+            tbl.set_fontsize(14)
+            tbl.scale(1, 1.8)
+            num_fitted = len(var_names)
+            for (row, col), cell in tbl.get_celld().items():
+                if row == 0:
+                    cell.get_text().set_weight("bold")
+                    if col == 1:
+                        cell.get_text().set_color("firebrick")
+                elif 1 <= row <= num_fitted and col == 1:
+                    cell.get_text().set_color("firebrick")
+                    cell.get_text().set_weight("bold")
+
+            # Inset table 2: correlation matrix
+            ax_corr = fig.add_axes([0.53, 0.6, 0.42, 0.15])
+            ax_corr.axis("off")
+            ax_corr.set_title("Correlation Matrix", fontsize=14, fontweight="bold", pad=10)
+            corr = np.corrcoef(flat_samples, rowvar=False)
+            corr_data = [[""] + display_labels]
+            for i in range(len(var_names)):
+                row_data = [display_labels[i]]
+                for j in range(len(var_names)):
+                    row_data.append("1" if i == j else f"{corr[i, j]:.2g}")
+                corr_data.append(row_data)
+            tbl_c = ax_corr.table(cellText=corr_data, loc="center", cellLoc="center", edges="open")
+            tbl_c.auto_set_font_size(False)
+            tbl_c.set_fontsize(12)
+            tbl_c.scale(1, 1.8)
+            for (r, c), cell in tbl_c.get_celld().items():
+                if r == 0 and c == 0:
+                    cell.visible_edges = "BR"
+                elif r == 0:
+                    cell.visible_edges = "B"
+                elif c == 0:
+                    cell.visible_edges = "R"
+                else:
+                    cell.visible_edges = ""
+                cell.set_linewidth(1.5)
+                if r == 0 or c == 0:
+                    cell.get_text().set_weight("bold")
+                if r > 0 and c > 0 and r == c:
+                    cell.get_text().set_weight("bold")
+
+        out_path = output_dir / f"{medium_name}_publication_corner.pdf"
+        fig.savefig(out_path, dpi=300, bbox_inches="tight")
+        plt.close(fig)
+    print(f"  📊 Corner plot saved to: {out_path}", flush=True)
+    return out_path
+
+
+def generate_trace_plot(
+    chain_path: Union[str, Path],
+    var_names: List[str],
+    output_dir: Union[str, Path],
+    medium_name: str,
+    latex_mapping: Optional[Dict[str, str]] = None,
+    discard: int = 0,
+) -> Optional[Path]:
+    """Save a trace plot (walker trajectories) as a PDF.
+
+    Loads the chain from an HDF5 backend file so no live sampler object is
+    required — the plot can be regenerated from persisted runs.
+
+    Args:
+        chain_path: Path to the ``*.h5`` emcee HDF5 backend file.
+        var_names: Parameter names in chain column order.
+        output_dir: Directory where the PDF is saved.
+        medium_name: Used as the file-name stem.
+        latex_mapping: ``{name: latex_string}`` label overrides.
+        discard: Number of initial steps to discard from the trace.
+
+    Returns:
+        Path to the saved PDF, or ``None`` if matplotlib or emcee absent.
+    """
+    if not _HAS_MPL or not _HAS_EMCEE:
+        _log.warning("matplotlib / emcee not installed — skipping trace plot.")
+        return None
+
+    chain_path = Path(chain_path)
+    if not chain_path.exists():
+        _log.warning("Chain file not found: %s — skipping trace plot.", chain_path)
+        return None
+
+    if latex_mapping is None:
+        latex_mapping = {}
+
+    backend = emcee.backends.HDFBackend(str(chain_path), read_only=True)
+    samples = backend.get_chain(discard=discard)   # shape: (steps, walkers, ndim)
+    ndim = len(var_names)
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    with mpl.rc_context({"font.size": 12, "font.family": "serif"}):
+        fig, axes = plt.subplots(ndim, figsize=(10, 2 * ndim), sharex=True)
+        if ndim == 1:
+            axes = [axes]
+        for i in range(ndim):
+            ax = axes[i]
+            ax.plot(samples[:, :, i], "k", alpha=0.3)
+            ax.set_xlim(0, len(samples))
+            ax.set_ylabel(_latex_label(var_names[i], latex_mapping), fontsize=14)
+            ax.yaxis.set_label_coords(-0.1, 0.5)
+        axes[-1].set_xlabel("Step Number", fontsize=14)
+        fig.tight_layout()
+        out_path = output_dir / f"{medium_name}_trace.pdf"
+        fig.savefig(out_path, dpi=300, bbox_inches="tight")
+        plt.close(fig)
+    print(f"  📈 Trace plot saved to: {out_path}", flush=True)
+    return out_path
+
+
+def generate_latex_summary(
+    result: RetrievalResult,
+    output_dir: Union[str, Path],
+    latex_mapping: Optional[Dict[str, str]] = None,
+) -> Path:
+    """Write a self-contained LaTeX section summarising the fit.
+
+    Produces a ``.tex`` file with:
+
+    * Parameter table (initial value, best fit, ±stderr).
+    * Out-of-sample validation table (if ``result.val_stats`` is populated).
+    * Correlation matrix (if ``result.covar`` is available).
+    * ``\\includegraphics`` link to the corner plot.
+
+    Args:
+        result: :class:`RetrievalResult` from :func:`retrieve`.
+        output_dir: Directory where the ``.tex`` file is saved.
+        latex_mapping: ``{name: latex_string}`` label overrides.
+
+    Returns:
+        Path to the written ``.tex`` file.
+    """
+    if latex_mapping is None:
+        latex_mapping = {}
+
+    medium_name = result.method.split("+")[0] if result.method else "fit"
+    # Use the output_dir stem as medium name for file/label purposes
+    output_dir = Path(output_dir)
+    stem = output_dir.name
+    clean = stem.replace("_", r"\_")
+
+    latex_str = f"\\section*{{Fit Summary for {clean}}}\n\n"
+
+    # --- 1. Parameter table ---
+    latex_str += "\\subsection*{Parameters and Uncertainties}\n"
+    latex_str += "\\begin{table}[htbp]\n\\centering\n"
+    latex_str += "\\begin{tabular}{l c c c}\n\\toprule\n"
+    latex_str += "Parameter & Initial Value & Best Fit & Uncertainty ($\\pm$) \\\\\n\\midrule\n"
+    for name, param in result.params.items():
+        label = _latex_label(name, latex_mapping)
+        if not param.vary:
+            init = f"{param.init_value:.4g}" if param.init_value is not None else "---"
+            latex_str += f"{label} & {init} & {param.value:.4g} & (Fixed) \\\\\n"
+        else:
+            err = param.stderr if param.stderr is not None else float("nan")
+            init = f"{param.init_value:.4g}" if param.init_value is not None else "---"
+            latex_str += f"{label} & {init} & {param.value:.4g} & {err:.4g} \\\\\n"
+    latex_str += "\\bottomrule\n\\end{tabular}\n"
+    latex_str += f"\\caption{{Best fit parameters for {clean}.}}\n"
+    latex_str += f"\\label{{tab:params_{stem}}}\n\\end{{table}}\n\n"
+
+    # --- 2. Validation table (once, not duplicated) ---
+    if result.val_stats:
+        latex_str += "\\subsection*{Out-of-Sample Validation}\n"
+        latex_str += "\\begin{table}[htbp]\n\\centering\n"
+        latex_str += "\\begin{tabular}{l c c c c}\n\\toprule\n"
+        latex_str += "Data Subset & $N$ & Reduced $\\chi^2$ & RMSE & Avg.\\,Error \\\\\n\\midrule\n"
+        train_avg_err = np.sqrt(max(result.redchi, 0)) * 5.0
+        latex_str += (
+            f"Training (baseline) & {result.ndata} & {result.redchi:.3f} & --- & "
+            f"{train_avg_err:.1f}\\% \\\\\n\\midrule\n"
+        )
+        for subset_name, stats in result.val_stats.items():
+            cs = subset_name.replace("_", r"\_")
+            val_err = np.sqrt(max(stats["redchi"], 0)) * 5.0
+            latex_str += (
+                f"{cs} & {stats['N']} & {stats['redchi']:.3f} & "
+                f"{stats['rmse']:.3e} & {val_err:.1f}\\% \\\\\n"
+            )
+        latex_str += "\\bottomrule\n\\end{tabular}\n"
+        latex_str += (
+            f"\\caption{{Out-of-sample validation for {clean}. "
+            r"Avg.\ Error = $\sqrt{\tilde{\chi}^2}\times5\%$.}}"
+            + "\n"
+        )
+        latex_str += f"\\label{{tab:val_{stem}}}\n\\end{{table}}\n\n"
+
+    # --- 3. Correlation matrix ---
+    if result.covar is not None:
+        vn = result.var_names
+        stdevs = np.sqrt(np.diag(result.covar))
+        corr = result.covar / np.outer(stdevs, stdevs)
+        col_fmt = "c|" + "c" * len(vn)
+        header_names = [_latex_label(n, latex_mapping) for n in vn]
+        latex_str += "\\subsection*{Parameter Correlation Matrix}\n"
+        latex_str += "\\begin{equation}\n"
+        latex_str += f"\\begin{{array}}{{{col_fmt}}}\n"
+        latex_str += " & " + " & ".join(header_names) + " \\\\\n\\hline\n"
+        for i, ni in enumerate(vn):
+            row_label = _latex_label(ni, latex_mapping)
+            row = row_label
+            for j in range(len(vn)):
+                row += " & \\mathbf{1}" if i == j else f" & {corr[i, j]:.4f}"
+            latex_str += row + " \\\\\n"
+        latex_str += "\\end{array}\n\\end{equation}\n\n"
+
+    # --- 4. Figure link ---
+    latex_str += "\\subsection*{Parameter Correlations}\n"
+    latex_str += "\\begin{figure}[htbp]\n\\centering\n"
+    latex_str += f"\\includegraphics[width=0.9\\textwidth]{{{stem}_publication_corner.pdf}}\n"
+    latex_str += (
+        f"\\caption{{Corner plot for {clean}. "
+        "Solid lines mark the adopted (snapped) parameter values.}}\n"
+    )
+    latex_str += f"\\label{{fig:corner_{stem}}}\n\\end{{figure}}\n"
+
+    out_path = output_dir / f"{stem}_fit_summary.tex"
+    with open(out_path, "w") as fh:
+        fh.write(latex_str)
+    print(f"  📝 LaTeX summary saved to: {out_path}", flush=True)
+    return out_path
+
+
+# ---------------------------------------------------------------------------
+# Post-processing: chain manipulation after a completed run
+# ---------------------------------------------------------------------------
+
+def post_process_mcmc(
+    medium_name: str,
+    output_dir: Union[str, Path],
+    original_stored_params: Dict[str, float],
+    drop_vars: Optional[List[str]] = None,
+    derived_exprs: Optional[Dict[str, str]] = None,
+    latex_mapping: Optional[Dict[str, str]] = None,
+    is_crystal: bool = False,
+) -> RetrievalResult:
+    """Re-analyse an existing MCMC chain: drop/derive variables, snap, and re-plot.
+
+    Loads the HDF5 chain written by a previous :func:`retrieve` call, applies
+    transformations (drop parameters, add derived quantities via pandas
+    ``eval``), snaps each parameter to its cleanest 1-σ value, and writes
+    updated corner plot, trace plot, and LaTeX summary.
+
+    This mirrors the logic in ``uncertainty_emcee_post.py`` but as a proper
+    library function.
+
+    Args:
+        medium_name: Stem used for file names (matches the original run).
+        output_dir: Directory containing the ``.h5`` chain and ``.json`` result.
+        original_stored_params: The reference parameter dict (e.g. from
+            :func:`~gasfir.get_parameters`) used for drift detection.
+        drop_vars: Parameter names to remove from the chain before re-analysis.
+        derived_exprs: ``{new_name: pandas_eval_expression}`` pairs, e.g.
+            ``{"a0_per_au3": "a0 / 6.74**3"}``.
+        latex_mapping: ``{name: latex_string}`` label overrides.
+        is_crystal: If ``True``, ``lattice_constant_au`` is kept as a fixed
+            constant in the reported tables.
+
+    Returns:
+        A new :class:`RetrievalResult` with post-processed parameters.
+
+    Raises:
+        FileNotFoundError: If the HDF5 chain or JSON result is missing.
+        ImportError: If emcee or h5py are not installed.
+    """
+    if not _HAS_EMCEE:
+        raise ImportError("emcee is required for post-processing. " + _RETRIEVAL_INSTALL_HINT)
+    if not _HAS_LMFIT:
+        raise ImportError("lmfit is required for post-processing. " + _RETRIEVAL_INSTALL_HINT)
+
+    output_dir = Path(output_dir)
+    h5_path   = output_dir / f"{medium_name}_emcee_chain.h5"
+    json_path = output_dir / f"{medium_name}_retrieval_result.json"
+
+    if not h5_path.exists():
+        raise FileNotFoundError(f"HDF5 chain not found: {h5_path}")
+    if not json_path.exists():
+        raise FileNotFoundError(f"JSON result not found: {json_path}")
+
+    # ---- load original result ----
+    original = load_result(json_path)
+    original_var_names: List[str] = original.var_names
+
+    # ---- load chain ----
+    backend = emcee.backends.HDFBackend(str(h5_path), read_only=True)
+    try:
+        tau = backend.get_autocorr_time(quiet=True)
+        burnin   = int(2 * np.max(tau))
+        thin_val = max(1, int(0.5 * np.min(tau)))
+    except Exception:
+        total = backend.get_chain().shape[0]
+        burnin   = total // 3
+        thin_val = 1
+
+    total_steps = backend.get_chain().shape[0]
+    burnin = min(burnin, total_steps // 2)
+    flat_samples = backend.get_chain(discard=burnin, thin=thin_val, flat=True)
+    df_chain = pd.DataFrame(flat_samples, columns=original_var_names)
+    _section(f"Post-processing MCMC chain — {medium_name}")
+    print(f"  Loaded {len(df_chain)} samples (burn={burnin}, thin={thin_val})", flush=True)
+
+    # ---- apply transformations ----
+    if derived_exprs:
+        for new_var, expr in derived_exprs.items():
+            print(f"  ➕ Derived: {new_var} = {expr}", flush=True)
+            df_chain[new_var] = df_chain.eval(expr)
+
+    if drop_vars:
+        for dv in drop_vars:
+            if dv in df_chain.columns:
+                print(f"  ➖ Dropped: {dv}", flush=True)
+                df_chain = df_chain.drop(columns=[dv])
+
+    # ---- snap parameters ----
+    new_var_names = list(df_chain.columns)
+    rebuilt = lmfit.Parameters()
+    print("\n  Snapping posteriors to cleanest values:", flush=True)
+    for name in new_var_names:
+        median = float(np.median(df_chain[name]))
+        sigma  = float(np.std(df_chain[name]))
+        init   = original_stored_params.get(name)
+        clean  = get_cleanest_value(median, sigma, init)
+        tag = "STABLE" if init is not None and clean == init else "SNAPPED"
+        print(f"    [{tag}] {name}: {clean:.4g}  (σ={sigma:.3g})", flush=True)
+        rebuilt.add(name, value=clean, vary=True)
+        rebuilt[name].stderr = sigma
+
+    # carry fixed constants from original
+    for name in original.params:
+        if name not in rebuilt and not original.params[name].vary:
+            rebuilt.add(name, value=original.params[name].value, vary=False)
+
+    # add lattice_constant_au if crystal
+    if is_crystal and "lattice_constant_au" in original_stored_params:
+        lat_val = original_stored_params["lattice_constant_au"]
+        rebuilt.add("lattice_constant_au", value=lat_val, vary=False)
+
+    # ---- assemble RetrievalResult ----
+    new_flat = df_chain.values
+    new_covar = np.cov(new_flat, rowvar=False) if new_flat.shape[1] > 1 else None
+    stds = np.sqrt(np.diag(new_covar)) if new_covar is not None else None
+    if new_covar is not None and stds is not None:
+        for i, name in enumerate(new_var_names):
+            rebuilt[name].correl = {
+                new_var_names[j]: float(new_covar[i, j] / (stds[i] * stds[j]))
+                for j in range(len(new_var_names)) if j != i
+            }
+
+    post_result = RetrievalResult(
+        params=rebuilt,
+        var_names=new_var_names,
+        chisqr=original.chisqr,
+        redchi=original.redchi,
+        ndata=original.ndata,
+        nvarys=len(new_var_names),
+        covar=new_covar,
+        flat_samples=new_flat,
+        val_stats=original.val_stats,
+        method="emcee_postprocessed",
+        chain_path=h5_path,
+    )
+
+    # ---- outputs ----
+    post_stem = f"{medium_name}_postprocessed"
+    truths = [rebuilt[n].value for n in new_var_names]
+    fixed_consts: Dict[str, float] = {}
+    if is_crystal and "lattice_constant_au" in original_stored_params:
+        fixed_consts["lattice_constant_au"] = original_stored_params["lattice_constant_au"]
+
+    generate_publication_corner(
+        new_flat, new_var_names, output_dir, post_stem,
+        truths=truths, latex_mapping=latex_mapping or {},
+        constants=fixed_consts,
+    )
+    generate_trace_plot(h5_path, original_var_names, output_dir, post_stem,
+                        latex_mapping=latex_mapping or {}, discard=burnin)
+    generate_latex_summary(post_result, output_dir, latex_mapping=latex_mapping or {})
+
+    # save updated JSON
+    post_json = output_dir / f"{post_stem}_result.json"
+    save_result(post_result, post_json)
+    print(f"  💾 Post-processed result saved to: {post_json}", flush=True)
+    return post_result
+
+
+# ---------------------------------------------------------------------------
 # Main entry point
 # ---------------------------------------------------------------------------
 
@@ -1098,6 +1588,11 @@ def retrieve(
     redchi = chisqr / max(ndata - nvarys, 1)
 
     # === MCMC fit report (needs chisqr computed above) ===
+    # HDF5 chain path (written during run_mcmc if emcee ran)
+    _chain_path: Optional[Path] = None
+    if run_mcmc_flag:
+        _chain_path = output_dir / f"{config.medium_name}_emcee_chain.h5"
+
     if run_mcmc_flag and flat_samples is not None and len(flat_samples) > 0:
         emcee_mr = _build_emcee_minimizer_result(
             params, var_names, flat_samples,
@@ -1108,6 +1603,25 @@ def retrieve(
         )
         _section("Phase 3 — MCMC Posterior Report")
         print(lmfit.fit_report(emcee_mr), flush=True)
+
+        # Corner plot, trace plot, and LaTeX summary
+        truths = [params[n].value for n in var_names]
+        fixed_consts = {
+            n: params[n].value
+            for n in params
+            if not params[n].vary
+        }
+        generate_publication_corner(
+            flat_samples, var_names, output_dir, config.medium_name,
+            truths=truths,
+            latex_mapping=config.latex_mapping or {},
+            constants=fixed_consts,
+        )
+        if _chain_path and _chain_path.exists():
+            generate_trace_plot(
+                _chain_path, var_names, output_dir, config.medium_name,
+                latex_mapping=config.latex_mapping or {},
+            )
 
     # === Out-of-sample validation ===
     val_stats: Dict = {}
@@ -1150,7 +1664,12 @@ def retrieve(
         de_result=de_result,
         ls_result=ls_result,
         method="+".join(phases_run),
+        chain_path=_chain_path,
     )
+
+    # LaTeX summary (after val_stats are populated)
+    if run_mcmc_flag and flat_samples is not None and len(flat_samples) > 0:
+        generate_latex_summary(result, output_dir, latex_mapping=config.latex_mapping or {})
 
     # === Final summary ===
     _section(f"Pipeline Complete — {config.medium_name}  [{'+'.join(phases_run)}]")
