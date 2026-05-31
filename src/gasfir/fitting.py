@@ -58,7 +58,7 @@ def ret_residual_function(
     precomputed_tuple = precompute_pulse_batch(pulse_list, dt, dT)
     target_y = data_Nadiabatic["Y"].values
 
-    def residual_P(params: lmfit.Parameters) -> npt.NDArray[np.float64]:
+    def _residual_na(params: lmfit.Parameters) -> npt.NDArray[np.float64]:
         param_dict = params.valuesdict()
         valid_keys = KernelParams._fields
         filtered_dict = {k: v for k, v in param_dict.items() if k in valid_keys}
@@ -70,7 +70,7 @@ def ret_residual_function(
 
     if data_QS is None:
         _log.info("Using non-adiabatic probabilities only.")
-        return residual_P
+        return _residual_na
 
     _log.info("Concatenating non-adiabatic and quasi-static residuals.")
     field_ar = data_QS["field"].to_numpy()
@@ -83,7 +83,7 @@ def ret_residual_function(
             res_qs = np.full_like(QS_y, np.inf) / uncertainty_QS
         else:
             res_qs = (np.log(rate_qs) - QS_y) / uncertainty_QS
-        return np.concatenate((residual_P(params), res_qs))
+        return np.concatenate((_residual_na(params), res_qs))
 
     return residuals_concat_NA_QS
 

@@ -258,19 +258,29 @@ class AtomicUnits:
 
     @staticmethod
     def intensity_Wcm2_to_au(intensity_Wcm2: float) -> float:
-        """Convert laser intensity from W/cm² to atomic units.
+        """Convert laser intensity from W/cm² to atomic units of *intensity*.
+
+        .. note::
+            This returns the **intensity** in atomic units (I_au = I × factor),
+            **not** the electric field amplitude.  For the field amplitude use
+            :meth:`intensity_Wcm2_to_field_au`, which returns
+            ``sqrt(I × factor)`` and is ~18× larger for typical laser values.
 
         Args:
             intensity_Wcm2: Laser intensity in W/cm².
 
         Returns:
-            Intensity in atomic units.
+            Intensity in atomic units (not field amplitude).
         """
         return intensity_Wcm2 * AtomicUnits.PW_per_cm2_au * 1e-15
 
     @staticmethod
     def au_to_intensity_Wcm2(intensity_au: float) -> float:
         """Convert laser intensity from atomic units to W/cm².
+
+        .. note::
+            The inverse of :meth:`intensity_Wcm2_to_au`.  If you have a field
+            amplitude in a.u. use :meth:`field_au_to_intensity_Wcm2` instead.
 
         Args:
             intensity_au: Laser intensity in atomic units.

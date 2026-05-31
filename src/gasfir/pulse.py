@@ -194,7 +194,7 @@ class Pulse(ABC):
             Peak intensity in W/cm^2
         """
         e_field = self.get_electric_field(self.get_tgrid())
-        return np.max(e_field**2) * 1e15 * 0.02849451308 
+        return AtomicUnits.field_au_to_intensity_Wcm2(np.max(np.abs(e_field)))
     
     # --- Abstract "guts" ---
     @abstractmethod
@@ -347,7 +347,7 @@ class EllipticalCosNPulse(CosNPulse):
             envelope_N=envelope_N,
             t0=t0
         )
-        self.A0_2 = np.sqrt(peak_intensity2/1e15 * 0.02849451308 / self.w0**2) # amplitude for y component
+        self.A0_2 = AtomicUnits.intensity_Wcm2_to_field_au(peak_intensity2) / self.w0
     def get_vector_potential_tuple(self, t):
         return (self.pulse_x.get_vector_potential(t - self.t0),self.pulse_y.get_vector_potential(t - self.t0))
     def get_electric_field_tuple(self, t):
@@ -422,7 +422,7 @@ class pump_probe_CosNPulse(CosNPulse):
             envelope_N=envelope_N,
             t0=t0_2
         )
-        self.A0_2 = np.sqrt(peak_intensity2/1e15 * 0.02849451308 / self.w0**2) # amplitude for y component
+        self.A0_2 = AtomicUnits.intensity_Wcm2_to_field_au(peak_intensity2) / self.w0
     def get_vector_potential_tuple(self, t):
         return (self.pulse_x.get_vector_potential(t),self.pulse_y.get_vector_potential(t))
     def get_electric_field_tuple(self, t):
@@ -463,7 +463,7 @@ class FlatFrequencyPulse(Pulse):
         self.taper_fraction = taper_fraction
         self.t0 = t0
         self.cep = cep
-        self.E0 = np.sqrt(self.peak_intensity / 1e15 * 0.02849451308)
+        self.E0 = AtomicUnits.intensity_Wcm2_to_field_au(self.peak_intensity)
         self.w_c = self.bandwidth_au
         self.w0 = 1e-10 
 
@@ -572,11 +572,10 @@ class flatTopPulse(Pulse):
         super().__init__()
         self.w0 = AtomicUnits.wavelength_nm_to_omega_au(central_wavelength)
         self.A0 = AtomicUnits.intensity_Wcm2_to_field_au(peak_intensity) / self.w0
-        self.t0 = t0  # time offset
+        self.t0 = t0
         self.cep = cep
         self.rise_fall_time = rise_fall_time
         self.flat_time = flat_time
-        self.t0 = t0
 
     def _vector_potential(self, t):
         """ flatTop pulse uses 3rd degree polynomial for rise and fall of vector potential 
@@ -691,7 +690,7 @@ class ConstructPulseFromData(Pulse):
         """Calculate the electric field at time t."""
         result = self.field_spline(t - self.t0).astype(np.float64)
         if self.desired_peak_intensity is not None:
-            E0=np.sqrt(self.desired_peak_intensity / 1e15 * 0.02849451308 )
+            E0 = AtomicUnits.intensity_Wcm2_to_field_au(self.desired_peak_intensity)
             result = result * E0 / max(abs(result))
         return np.real(result * np.exp(1j * self.cep_shift))
     def _vector_potential(self, t) :
@@ -713,8 +712,17 @@ class ConstructPulseFromData(Pulse):
         timeGrid = self.get_tgrid(dt=0.125)
         return get_cummulative_integral_spline(t=timeGrid, Y=self._e_field(timeGrid)**2)(t - self.t0).astype(np.float64)
     
-def OptCyc_au(fwhmOC, wavel):
-    return fwhmOC*wavel/299792458/2.418884328*10**8
+def OptCyc_au(fwhmOC: float, wavel: float) -> float:
+    """Convert a duration in optical cycles to atomic units.
+
+    Args:
+        fwhmOC: Duration in optical cycles.
+        wavel: Central wavelength in nm.
+
+    Returns:
+        Duration in atomic units of time.
+    """
+    return fwhmOC * 2.0 * np.pi / AtomicUnits.wavelength_nm_to_omega_au(wavel)
 
 def create_pulse(wavel, intens, cep, fwhmCyc, N=8, t0=0.0):
     """Create a cos8 pulse with specified parameters.

@@ -16,14 +16,11 @@ Example:
     >>> prob = get_diabatic_ionization_probability(laser_field=laser, param_dict=params)
 """
 
-try:
-    from importlib.metadata import version, PackageNotFoundError
+from importlib.metadata import version, PackageNotFoundError
 
-    try:
-        __version__ = version("gasfir")
-    except PackageNotFoundError:
-        __version__ = "unknown"
-except ImportError:
+try:
+    __version__ = version("gasfir")
+except PackageNotFoundError:
     __version__ = "unknown"
 
 from .pulse import (

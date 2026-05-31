@@ -402,7 +402,6 @@ def Kernel_jit(
         valid_keys = KernelParams._fields
         filtered_dict = {k: v for k, v in param_dict.items() if k in valid_keys}
         params = KernelParams(**filtered_dict) # NamedTuple
-        # Any key present in filtered_dict overrides the default.
         f0, phase0= Kernel_jit_helper(t, T, params, EF, EF2, VP, intA, intA2, dT, N, n, nmin, Ti_ar, EF_max)
     else:
         raise NotImplementedError 
