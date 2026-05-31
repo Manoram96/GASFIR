@@ -60,7 +60,7 @@ from gasfir.retrieval import RetrievalConfig, load_result, retrieve, save_result
 
 # ── paths ────────────────────────────────────────────────────────────────────
 _WITHFIT_CSV = _REPO / "Data" / "withFit" / "SiO2_ulmic_P_fit.csv"
-_OUTPUT_DIR  = _REPO / "results" / "SiO2_Ulmic"
+_OUTPUT_DIR  = _REPO / "results" / "SiO2_Ulmic"   # explicit; could also omit → ./SiO2_Ulmic/
 
 PASS = "✅"
 FAIL = "❌"

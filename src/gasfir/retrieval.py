@@ -42,7 +42,8 @@ Typical usage
     data = pd.read_csv("my_data.csv")
     data["pulses"] = ret_pulse_from_pandas_table(data)
 
-    cfg = RetrievalConfig(medium_name="H_SFA", output_dir="results/H_SFA")
+    cfg = RetrievalConfig(medium_name="H_SFA")         # saves to ./H_SFA/
+    cfg = RetrievalConfig(medium_name="H_SFA", output_dir="results/H_SFA")  # explicit path
     result = retrieve(data_NA=data, config=cfg)
 """
 
@@ -275,7 +276,9 @@ class RetrievalConfig:
     """
 
     medium_name: str = "unknown"
-    output_dir: Union[str, Path] = "."
+    output_dir: Optional[Union[str, Path]] = None
+    """Output directory for JSON, HDF5 chain, plots, and LaTeX files.
+    Defaults to a folder named after *medium_name* in the current directory."""
     initial_params: Optional[Dict[str, float]] = None
     fixed_params: Optional[List[str]] = None
     relative_bound: float = 2.0
@@ -1489,8 +1492,9 @@ def retrieve(
             "emcee is required for MCMC sampling. " + _RETRIEVAL_INSTALL_HINT
         )
 
-    output_dir = Path(config.output_dir)
+    output_dir = Path(config.output_dir) if config.output_dir is not None else Path(config.medium_name)
     output_dir.mkdir(parents=True, exist_ok=True)
+    print(f"  Output directory: {output_dir.resolve()}", flush=True)
 
     # --- uncertainty defaults ---
     if uncertainty_NA is None:
