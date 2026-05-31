@@ -425,6 +425,7 @@ def setup_parameters(
     relative_bound: float = 5.0,
     fixed_params: Optional[List[str]] = None,
     is_crystal: bool = False,
+    param_bounds: Optional[Dict[str, tuple]] = None,
 ) -> lmfit.Parameters:
     """Build a bounded :class:`lmfit.Parameters` object from a raw dict.
 
@@ -439,12 +440,18 @@ def setup_parameters(
             only explicitly listed names are fixed.
         is_crystal: When ``True``, ``m_eff`` is treated as a free parameter
             and ``a0_per_au3`` is converted to ``a0`` via the lattice constant.
+        param_bounds: Optional explicit ``{name: (min, max)}`` overrides.
+            Any parameter listed here uses the given bounds instead of the
+            ``relative_bound`` formula.  Used for cold-start runs where
+            physical rather than relative bounds make more sense.
 
     Returns:
         A :class:`lmfit.Parameters` instance with bounds set.
     """
     _require_lmfit()
 
+    if param_bounds is None:
+        param_bounds = {}
     if fixed_params is None:
         fixed_params = [] if is_crystal else ["E_g", "m_eff"]
 
@@ -467,6 +474,12 @@ def setup_parameters(
                 "a0", value=a0, vary=True,
                 min=max(1e-8, a0 - offset), max=a0 + offset,
             )
+            continue
+
+        # Explicit bounds override the relative-bound formula
+        if name in param_bounds:
+            lb, ub = param_bounds[name]
+            params.add(name, value=val, vary=True, min=lb, max=ub)
             continue
 
         offset = relative_bound * abs(val)
@@ -748,6 +761,12 @@ def run_global_search(
         # maxfevals when the landscape is flat or the optimum has been found.
         # We disable them all so that the run always reaches the requested
         # budget — the user can then judge convergence from the f_best trace.
+        # Explicitly set options that CMA stores as lazy string formulas —
+        # leaving them as strings causes TypeError in newer cma versions
+        # when CMA tries arithmetic on them during __init__.
+        ndim_cma = len(var_names)
+        opts["popsize"]           = 4 + int(3 * np.log(ndim_cma))  # default formula evaluated
+        opts["CMA_diagonal"]      = 0          # disable diagonal-only mode
         opts["tolx"]              = 0          # disable position-change tolerance
         opts["tolfun"]            = 0          # disable function-value tolerance
         opts["tolstagnation"]     = int(1e9)   # disable stagnation criterion
@@ -1618,6 +1637,68 @@ def post_process_mcmc(
 
 
 # ---------------------------------------------------------------------------
+# Cold-start defaults
+# ---------------------------------------------------------------------------
+
+def _cold_start_params(
+    E_g: float,
+    is_crystal: bool,
+) -> tuple:
+    """Return ``(initial_values, absolute_bounds)`` for a cold-start run.
+
+    Used when no stored parameters and no user-supplied initial guess exist.
+    Values and bounds are physically motivated broad ranges that cover all
+    known GASFIR parameter sets across atoms, molecules, and solids.
+
+    Args:
+        E_g: Ionization potential / band gap in atomic units.  This is the
+            one parameter the user **must** supply — it sets the energy scale
+            and cannot be guessed from the data alone.
+        is_crystal: If ``True``, use wider bounds appropriate for solids
+            (larger a0, a1; m_eff free with negative values allowed).
+
+    Returns:
+        Tuple of ``(initial_params_dict, param_bounds_dict)`` where
+        ``param_bounds`` contains ``{name: (min, max)}`` entries that are
+        passed directly to :func:`setup_parameters`.
+    """
+    if is_crystal:
+        initial = {
+            "E_g":   E_g,
+            "m_eff": 0.3,       # typical solid; can be negative
+            "a0":    50.0,      # broad: Diamond≈107, SiO2≈5
+            "a1":    5.0,       # broad: Diamond≈14, SiO2≈1.6
+            "a2":    2.0,
+            "a3":   -2.0,       # often negative for crystals
+        }
+        bounds = {
+            "E_g":   (max(1e-4, E_g / 5),  E_g * 5),
+            "m_eff": (-2.0, 5.0),
+            "a0":    (1e-6, 1e5),
+            "a1":    (0.1,  200.0),
+            "a2":    (-15.0, 20.0),
+            "a3":    (-30.0, 15.0),
+        }
+    else:
+        initial = {
+            "E_g":   E_g,
+            "a0":    5.0,       # broad: He≈0.82, Ar≈14, H≈3.4
+            "a1":    3.5,       # broad: He≈2, Ar≈4, H≈3.5
+            "a2":    2.0,
+            "a3":    1.0,
+        }
+        bounds = {
+            "E_g":   (max(1e-4, E_g / 5),  E_g * 5),
+            "a0":    (1e-6, 1e3),
+            "a1":    (0.1,  20.0),
+            "a2":    (0.0,  15.0),
+            "a3":    (-10.0, 10.0),
+        }
+
+    return initial, bounds
+
+
+# ---------------------------------------------------------------------------
 # Main entry point
 # ---------------------------------------------------------------------------
 
@@ -1678,21 +1759,58 @@ def retrieve(
         uncertainty_QS = 0.05 * data_QS["Y"].to_numpy()
 
     # --- initial parameters ---
-    stored = (
-        config.initial_params.copy()
-        if config.initial_params is not None
-        else get_parameters(config.medium_name)
-    )
+    _cold_start = False
+    _explicit_bounds: Dict[str, tuple] = {}
+
+    # Try to get stored params; fall back to cold start if unavailable.
+    _stored_ref: Optional[Dict[str, float]] = None
+    try:
+        _stored_ref = get_parameters(config.medium_name)
+    except (ValueError, KeyError):
+        pass   # medium not in store → cold start unless full initial_params given
+
+    if config.initial_params is not None and _stored_ref is not None:
+        # Full explicit initial params provided OR store available — use directly.
+        stored = config.initial_params.copy()
+    elif _stored_ref is not None:
+        # Store hit, no override → use stored params.
+        stored = _stored_ref.copy()
+    else:
+        # ── Cold start ───────────────────────────────────────────────────
+        # Medium not in store. E_g must be provided — it sets the energy
+        # scale and cannot be inferred from data alone.
+        hints = config.initial_params or {}
+        if "E_g" not in hints:
+            raise ValueError(
+                f"No stored parameters found for '{config.medium_name}'.\n"
+                "For a cold start, supply at minimum:\n"
+                f"  config.initial_params = {{'E_g': <value_in_au>}}\n"
+                "All other parameters are initialised from broad physical "
+                "defaults.  Increase config.cma_maxiter for a thorough search."
+            )
+        E_g_init = hints["E_g"]
+        stored, _explicit_bounds = _cold_start_params(E_g_init, config.is_crystal)
+        stored.update(hints)   # user hints override defaults
+        _cold_start = True
+        print(
+            f"\n  ⚠  Cold start — no stored parameters for '{config.medium_name}'.\n"
+            f"     Physical defaults + E_g = {E_g_init:.4g} a.u.\n"
+            f"     Consider increasing cma_maxiter for a thorough global search.",
+            flush=True,
+        )
 
     # Crystal: pre-expand a0_per_au3 → a0
     if config.is_crystal and "a0_per_au3" in stored and "lattice_constant_au" in stored:
         stored["a0"] = stored["a0_per_au3"] * stored["lattice_constant_au"]**3
+        if "a0" not in _explicit_bounds and _cold_start:
+            _explicit_bounds["a0"] = _explicit_bounds.pop("a0", (1e-6, 1e5))
 
     params = setup_parameters(
         stored,
         relative_bound=config.relative_bound,
         fixed_params=config.fixed_params,
         is_crystal=config.is_crystal,
+        param_bounds=_explicit_bounds if _cold_start else None,
     )
 
     _section(f"Initial Parameters — {config.medium_name}")
