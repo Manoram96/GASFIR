@@ -763,11 +763,12 @@ def run_global_search(
         )
         print(f"  {'─'*5}  {'─'*6}  {'─'*7}  {'─'*15}  {'─'*12}", flush=True)
 
-        _last_rchi2    = [np.inf]
-        _print_every   = max(1, budget // 50)   # ~50 progress lines over the full run
-        _plateau_win   = max(20, budget // 100) # plateau window: 1% of budget, min 20 gens
-        _plateau_thr   = 0.005                  # stop if <0.5% improvement over the window
+        _last_rchi2      = [np.inf]
+        _print_every     = max(1, budget // 50)
+        _plateau_win     = max(20, budget // 100)
+        _plateau_thr     = 0.005
         _history: List[float] = []
+        _plateau_fired   = [False]   # fire once only
 
         def _cma_callback(es: object) -> None:
             chi2  = es.result.fbest
@@ -791,21 +792,30 @@ def run_global_search(
                     _last_rchi2[0] = rchi2
 
             # ── plateau detection ──────────────────────────────────────────
+            if _plateau_fired[0]:
+                return False   # keep returning False until cma fully stops
             _history.append(rchi2)
             if len(_history) >= _plateau_win:
                 oldest = _history[-_plateau_win]
                 rel_improvement = (oldest - rchi2) / max(oldest, 1e-12)
                 if rel_improvement < _plateau_thr:
+                    _plateau_fired[0] = True
                     print(
                         f"\n  [CMA-ES] Plateau — red-χ² improved < {_plateau_thr*100:.1f}% "
                         f"over {_plateau_win} gens. Stopping at {ev} evals "
                         f"({pct:.1f}% of budget).",
                         flush=True,
                     )
-                    return False   # signals cma.optimize() to stop
+                    return False
 
         es = cma.CMAEvolutionStrategy(x0_norm, scaled_sigma, opts)
-        es.optimize(_scalar_objective, callback=_cma_callback)
+        while not es.stop():
+            X    = es.ask()
+            fit  = [_scalar_objective(x) for x in X]
+            es.tell(X, fit)
+            _cma_callback(es)
+            if _plateau_fired[0]:
+                break
         best_x   = _denormalise(es.result.xbest)
         rchi2_final = es.result.fbest / _ndata[0]
         print(
