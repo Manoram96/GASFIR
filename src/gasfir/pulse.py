@@ -116,8 +116,8 @@ class Pulse(ABC):
             angular frequency in atomic units
             This corresponds to the maximum photon energy.  
         """
-        photon_energy = np.linspace(0, 30, 1000) # eV
-        w = photon_energy/AtomicUnits.eV
+        photon_energy = np.linspace(0, 30, 1000)  # eV
+        w = AtomicUnits.photon_energy_eV_to_omega_au(photon_energy)
         ft_w = self.get_fft(omega=w, center_of_pulse=center_of_pulse)
         # plt.plot(w*AtomicUnits.eV, np.abs(ft_w))
         # plt.savefig("fft.png")
@@ -175,9 +175,7 @@ class Pulse(ABC):
         Returns:
             Central wavelength in nm
         """
-        w0 = self.get_w0()
-        au = AtomicUnits()
-        return 2*np.pi*au.speed_of_light * au.nm / w0
+        return AtomicUnits.omega_au_to_wavelength_nm(self.get_w0())
     
     def get_max_field_strength(self) -> float:
         """Get the maximum electric field strength of the pulse.
@@ -263,13 +261,12 @@ class CosNPulse(Pulse):
             envelope_N: Power of cosine envelope (default: 8)
             t0: Time offset in au (default: 0.0)
         """
-        au = AtomicUnits()
         super().__init__()
-        self.w0 = 2*np.pi*au.speed_of_light / (central_wavelength / au.nm) # angular frequency
-        self.A0 = np.sqrt(peak_intensity/1e15 * 0.02849451308 / self.w0**2) # amplitude
-        self.tau = np.pi*FWHM/(4*np.arccos(2**(-1/(2*envelope_N)))) # last non-zero point of the envelope away from zero
-        self.t0 = t0  # time offset
-        self.N = envelope_N  # Power of cosine envelope
+        self.w0 = AtomicUnits.wavelength_nm_to_omega_au(central_wavelength)
+        self.A0 = AtomicUnits.intensity_Wcm2_to_field_au(peak_intensity) / self.w0
+        self.tau = np.pi*FWHM/(4*np.arccos(2**(-1/(2*envelope_N))))
+        self.t0 = t0
+        self.N = envelope_N
         self.cep = cep
     
     #@njit(fastmath=True, cache=True)
@@ -323,7 +320,6 @@ class EllipticalCosNPulse(CosNPulse):
             envelope_N: Power of cosine envelope (default: 8)
             t0: Time offset in au (default: 0.0)
         """
-        au = AtomicUnits()
         super().__init__(
             central_wavelength=central_wavelength,
             peak_intensity=peak_intensity,
@@ -399,7 +395,6 @@ class pump_probe_CosNPulse(CosNPulse):
             envelope_N: Power of cosine envelope (default: 8)
             t0: Time offset in au (default: 0.0)
         """
-        au = AtomicUnits()
         super().__init__(
             central_wavelength=central_wavelength1,
             peak_intensity=peak_intensity1,
@@ -575,9 +570,8 @@ class flatTopPulse(Pulse):
             t0: Time offset (default: 0.0)
         """
         super().__init__()
-        au = AtomicUnits()
-        self.w0 = 2*np.pi*au.speed_of_light / (central_wavelength / au.nm) # angular frequency
-        self.A0 = np.sqrt(peak_intensity/1e15 * 0.02849451308 / self.w0**2) # amplitude
+        self.w0 = AtomicUnits.wavelength_nm_to_omega_au(central_wavelength)
+        self.A0 = AtomicUnits.intensity_Wcm2_to_field_au(peak_intensity) / self.w0
         self.t0 = t0  # time offset
         self.cep = cep
         self.rise_fall_time = rise_fall_time

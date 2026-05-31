@@ -12,23 +12,273 @@ from scipy.interpolate import CubicSpline
 from scipy.integrate import cumulative_simpson
 
 class AtomicUnits:
-    """Constants in atomic units.
-    
-    This class provides conversion factors between SI units and atomic units,
-    as well as fundamental constants in atomic units.
+    """Atomic units constants and unit conversion utilities.
+
+    All class attributes express *one atomic unit* of a given quantity in
+    practical/SI units.  For example, ``AtomicUnits.nm = 0.05292`` means that
+    one atomic unit of length equals 0.05292 nm (the Bohr radius).
+
+    The static methods provide clearly named two-way conversions so callers
+    never have to reason about which direction to multiply or divide.
+
+    Attributes:
+        meter: 1 a.u. of length in metres (Bohr radius).
+        nm: 1 a.u. of length in nanometres.
+        angstrom: 1 a.u. of length in ångström.
+        second: 1 a.u. of time in seconds.
+        fs: 1 a.u. of time in femtoseconds.
+        Joule: 1 a.u. of energy in joules (Hartree).
+        eV: 1 a.u. of energy in electronvolts (Hartree).
+        Volts_per_meter: 1 a.u. of electric field in V/m.
+        Volts_per_Angstrom: 1 a.u. of electric field in V/Å.
+        speed_of_light: Speed of light in atomic units (= 1/α ≈ 137).
+        Coulomb: 1 a.u. of charge in coulombs (elementary charge).
+        PW_per_cm2_au: 1 PW/cm² expressed in a.u. of intensity.
+
+    Example:
+        >>> AtomicUnits.au_to_nm(1.0)   # Bohr radius in nm
+        0.05292...
+        >>> AtomicUnits.nm_to_au(800)   # 800 nm in a.u.
+        15117.6...
+        >>> AtomicUnits.au_to_eV(0.5)   # hydrogen IP in eV
+        13.606...
+        >>> AtomicUnits.wavelength_nm_to_omega_au(800)  # angular freq for 800 nm
+        0.05696...
     """
-    
-    meter: float = 5.2917720859e-11  # atomic unit of length in meters
-    nm: float = 5.2917721e-2  # atomic unit of length in nanometres
-    second: float = 2.418884328e-17  # atomic unit of time in seconds
-    fs: float = 2.418884328e-2  # atomic unit of time in femtoseconds
-    Joule: float = 4.359743935e-18  # atomic unit of energy in Joules
-    eV: float = 27.21138383  # atomic unit of energy in electronvolts
-    Volts_per_meter: float = 5.142206313e+11  # atomic unit of electric field in V/m
-    Volts_per_Angstrom: float = 51.42206313  # atomic unit of electric field in V/Angström
-    speed_of_light: float = 137.035999  # vacuum speed of light in atomic units
-    Coulomb: float = 1.60217646e-19  # atomic unit of electric charge in Coulombs
-    PW_per_cm2_au: float = 0.02849451308  # PW/cm^2 in atomic units
+
+    # --------------------------------------------------------------------- #
+    # Fundamental constants: 1 a.u. of <quantity> expressed in other units  #
+    # (kept for backwards compatibility)                                     #
+    # --------------------------------------------------------------------- #
+    meter: float = 5.2917720859e-11     # 1 a.u. length  → m   (Bohr radius)
+    nm: float = 5.2917721e-2            # 1 a.u. length  → nm
+    angstrom: float = 5.2917721e-1      # 1 a.u. length  → Å
+    second: float = 2.418884328e-17     # 1 a.u. time    → s
+    fs: float = 2.418884328e-2          # 1 a.u. time    → fs
+    Joule: float = 4.359743935e-18      # 1 a.u. energy  → J  (Hartree)
+    eV: float = 27.21138383             # 1 a.u. energy  → eV (Hartree)
+    Volts_per_meter: float = 5.142206313e+11   # 1 a.u. field → V/m
+    Volts_per_Angstrom: float = 51.42206313    # 1 a.u. field → V/Å
+    speed_of_light: float = 137.035999         # c in a.u. (= 1/α)
+    Coulomb: float = 1.60217646e-19     # 1 a.u. charge  → C  (elementary charge)
+    PW_per_cm2_au: float = 0.02849451308  # 1 PW/cm² in a.u. of intensity
+
+    # --------------------------------------------------------------------- #
+    # Length conversions                                                     #
+    # --------------------------------------------------------------------- #
+
+    @staticmethod
+    def au_to_nm(length_au: float) -> float:
+        """Convert length from atomic units to nanometres."""
+        return length_au * AtomicUnits.nm
+
+    @staticmethod
+    def nm_to_au(length_nm: float) -> float:
+        """Convert length from nanometres to atomic units."""
+        return length_nm / AtomicUnits.nm
+
+    @staticmethod
+    def au_to_m(length_au: float) -> float:
+        """Convert length from atomic units to metres."""
+        return length_au * AtomicUnits.meter
+
+    @staticmethod
+    def m_to_au(length_m: float) -> float:
+        """Convert length from metres to atomic units."""
+        return length_m / AtomicUnits.meter
+
+    @staticmethod
+    def au_to_angstrom(length_au: float) -> float:
+        """Convert length from atomic units to ångström."""
+        return length_au * AtomicUnits.angstrom
+
+    @staticmethod
+    def angstrom_to_au(length_angstrom: float) -> float:
+        """Convert length from ångström to atomic units."""
+        return length_angstrom / AtomicUnits.angstrom
+
+    # --------------------------------------------------------------------- #
+    # Time conversions                                                       #
+    # --------------------------------------------------------------------- #
+
+    @staticmethod
+    def au_to_fs(time_au: float) -> float:
+        """Convert time from atomic units to femtoseconds."""
+        return time_au * AtomicUnits.fs
+
+    @staticmethod
+    def fs_to_au(time_fs: float) -> float:
+        """Convert time from femtoseconds to atomic units."""
+        return time_fs / AtomicUnits.fs
+
+    @staticmethod
+    def au_to_s(time_au: float) -> float:
+        """Convert time from atomic units to seconds."""
+        return time_au * AtomicUnits.second
+
+    @staticmethod
+    def s_to_au(time_s: float) -> float:
+        """Convert time from seconds to atomic units."""
+        return time_s / AtomicUnits.second
+
+    # --------------------------------------------------------------------- #
+    # Energy conversions                                                     #
+    # --------------------------------------------------------------------- #
+
+    @staticmethod
+    def au_to_eV(energy_au: float) -> float:
+        """Convert energy from atomic units (Hartree) to electronvolts."""
+        return energy_au * AtomicUnits.eV
+
+    @staticmethod
+    def eV_to_au(energy_eV: float) -> float:
+        """Convert energy from electronvolts to atomic units (Hartree)."""
+        return energy_eV / AtomicUnits.eV
+
+    @staticmethod
+    def au_to_joule(energy_au: float) -> float:
+        """Convert energy from atomic units (Hartree) to joules."""
+        return energy_au * AtomicUnits.Joule
+
+    @staticmethod
+    def joule_to_au(energy_J: float) -> float:
+        """Convert energy from joules to atomic units (Hartree)."""
+        return energy_J / AtomicUnits.Joule
+
+    # --------------------------------------------------------------------- #
+    # Electric field conversions                                             #
+    # --------------------------------------------------------------------- #
+
+    @staticmethod
+    def au_to_Vm(field_au: float) -> float:
+        """Convert electric field from atomic units to V/m."""
+        return field_au * AtomicUnits.Volts_per_meter
+
+    @staticmethod
+    def Vm_to_au(field_Vm: float) -> float:
+        """Convert electric field from V/m to atomic units."""
+        return field_Vm / AtomicUnits.Volts_per_meter
+
+    @staticmethod
+    def au_to_VA(field_au: float) -> float:
+        """Convert electric field from atomic units to V/Å."""
+        return field_au * AtomicUnits.Volts_per_Angstrom
+
+    @staticmethod
+    def VA_to_au(field_VA: float) -> float:
+        """Convert electric field from V/Å to atomic units."""
+        return field_VA / AtomicUnits.Volts_per_Angstrom
+
+    # --------------------------------------------------------------------- #
+    # Frequency / wavelength / photon-energy conversions                    #
+    # (all angular frequencies; in a.u. ω = E_photon since ħ = 1)          #
+    # --------------------------------------------------------------------- #
+
+    @staticmethod
+    def wavelength_nm_to_omega_au(wavelength_nm: float) -> float:
+        """Convert laser wavelength (nm) to angular frequency in atomic units.
+
+        Args:
+            wavelength_nm: Wavelength in nanometres.
+
+        Returns:
+            Angular frequency ω in atomic units (ħ = 1, so ω = E_photon).
+        """
+        return (2.0 * np.pi * AtomicUnits.speed_of_light
+                / (wavelength_nm / AtomicUnits.nm))
+
+    @staticmethod
+    def omega_au_to_wavelength_nm(omega_au: float) -> float:
+        """Convert angular frequency (a.u.) to laser wavelength in nm.
+
+        Args:
+            omega_au: Angular frequency in atomic units.
+
+        Returns:
+            Wavelength in nanometres.
+        """
+        return (2.0 * np.pi * AtomicUnits.speed_of_light
+                * AtomicUnits.nm / omega_au)
+
+    @staticmethod
+    def photon_energy_eV_to_omega_au(photon_energy_eV: float) -> float:
+        """Convert photon energy (eV) to angular frequency in atomic units.
+
+        In atomic units ħ = 1, so ω = E_photon (both in Hartree).
+
+        Args:
+            photon_energy_eV: Photon energy in electronvolts.
+
+        Returns:
+            Angular frequency in atomic units.
+        """
+        return photon_energy_eV / AtomicUnits.eV
+
+    @staticmethod
+    def omega_au_to_photon_energy_eV(omega_au: float) -> float:
+        """Convert angular frequency (a.u.) to photon energy in eV.
+
+        Args:
+            omega_au: Angular frequency in atomic units.
+
+        Returns:
+            Photon energy in electronvolts.
+        """
+        return omega_au * AtomicUnits.eV
+
+    # --------------------------------------------------------------------- #
+    # Laser intensity ↔ field amplitude conversions                         #
+    # --------------------------------------------------------------------- #
+
+    @staticmethod
+    def intensity_Wcm2_to_field_au(intensity_Wcm2: float) -> float:
+        """Convert laser peak intensity (W/cm²) to electric field amplitude in a.u.
+
+        Relation: E₀ = sqrt(I × PW_per_cm2_au × 10⁻¹⁵)
+
+        Args:
+            intensity_Wcm2: Peak laser intensity in W/cm².
+
+        Returns:
+            Peak electric field amplitude in atomic units.
+        """
+        return np.sqrt(intensity_Wcm2 * AtomicUnits.PW_per_cm2_au * 1e-15)
+
+    @staticmethod
+    def field_au_to_intensity_Wcm2(field_au: float) -> float:
+        """Convert electric field amplitude (a.u.) to laser peak intensity (W/cm²).
+
+        Args:
+            field_au: Peak electric field amplitude in atomic units.
+
+        Returns:
+            Peak laser intensity in W/cm².
+        """
+        return field_au**2 / (AtomicUnits.PW_per_cm2_au * 1e-15)
+
+    @staticmethod
+    def intensity_Wcm2_to_au(intensity_Wcm2: float) -> float:
+        """Convert laser intensity from W/cm² to atomic units.
+
+        Args:
+            intensity_Wcm2: Laser intensity in W/cm².
+
+        Returns:
+            Intensity in atomic units.
+        """
+        return intensity_Wcm2 * AtomicUnits.PW_per_cm2_au * 1e-15
+
+    @staticmethod
+    def au_to_intensity_Wcm2(intensity_au: float) -> float:
+        """Convert laser intensity from atomic units to W/cm².
+
+        Args:
+            intensity_au: Laser intensity in atomic units.
+
+        Returns:
+            Intensity in W/cm².
+        """
+        return intensity_au / (AtomicUnits.PW_per_cm2_au * 1e-15)
 
 
 @njit()

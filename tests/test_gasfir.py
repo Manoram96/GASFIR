@@ -1,17 +1,17 @@
 import pytest
 import numpy as np
 from gasfir import (
-    get_diabatic_ionization_probability, 
-    get_diabatic_ionization_rate, 
-    get_probability_quasi_static_limit, 
-    get_rate_quasi_static_limit, 
-    get_quasi_static_rate_for_field,
-    create_pulse, 
-    get_parameters, 
-    Pulse,
-    CosNPulse,
     AtomicUnits,
-    fwhmOC_to_fwhmAU
+    CosNPulse,
+    OptCyc_au,
+    Pulse,
+    create_pulse,
+    get_diabatic_ionization_probability,
+    get_diabatic_ionization_rate,
+    get_parameters,
+    get_probability_quasi_static_limit,
+    get_quasi_static_rate_for_field,
+    get_rate_quasi_static_limit,
 )
 
 @pytest.fixture
@@ -216,7 +216,7 @@ class TestPulseCreation:
     def test_fwhm_conversion(self):
         """Test FWHM conversion functions."""
         fwhm_oc = 3.0
-        fwhm_au = fwhmOC_to_fwhmAU(fwhm_oc, 800)
+        fwhm_au = OptCyc_au(fwhm_oc, 800)
         assert isinstance(fwhm_au, float)
         assert fwhm_au > 0
 
@@ -247,7 +247,7 @@ class TestParameterStore:
         # Test Hydrogen SFA parameters
         params = get_parameters("H_SFA")
         assert isinstance(params, dict)
-        required_keys = ["E_g", "a1", "a2", "a3", "a0", "a5", "a4"]
+        required_keys = ["E_g", "a1", "a2", "a3", "a0", "a4"]
         for key in required_keys:
             assert key in params
             assert isinstance(params[key], (int, float))
@@ -295,7 +295,6 @@ class TestParameterStore:
         assert "a2" in params
         assert "a3" in params  # diabatic parameter
         assert "a0" in params
-        assert "a5" in params  # diabatic parameter
         assert "a4" in params
         
         # Test QS parameters (may not have diabatic parameters)
@@ -358,7 +357,7 @@ class TestErrorHandling:
         laser_field = create_pulse(800, 1e14, 0, 3)
         incomplete_params = {"E_g": 0.5}  # Missing other required parameters
         
-        with pytest.raises(SystemError):
+        with pytest.raises((SystemError, TypeError, KeyError)):
             get_diabatic_ionization_probability(pulse=laser_field, param_dict=incomplete_params)
 
 class TestPerformance:

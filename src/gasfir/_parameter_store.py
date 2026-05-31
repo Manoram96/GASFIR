@@ -9,8 +9,6 @@ from pathlib import Path
 from typing import Dict, Optional, Union, List
 import warnings
 
-from regex import E
-
 # Get the package's data directory
 _PACKAGE_DIR = Path(__file__).parent
 _PARAMS_FILE = _PACKAGE_DIR / 'data' / 'parameters.json'
@@ -153,6 +151,12 @@ def _save_parameters_to_file(parameters: Dict[str, Dict[str, float]]) -> None:
         json.dump(custom_params, f, indent=4)
 
 def _save_parameters(medium_name: str, parameters: Dict[str, float]) -> None:
+    """Persist a single medium's parameters to the on-disk store.
+
+    Args:
+        medium_name: Identifier string for the medium (e.g. ``"H_SFA"``).
+        parameters: Dict mapping parameter names to their float values.
+    """
     param_as_dict = {medium_name: parameters}
     _write_parameters(param_as_dict)
 
@@ -160,7 +164,23 @@ def _save_parameters(medium_name: str, parameters: Dict[str, float]) -> None:
 _PARAMETERS = _load_parameters()
 
 def get_parameters(medium_name: Optional[str] = None) -> Union[Dict[str, float], List[str]]:
-    """Get parameters for a specific medium or list available media."""
+    """Return parameters for a medium, or list all available medium names.
+
+    Args:
+        medium_name: Case-insensitive name of the medium (e.g. ``"Hydrogen_SFA"``).
+            Pass ``None`` to get a list of all available medium names.
+
+    Returns:
+        A copy of the parameter dict when *medium_name* is given, or a list of
+        all known medium name strings when *medium_name* is ``None``.
+
+    Raises:
+        ValueError: If *medium_name* is not found in the parameter store.
+
+    Example:
+        >>> params = get_parameters("Hydrogen_SFA")
+        >>> names = get_parameters()  # list all available media
+    """
     if medium_name is None:
         return list(_PARAMETERS.keys())
     
@@ -246,8 +266,10 @@ def return_parameter_table():
     return table_str
 
 if __name__ == "__main__":
-    # call this module from the command line to print the parameter table to the console
+    import sys
+
     print(return_parameter_table())
-    # now store it as a .tex file in /home/manoram/Synchronised/PhDThesis/figures/
-    with open("/home/manoram/Synchronised/PhDThesis/figures/parameter_table.tex", "w") as f:
-        f.write(return_parameter_table())
+    if len(sys.argv) > 1:
+        output_path = sys.argv[1]
+        with open(output_path, "w") as f:
+            f.write(return_parameter_table())

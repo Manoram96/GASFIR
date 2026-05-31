@@ -1,30 +1,4 @@
 # Copyright (c) 2024 Manoram Agarwal
-#
-# -*- coding:utf-8 -*-
-# @Script: kernels.py
-# @Author: Manoram Agarwal
-# @Email: manoram.agarwal@mpq.mpg.de
-# @Create At: 2024-07-19 15:00:20
-# @Last Modified By: Manoram Agarwal
-# @Last Modified At: 2025-01-24 12:29:04
-# @Description: This python file contains the function that provides three different methods to compute the kernel, rates and probabilities
-
-from scipy.integrate import simpson
-import numpy as np
-from .pulse import Pulse, create_pulse
-from ._parameter_store import get_parameters
-from .utils import find_zero_crossings, find_extrema_positions, get_momentum_grid, meshgrid
-from .utils import integrate_oscillating_function_jit as IOF
-from .utils import safe_diff_linear, safe_diff_squared, trapz_jit
-from numba import njit, types, prange
-from typing import NamedTuple
-from typing import Dict,  Tuple, Union
-import numpy.typing as npt
-import warnings
-import matplotlib.pyplot as plt
-import pandas
-from numba.typed import List
-
 """Kernel functions for computing ionization rates and probabilities.
 
 This module provides functions to compute ionization rates and probabilities using
@@ -32,26 +6,43 @@ different kernel methods. The kernels are used to model the ionization process i
 atoms and molecules under strong laser fields.
 
 The module implements three different methods:
+
 1. GASFIR (General Approximator for Strong Field Ionization Rates)
 2. Exact SFA (Strong Field Approximation)
 3. QS (Quasi-Static)
 
 Parameters can be obtained either by using pre-defined values for common gases
-through get_parameters() or by specifying custom values.
+through :func:`~gasfir.get_parameters` or by specifying custom values.
 
-Typical usage example:
-    from gasfir import create_pulse, get_parameters
-    
-    laser = create_pulse(800, 1e14, 0, 30)  # 800nm, 1e14 W/cm2, CEP=0, 30 optical cycles
-    
-    # Using pre-defined parameters
-    params = get_parameters("Hydrogen_SFA")
-    rates = get_diabatic_ionization_rate(t_grid, laser, params)
-    
-    # Using custom parameters
-    custom_params = {'E_g': 0.5, 'a1': 1.0, ...}
-    rates = get_diabatic_ionization_rate(t_grid, laser, custom_params)
+Example:
+    >>> from gasfir import create_pulse, get_parameters
+    >>> laser = create_pulse(800, 1e14, 0, 30)
+    >>> params = get_parameters("Hydrogen_SFA")
+    >>> rates = get_diabatic_ionization_rate(t_grid, laser, params)
 """
+
+from typing import Dict, NamedTuple, Tuple, Union
+
+import numpy as np
+import numpy.typing as npt
+import pandas
+import warnings
+from numba import njit, prange, types
+from numba.typed import List
+from scipy.integrate import simpson
+
+from ._parameter_store import get_parameters
+from .pulse import Pulse, create_pulse
+from .utils import (
+    find_extrema_positions,
+    find_zero_crossings,
+    get_momentum_grid,
+    integrate_oscillating_function_jit as IOF,
+    meshgrid,
+    safe_diff_linear,
+    safe_diff_squared,
+    trapz_jit,
+)
 
 safe_fastmath = {'nnan', 'ninf', 'contract'}    # explicitely define which fastmath algorithms can be applied safely
 aggressive_safe_fastmath = {
@@ -87,7 +78,7 @@ class KernelParams(NamedTuple):
     a1: float
     a2: float
     E_g: float
-    a3: float 
+    a3: float = 0.0
     a4: float = 0.0
     m_eff: float= 1.0  # only necessary for solids
     # mostly for internal testing 

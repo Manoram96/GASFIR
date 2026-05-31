@@ -4,6 +4,7 @@ This package provides tools for calculating ionization rates and probabilities
 in atoms and molecules under strong laser fields.
 
 The package implements three different methods:
+
 1. GASFIR (Gaussian Smoothed Field Ionization Rates)
 2. Exact SFA (Strong Field Approximation)
 3. QS (Quasi-Static)
@@ -15,7 +16,15 @@ Example:
     >>> prob = get_diabatic_ionization_probability(laser_field=laser, param_dict=params)
 """
 
-__version__ = "0.6.0"
+try:
+    from importlib.metadata import version, PackageNotFoundError
+
+    try:
+        __version__ = version("gasfir")
+    except PackageNotFoundError:
+        __version__ = "unknown"
+except ImportError:
+    __version__ = "unknown"
 
 from .pulse import (
     AtomicUnits,
@@ -45,35 +54,26 @@ from ._parameter_store import (
     _save_parameters
 )
 
-from .fitting import (
-    ret_residual_function
-    # residual_P,
-    # residual_QS,
-    # residual_electronDensity,
-    # get_residuals_concat_QS_NA,
-)
+from .fitting import ret_residual_function
 
 __all__ = [
     "AtomicUnits",
     "Pulse",
     "CosNPulse",
-    "CircularCosNPulse",
+    "EllipticalCosNPulse",
     "create_pulse",
     "OptCyc_au",
     "ret_pulse_from_pandas_table",
     "Kernel_jit",
     "get_diabatic_ionization_rate",
-    "get_diabatic_ionization_probability", 
+    "get_diabatic_ionization_probability",
+    "get_diabatic_ionization_probability_vec",
     "get_rate_quasi_static_limit",
     "get_probability_quasi_static_limit",
     "get_quasi_static_rate_for_field",
-    "get_parameters",
-    "ret_residual_function",
     "precompute_pulse_batch",
     "ret_gasfir_P_for_dataFrame",
-    "get_diabatic_ionization_probability_vec"
-    # "residual_P",
-    # "residual_QS",
-    # "get_residuals_concat_QS_NA",
+    "get_parameters",
+    "ret_residual_function",
 ]
 

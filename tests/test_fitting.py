@@ -2,15 +2,8 @@
 
 import pytest
 import numpy as np
-from gasfir import (
-    residual_P,
-    residual_QS,
-    get_residuals_concat_QS_NA,
-    create_pulse,
-    get_parameters,
-    get_diabatic_ionization_rate,
-    ret_pulse_from_pandas_table
-)
+from gasfir import create_pulse, get_diabatic_ionization_rate, get_parameters, ret_pulse_from_pandas_table
+from gasfir.fitting import get_residuals_concat_QS_NA, residual_P, residual_QS
 import pandas as pd
 import lmfit
 
@@ -30,7 +23,7 @@ def sample_data():
                     ('a2', params_init_guess['a2'], False, 1.5, 3.5, None, None),
                     ('a3', params_init_guess['a3'], False, -4, 4, None, None),
                     ('a0', params_init_guess['a0'], True, 5e-3, 1e4, None, None),
-                    ('a5', params_init_guess['a5'], False, -20,  20, None, None),
+                    ('a5', params_init_guess.get('a5', 1.0), False, -20, 20, None, None),
                     ('a4', params_init_guess['a4'], False, -2, 1, None, None))    
     
     
