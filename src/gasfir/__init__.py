@@ -43,6 +43,7 @@ except PackageNotFoundError:
 from .pulse import (
     AtomicUnits,
     CosNPulse,
+    DataPulse,
     EllipticalCosNPulse,
     OptCyc_au,
     Pulse,
@@ -82,6 +83,7 @@ __all__ = [
     "AtomicUnits",
     "Pulse",
     "CosNPulse",
+    "DataPulse",
     "EllipticalCosNPulse",
     "create_pulse",
     "OptCyc_au",

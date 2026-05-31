@@ -5,6 +5,8 @@ from numba import njit
 import hashlib
 from abc import ABC, abstractmethod
 from typing import Tuple
+from scipy.integrate import cumulative_simpson
+from scipy.interpolate import CubicSpline
 from .utils import FourierTransform, AtomicUnits, get_cummulative_integral_spline
 from .cosN_envelope_analytical import cosN_int_A, cosN_int_A2, cosN_int_E2
 from scipy.special import sici
@@ -741,6 +743,135 @@ class ConstructPulseFromData(Pulse):
         timeGrid = self.get_tgrid(dt=0.125)
         return get_cummulative_integral_spline(t=timeGrid, Y=self._e_field(timeGrid)**2)(t - self.t0).astype(np.float64)
     
+class DataPulse(Pulse):
+    """Pulse constructed from a user-supplied numerical field on a time grid.
+
+    Accepts either the **electric field** E(t) or the **vector potential** A(t)
+    sampled on a uniform (or non-uniform) time grid in atomic units.
+
+    Physical requirement:
+        A(t) must vanish at both ends of the time window (no net momentum kick).
+        When E(t) is supplied, A is derived by integration
+        ``A(t) = −∫ E(t') dt'``; the integration constant is chosen so that
+        A = 0 at t = t[0], and the field should be essentially zero at both
+        boundaries for this to be accurate.
+
+    All four cumulative-integral splines (∫A, ∫A², ∫E²) are precomputed
+    once at construction time from the supplied data grid.
+
+    Args:
+        t: 1-D time array in atomic units, must be strictly increasing.
+        E: Electric field array E(t) in atomic units.  Mutually exclusive
+            with ``A``.
+        A: Vector potential array A(t) in atomic units.  E is derived as
+            ``E(t) = −dA/dt`` via the cubic-spline derivative.  Mutually
+            exclusive with ``E``.
+        t0: Time offset (default 0).  ``get_electric_field(t)`` evaluates at
+            ``t − t0``.
+
+    Raises:
+        ValueError: If neither or both of ``E`` and ``A`` are given.
+
+    Example — from A(t)::
+
+        t = np.linspace(-200, 200, 3200)
+        A = sum_pulse.get_vector_potential(t)
+        dp = DataPulse(t, A=A)
+        prob = get_diabatic_ionization_probability(pulse=dp, param_dict=params)
+
+    Example — from E(t)::
+
+        E = sum_pulse.get_electric_field(t)
+        dp = DataPulse(t, E=E)
+    """
+
+    def __init__(
+        self,
+        t: npt.NDArray[np.float64],
+        *,
+        E: npt.NDArray[np.float64] | None = None,
+        A: npt.NDArray[np.float64] | None = None,
+        t0: float = 0.0,
+    ) -> None:
+        super().__init__()
+
+        if (E is None) == (A is None):
+            raise ValueError(
+                "Provide exactly one of E (electric field) or A (vector potential)."
+            )
+
+        self.t0 = t0
+        _t = np.ascontiguousarray(t, dtype=np.float64)
+
+        if A is not None:
+            # ── primary: A(t) ────────────────────────────────────────────
+            _A = np.ascontiguousarray(A, dtype=np.float64)
+            _A_spl = CubicSpline(_t, _A, bc_type="natural")
+            # E = −dA/dt  (exact derivative of the spline)
+            _E = -_A_spl(_t, 1)   # 1st derivative
+        else:
+            # ── primary: E(t) ────────────────────────────────────────────
+            _E = np.ascontiguousarray(E, dtype=np.float64)
+            # A = −∫ E dt  (A = 0 at t[0])
+            _A = -cumulative_simpson(_E, x=_t, initial=0.0)
+
+        # ── store interpolation splines ───────────────────────────────────
+        self._A_spline    = CubicSpline(_t, _A, bc_type="natural")
+        self._E_spline    = CubicSpline(_t, _E, bc_type="natural")
+
+        # ── precompute cumulative-integral splines ────────────────────────
+        self._intA_spline  = get_cummulative_integral_spline(_t, _A)
+        self._intA2_spline = get_cummulative_integral_spline(_t, _A**2)
+        self._intE2_spline = get_cummulative_integral_spline(_t, _E**2)
+
+        # ── time interval and dominant frequency ──────────────────────────
+        self._t_min = float(_t[0])
+        self._t_max = float(_t[-1])
+        self._w0    = self._dominant_frequency(_t, _A)
+
+    @staticmethod
+    def _dominant_frequency(
+        t: npt.NDArray[np.float64],
+        A: npt.NDArray[np.float64],
+    ) -> float:
+        """Estimate dominant angular frequency from the FFT of A(t)."""
+        dt   = float(np.mean(np.diff(t)))
+        amps = np.abs(np.fft.rfft(A))
+        amps[0] = 0.0          # suppress DC component
+        freqs = np.fft.rfftfreq(len(A), d=dt) * 2.0 * np.pi   # angular
+        w0 = float(freqs[np.argmax(amps)])
+        return w0 if w0 > 0 else float(np.pi / dt)   # fallback: Nyquist/2
+
+    # ── abstract interface ────────────────────────────────────────────────
+
+    def _vector_potential(self, t: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+        return self._A_spline(t - self.t0).astype(np.float64)
+
+    def _e_field(self, t: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+        return self._E_spline(t - self.t0).astype(np.float64)
+
+    def _cummulative_vector_potential(
+        self, t: npt.NDArray[np.float64]
+    ) -> npt.NDArray[np.float64]:
+        return self._intA_spline(t - self.t0).astype(np.float64)
+
+    def _cummulative_vector_potential_squared(
+        self, t: npt.NDArray[np.float64]
+    ) -> npt.NDArray[np.float64]:
+        return self._intA2_spline(t - self.t0).astype(np.float64)
+
+    def _cummulative_electric_field_squared(
+        self, t: npt.NDArray[np.float64]
+    ) -> npt.NDArray[np.float64]:
+        return self._intE2_spline(t - self.t0).astype(np.float64)
+
+    def get_w0(self) -> float:
+        return self._w0
+
+    def get_time_interval(self) -> Tuple[float, float]:
+        return (self._t_min + self.t0, self._t_max + self.t0)
+
+
 def OptCyc_au(fwhmOC: float, wavel: float) -> float:
     """Convert a duration in optical cycles to atomic units.
 
