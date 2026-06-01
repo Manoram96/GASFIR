@@ -1,1 +1,1 @@
-"""Test package for GASFIR.""" 
+"""Test package for GASFIR."""

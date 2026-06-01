@@ -1,5 +1,4 @@
 # GitLab CI/CD Pipeline for GASFIR Package
-# This pipeline handles testing, building, and publishing to PyPI
 
 stages:
   - test
@@ -10,38 +9,52 @@ variables:
   PIP_CACHE_DIR: "$CI_PROJECT_DIR/.pip-cache"
   PYTHON_VERSION: "3.11"
 
-# Cache pip dependencies
-cache:
-  paths:
-    - .pip-cache/
-    - .pytest_cache/
+# Per-job pip cache keyed on the lockfile so the cache is reused when
+# dependencies haven't changed but invalidated when they have.
+.pip-cache: &pip-cache
+  cache:
+    key:
+      files:
+        - pyproject.toml
+    paths:
+      - .pip-cache/
+    policy: pull-push
 
-# Test stage - runs on all branches and merge requests
+# ---------------------------------------------------------------------------
+# Main test job — lint + full test suite with coverage
+# Runs on: every MR, main, feature/*, hotfix/*
+# ---------------------------------------------------------------------------
 test:
   stage: test
   image: python:${PYTHON_VERSION}-slim
+  <<: *pip-cache
   before_script:
     - python -V
-    - pip install --upgrade pip setuptools wheel
+    - pip install --upgrade pip
     - pip install -e ".[dev]"
   script:
-    - echo "Running linting checks..."
     - black --check --diff src/ tests/
     - isort --check-only --diff src/ tests/
     - flake8 src/ tests/
     - mypy src/
-    - echo "Running tests with coverage..."
-    - pytest tests/ --cov=src/gasfir --cov-report=xml --cov-report=term-missing --cov-report=html
-    - echo "Test coverage report:"
+    - pytest tests/ -m "not slow"
+        --cov=src/gasfir
+        --cov-report=xml
+        --cov-report=term-missing
+        --cov-report=html
+        --junitxml=report.xml
     - coverage report
   coverage: '/TOTAL.*\s+(\d+%)$/'
   artifacts:
+    when: always
     reports:
+      junit: report.xml
       coverage_report:
         coverage_format: cobertura
         path: coverage.xml
     paths:
       - htmlcov/
+      - report.xml
     expire_in: 1 week
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
@@ -49,34 +62,77 @@ test:
     - if: $CI_COMMIT_BRANCH =~ /^feature\/.*$/
     - if: $CI_COMMIT_BRANCH =~ /^hotfix\/.*$/
 
-# Test with different Python versions
+# ---------------------------------------------------------------------------
+# Python version matrix — only on main (not every MR)
+# Checks that the package installs and tests pass on 3.10, 3.11, 3.12
+# ---------------------------------------------------------------------------
 test-matrix:
   stage: test
   image: python:${PYTHON_VERSION}-slim
+  <<: *pip-cache
   parallel:
     matrix:
-      - PYTHON_VERSION: ["3.8", "3.9", "3.10", "3.11", "3.12"]
+      - PYTHON_VERSION: ["3.10", "3.11", "3.12"]
   before_script:
     - python -V
-    - pip install --upgrade pip setuptools wheel
+    - pip install --upgrade pip
     - pip install -e ".[dev]"
   script:
-    - pytest tests/ --cov=src/gasfir --cov-report=term-missing
+    - pytest tests/ -m "not slow" -q --junitxml=report.xml
+  artifacts:
+    when: always
+    reports:
+      junit: report.xml
+    expire_in: 1 week
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+# ---------------------------------------------------------------------------
+# Performance tests — only on main (slow, not needed per-MR)
+# ---------------------------------------------------------------------------
+performance:
+  stage: test
+  image: python:${PYTHON_VERSION}-slim
+  <<: *pip-cache
+  before_script:
+    - python -V
+    - pip install --upgrade pip
+    - pip install -e ".[dev]"
+  script:
+    - pytest tests/test_integration.py::TestPerformanceIntegration -v
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+# ---------------------------------------------------------------------------
+# Security scan — main + MR, but installs only safety/bandit (lightweight)
+# ---------------------------------------------------------------------------
+security-scan:
+  stage: test
+  image: python:${PYTHON_VERSION}-slim
+  before_script:
+    - pip install --upgrade pip safety bandit
+  script:
+    - safety check --json --output safety-report.json || true
+    - bandit -r src/ -f json -o bandit-report.json || true
+  artifacts:
+    paths:
+      - safety-report.json
+      - bandit-report.json
+    expire_in: 1 week
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
 
-# Build stage - creates distribution packages
+# ---------------------------------------------------------------------------
+# Build — wheel + sdist; only on main and tags
+# ---------------------------------------------------------------------------
 build:
   stage: build
   image: python:${PYTHON_VERSION}-slim
   before_script:
-    - python -V
-    - pip install --upgrade pip setuptools wheel build
+    - pip install --upgrade pip build
   script:
-    - echo "Building distribution packages..."
     - python -m build
-    - echo "Build artifacts:"
     - ls -la dist/
   artifacts:
     paths:
@@ -86,20 +142,17 @@ build:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
     - if: $CI_COMMIT_TAG
 
-# Build documentation
+# ---------------------------------------------------------------------------
+# Docs — only on main and tags
+# ---------------------------------------------------------------------------
 build-docs:
   stage: build
   image: python:${PYTHON_VERSION}-slim
   before_script:
-    - python -V
-    - pip install --upgrade pip setuptools wheel
-    - pip install -e ".[docs]"
-    - pip install sphinx-autobuild
+    - pip install --upgrade pip
+    - pip install -e ".[docs]" sphinx-autobuild
   script:
-    - echo "Building documentation..."
-    - cd docs
-    - make html
-    - echo "Documentation built successfully"
+    - cd docs && make html
   artifacts:
     paths:
       - docs/_build/html/
@@ -108,100 +161,34 @@ build-docs:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
     - if: $CI_COMMIT_TAG
 
-# Publish to TestPyPI (for all development and testing)
+# ---------------------------------------------------------------------------
+# Publish — TestPyPI automatic, PyPI manual
+# ---------------------------------------------------------------------------
 publish-testpypi:
   stage: publish
   image: python:${PYTHON_VERSION}-slim
   before_script:
-    - python -V
-    - pip install --upgrade pip setuptools wheel twine
+    - pip install --upgrade pip twine
   script:
-    - echo "Publishing to TestPyPI..."
-    - python -m twine upload --repository testpypi dist/* --username __token__ --password $TEST_PYPI_TOKEN
-    - echo "Successfully published to TestPyPI"
+    - python -m twine upload --repository testpypi dist/*
+        --username __token__ --password $TEST_PYPI_TOKEN
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-    - if: $CI_COMMIT_TAG =~ /^v.*-rc.*$/
-    - if: $CI_COMMIT_TAG =~ /^v.*-alpha.*$/
-    - if: $CI_COMMIT_TAG =~ /^v.*-beta.*$/
+    - if: $CI_COMMIT_TAG =~ /^v.*-(rc|alpha|beta).*$/
   environment:
     name: test-pypi
     url: https://test.pypi.org/project/gasfir/
 
-# Publish to PyPI (production) - only for major releases
 publish-pypi:
   stage: publish
   image: python:${PYTHON_VERSION}-slim
   before_script:
-    - python -V
-    - pip install --upgrade pip setuptools wheel twine
+    - pip install --upgrade pip twine
   script:
-    - echo "Publishing to PyPI (production)..."
     - python -m twine upload dist/* --username __token__ --password $PYPI_TOKEN
-    - echo "Successfully published to PyPI"
   rules:
-    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/  # Only for stable releases (no alpha/beta/rc)
-      when: manual  # Manual approval required for production releases
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/
+      when: manual
   environment:
     name: production
     url: https://pypi.org/project/gasfir/
-
-# Security scan
-security-scan:
-  stage: test
-  image: python:${PYTHON_VERSION}-slim
-  before_script:
-    - python -V
-    - pip install --upgrade pip setuptools wheel
-    - pip install safety bandit
-  script:
-    - echo "Running security scans..."
-    - safety check --json --output safety-report.json || true
-    - bandit -r src/ -f json -o bandit-report.json || true
-    - echo "Security scans completed"
-  artifacts:
-    reports:
-      security: safety-report.json
-    paths:
-      - safety-report.json
-      - bandit-report.json
-    expire_in: 1 week
-  rules:
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-
-# Performance test
-performance:
-  stage: test
-  image: python:${PYTHON_VERSION}-slim
-  before_script:
-    - python -V
-    - pip install --upgrade pip setuptools wheel
-    - pip install -e ".[dev]"
-  script:
-    - echo "Running performance tests..."
-    - pytest tests/test_integration.py::TestPerformanceIntegration -v
-    - echo "Performance tests completed"
-  rules:
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-
-# Notify on failure
-notify-failure:
-  stage: .post
-  image: alpine:latest
-  before_script:
-    - apk add --no-cache curl
-  script:
-    - |
-      if [ "$CI_PIPELINE_STATUS" = "failed" ]; then
-        echo "Pipeline failed! Notifying team..."
-        # Add your notification logic here (Slack, email, etc.)
-        # curl -X POST -H 'Content-type: application/json' \
-        #   --data '{"text":"Pipeline failed for $CI_PROJECT_NAME"}' \
-        #   $SLACK_WEBHOOK_URL
-      fi
-  rules:
-    - if: $CI_PIPELINE_STATUS == "failed"
-  when: on_failure
-  allow_failure: true 

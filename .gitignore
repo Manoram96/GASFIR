@@ -10,9 +10,16 @@ src/gasfir/__pychache__/*
 *.pyd
 *.ipynb
 *.pyc
-# Virtual environments
+# Virtual environments (venv / conda)
 env/
 venv/
+.env/
+.venv/
+# Conda environment lock files (environment.yml is tracked; locks are not)
+conda-lock.yml
+# Numba disk cache
+.numba_cache/
+__numba_cache__/
 
 # Java
 *.class
@@ -37,3 +44,7 @@ logs/
 .vscode/
 *.sublime-workspace
 *.sublime-project
+
+# Run outputs
+Diamond_TBmBJ/
+results/

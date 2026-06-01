@@ -6,13 +6,27 @@
 Welcome to GASFIR's documentation!
 ==================================
 
-**General Approximator for Strong Field Ionization Rates**
+**General Approximator for Strong-Field Ionization Rates**
 
-GASFIR is a comprehensive Python package for calculating ionization rates and probabilities in atoms and molecules under strong laser fields. The package implements three different methods:
+GASFIR is the Python implementation of the ionization-rate retrieval framework
+introduced in:
 
-1. **GASFIR** (Gaussian Smoothed Field Ionization Rates)
-2. **Exact SFA** (Strong Field Approximation)
-3. **QS** (Quasi-Static)
+   | Agarwal, Scrinzi & Yakovlev,
+   | *General approximator for strong-field ionization rates*,
+   | **Physical Review A 113**, L021101 (2026).
+   | DOI: `10.1103/vxgm-kdtt <https://doi.org/10.1103/vxgm-kdtt>`_
+
+It addresses the long-standing problem of determining accurate, time-resolved
+ionization rates for atoms in strong laser fields — a quantity fundamental to
+attosecond science.  By fitting a five-parameter kernel to ionization
+probabilities of few-cycle laser pulses it retrieves sub-optical-cycle
+ionization dynamics within and beyond the strong-field approximation.
+
+Three calculation methods are provided:
+
+1. **GASFIR** — semi-analytic kernel (Eqs. 2, 3, 7 of the paper)
+2. **Exact SFA** — full numerical saddle-point integration of the SFA kernel
+3. **QS** — quasistatic (tunneling) limit; connects to ADK/PPT theory
 
 .. image:: _static/logo.png
    :alt: GASFIR Logo
@@ -35,7 +49,7 @@ Basic usage:
    from gasfir import create_pulse, get_diabatic_ionization_probability, get_parameters
    
    # Create a laser pulse
-   laser = create_pulse(800, 1e14, 0, 30)  # 800nm, 1e14 W/cm2, CEP=0, 30fs
+   laser = create_pulse(800, 1e14, 0, 6)  # 800 nm, 1e14 W/cm², CEP=0, 6 optical cycles
    
    # Get parameters for hydrogen
    params = get_parameters("Hydrogen_SFA")
