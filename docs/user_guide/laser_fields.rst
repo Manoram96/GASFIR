@@ -8,6 +8,7 @@ GASFIR represents laser pulses as objects derived from the abstract base class
 * :class:`gasfir.EllipticalCosNPulse` — elliptically polarized cos\ :sup:`N` envelope pulse.
 * :class:`gasfir.DataPulse` — pulse from user-supplied E(t) or A(t) numerical data.
 * ``SumOfPulses`` — superposition of any number of ``Pulse`` objects (``gasfir.pulse``).
+* :class:`gasfir.TIPTOE` — pump–probe delay scanner with Nyquist-sampled delay grid.
 
 Creating a Pulse
 ----------------
@@ -58,6 +59,35 @@ Use the :class:`gasfir.AtomicUnits` class for unit conversions::
 
     t_fs = t * AtomicUnits.fs          # convert from a.u. to femtoseconds
     E_SI = E * AtomicUnits.Volts_per_meter  # convert to V/m
+
+Pump–probe delay scanning — TIPTOE
+------------------------------------
+
+:class:`gasfir.TIPTOE` holds a strong pump fixed and scans a weak probe in
+time, returning a :class:`~gasfir.pulse.SumOfPulses` at each delay.  The
+companion method :meth:`~gasfir.TIPTOE.return_delay_array` applies the
+Nyquist sampling theorem to produce a correctly-sampled delay grid::
+
+    from gasfir import TIPTOE, create_pulse, get_diabatic_ionization_probability, get_parameters
+
+    pump  = create_pulse(800, 3e14, 0, 3)   # strong pump
+    probe = create_pulse(800, 1e13, 0, 1)   # weak probe
+    scanner = TIPTOE(pump, probe)
+
+    # Nyquist-sampled delays: step = T₀/4 by default (4 samples/cycle)
+    delays = scanner.return_delay_array()
+    params = get_parameters("H_SFA")
+
+    probs = [
+        get_diabatic_ionization_probability(pulse=scanner.at_delay(tau), param_dict=params)
+        for tau in delays
+    ]
+
+The step size is ``T₀ / oversample`` where ``T₀ = 2π / max(ω_pump, ω_probe)``
+and ``oversample=4`` (default, giving 2× Nyquist margin).  Pass a larger
+value for carrier-envelope resolved scans::
+
+    delays_fine = scanner.return_delay_array(oversample=8)
 
 Numerical / data-driven pulses
 -------------------------------

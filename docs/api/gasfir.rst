@@ -66,6 +66,10 @@ Classes
    :undoc-members:
    :show-inheritance:
 
+.. autoclass:: gasfir.TIPTOE
+   :members:
+   :undoc-members:
+
 .. autoclass:: gasfir.EllipticalCosNPulse
    :members:
    :undoc-members:
