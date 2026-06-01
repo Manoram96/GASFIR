@@ -23,9 +23,16 @@ copyright = '2024, Manoram Agarwal'
 author = 'Manoram Agarwal'
 email = 'manoram.agarwal@mpq.mpg.de'
 
-# The full version, including alpha/beta/rc tags
-release = '1.0.0rc1'
-version = '1.0.0'
+# Version is derived from the installed package metadata so each RTD build
+# (latest / stable / a specific tag) reports its own version rather than a
+# hardcoded string.  Falls back gracefully for an uninstalled source checkout.
+try:
+    from importlib.metadata import version as _pkg_version
+
+    release = _pkg_version("gasfir")          # full version, e.g. "1.0.0rc1"
+    version = ".".join(release.split(".")[:2])  # short X.Y, e.g. "1.0"
+except Exception:
+    release = version = "0.0.0"
 
 # -- General configuration ---------------------------------------------------
 
