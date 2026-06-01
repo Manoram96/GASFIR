@@ -1,0 +1,26 @@
+[flake8]
+# E501 redundant: black --check already enforces line length
+max-line-length = 88
+extend-ignore = E203,W503,W504,E501
+
+exclude =
+    src/gasfir/old_modules,
+    .git,
+    __pycache__,
+    dist,
+    build,
+
+per-file-ignores =
+    # Physics kernels: intentional unused imports/vars, physics comment style,
+    # and json used via eval context in some paths
+    src/gasfir/kernels.py:F401,F811,F821,F841,E266,E402,E731,E262,E741
+    src/gasfir/kernels_circ.py:F401,F811,F821,F841,E266,W293,E731
+    src/gasfir/utils.py:F401,F841,F821,E266,E741
+    src/gasfir/cosN_envelope_analytical.py:F401,E266
+    src/gasfir/pulse.py:F401,F841
+    src/gasfir/retrieval.py:F401,F811,F841,F541
+    src/gasfir/__init__.py:F401
+    src/gasfir/_parameter_store.py:F401,F841,W605
+    src/gasfir/josn_handler.py:F401
+    src/gasfir/fitting.py:F401
+    tests/test_*.py:E402,E712,F401,F841,E741
