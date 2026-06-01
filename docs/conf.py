@@ -45,7 +45,6 @@ extensions = [
     'sphinx_rtd_theme',
     'sphinx_autodoc_typehints',
     'sphinx_copybutton',
-    'sphinx_tabs.tabs',
     'myst_parser',
 ]
 
@@ -190,11 +189,6 @@ todo_include_todos = True
 copybutton_prompt_text = r">>> |\.\.\. |\$ |In \[\d*\]: | {2,5}\.\.\.: | {5,8}: "
 copybutton_prompt_is_regexp = True
 copybutton_line_continuation_character = "\\"
-
-# -- Options for sphinx-tabs extension --------------------------------------
-
-# Sphinx tabs settings
-sphinx_tabs_disable_tab_closing = True
 
 # -- Options for MathJax ----------------------------------------------------
 

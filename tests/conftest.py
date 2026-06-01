@@ -22,7 +22,31 @@ from physics import (
     I_TUNNEL_Wcm2,
 )
 
-from gasfir import create_pulse
+from gasfir import (
+    create_pulse,
+    get_diabatic_ionization_probability,
+    get_parameters,
+)
+
+# ---------------------------------------------------------------------------
+# JIT warm-up — compile Numba kernels once before any test runs
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="session", autouse=True)
+def warmup_numba_kernels():
+    """Trigger Numba JIT compilation once before the test suite starts.
+
+    The first call to the SFA/QS/diabatic kernel compiles all @njit functions,
+    which takes ~2 minutes on a cold cache.  Running a tiny pulse here (0.1
+    optical cycles) pays that cost once so every individual test is fast.
+    """
+    _laser = create_pulse(wavel=800, intens=1e14, cep=0, fwhmCyc=0.1)
+    _params = get_parameters("H_SFA")
+    _params["div_p"] = 1
+    _params["div_theta"] = 1
+    get_diabatic_ionization_probability(pulse=_laser, param_dict=_params)
+
 
 # ---------------------------------------------------------------------------
 # Session-scoped fixtures
