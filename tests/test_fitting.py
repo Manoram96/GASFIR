@@ -1,9 +1,13 @@
 """Tests for the fitting module of GASFIR."""
 
-import lmfit
 import numpy as np
-import pandas as pd
 import pytest
+
+lmfit = pytest.importorskip(
+    "lmfit",
+    reason="lmfit not installed — run `pip install gasfir[retrieval]`",
+)
+import pandas as pd
 
 from gasfir import (
     create_pulse,

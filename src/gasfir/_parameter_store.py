@@ -269,7 +269,7 @@ def _write_parameters(new_parameters: Dict[str, Dict[str, float]]) -> None:
 
 
 def return_parameter_table():
-    """Return a formatted string of all parameters for display in a latex table.
+    r"""Return a formatted string of all parameters for display in a latex table.
     format: medium_name  & a0 & a1 & a2 & a3 & a4 & E_g & m_eff \\
     \begin{tabularx}{\\linewidth}{@{} l *{5}{>{\raggedleft\arraybackslash}X} @{}}
         \toprule
