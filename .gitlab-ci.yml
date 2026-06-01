@@ -8,6 +8,11 @@ stages:
 variables:
   PIP_CACHE_DIR: "$CI_PROJECT_DIR/.pip-cache"
   PYTHON_VERSION: "3.11"
+  # Redirect Numba's on-disk JIT cache (from @njit(cache=True)) to a single
+  # directory that is persisted across CI runs.  Without this the slim CI
+  # containers start with an empty cache and recompile every kernel on every
+  # run (~2 min/job).
+  NUMBA_CACHE_DIR: "$CI_PROJECT_DIR/.numba-cache"
 
 # ---------------------------------------------------------------------------
 # Reusable cache anchors
@@ -24,6 +29,25 @@ variables:
       paths:
         - .pytest_cache/
       policy: pull-push
+    # Numba JIT cache — keyed per Python version (cache artifacts are
+    # version-specific) and per branch.  Reused across runs so kernels are
+    # only recompiled when their source actually changes (Numba validates
+    # each entry against the source file's size, which changes on real edits).
+    - key: numba-cache-$PYTHON_VERSION-$CI_COMMIT_REF_SLUG
+      paths:
+        - .numba-cache/
+      policy: pull-push
+
+# ---------------------------------------------------------------------------
+# Shared setup: stabilise source mtimes so the persisted Numba cache stays
+# valid across runs.  Numba stamps each cache entry with (st_mtime, st_size)
+# of the source file; a fresh `git checkout` rewrites mtimes, which would
+# otherwise invalidate the whole cache.  Pinning every source file to a fixed
+# timestamp makes unchanged files validate (size still guards real edits).
+# ---------------------------------------------------------------------------
+.numba-cache-setup: &numba-cache-setup
+  - mkdir -p "$NUMBA_CACHE_DIR"
+  - find src -name '*.py' -exec touch -t 202401010000.00 {} +
 
 # ---------------------------------------------------------------------------
 # Reusable path triggers
@@ -54,6 +78,7 @@ test:
   before_script:
     - pip install --upgrade pip
     - pip install -e ".[dev]"
+    - *numba-cache-setup
   script:
     - black --check --diff src/ tests/
     - isort --check-only --diff src/ tests/
@@ -99,6 +124,7 @@ test-matrix:
   before_script:
     - pip install --upgrade pip
     - pip install -e ".[dev]"
+    - *numba-cache-setup
   script:
     - pytest tests/ -m "not slow" -q --junitxml=report.xml
   artifacts:
@@ -121,6 +147,7 @@ performance:
   before_script:
     - pip install --upgrade pip
     - pip install -e ".[dev]"
+    - *numba-cache-setup
   script:
     - pytest tests/test_integration.py::TestPerformanceIntegration -v
   rules:
