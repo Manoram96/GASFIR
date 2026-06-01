@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import List, Dict, Any
 
 # Add the src directory to the path
-sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 def get_module_info(module_name: str) -> Dict[str, Any]:
     """Extract information about a module."""
@@ -112,7 +112,7 @@ def generate_api_docs():
     ]
     
     # Create docs/api directory if it doesn't exist
-    api_dir = Path(__file__).parent.parent / "docs" / "api"
+    api_dir = Path(__file__).resolve().parents[2] / "docs" / "api"
     api_dir.mkdir(exist_ok=True)
     
     # Generate documentation for each module
@@ -164,7 +164,7 @@ def generate_api_index(api_dir: Path, modules: List[str]):
 
 def generate_examples():
     """Generate example documentation."""
-    examples_dir = Path(__file__).parent.parent / "docs" / "examples"
+    examples_dir = Path(__file__).resolve().parents[2] / "docs" / "examples"
     examples_dir.mkdir(exist_ok=True)
     
     # Basic usage example

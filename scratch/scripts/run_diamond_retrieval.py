@@ -26,7 +26,7 @@ import logging
 import sys
 from pathlib import Path
 
-_REPO = Path(__file__).resolve().parent.parent
+_REPO = Path(__file__).resolve().parents[2]  # scratch/scripts/<file> -> repo root
 sys.path.insert(0, str(_REPO / "src"))
 
 logging.basicConfig(

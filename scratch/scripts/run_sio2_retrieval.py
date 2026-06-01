@@ -32,7 +32,7 @@ import sys
 from pathlib import Path
 
 # ── make the package importable when running from the repo root ──────────────
-_REPO = Path(__file__).resolve().parent.parent
+_REPO = Path(__file__).resolve().parents[2]  # scratch/scripts/<file> -> repo root
 sys.path.insert(0, str(_REPO / "src"))
 
 import logging
