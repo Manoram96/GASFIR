@@ -42,21 +42,88 @@ Install GASFIR:
 
    pip install gasfir
 
-Basic usage:
+**Browse available materials**
+
+Call :func:`get_parameters` with no argument to print all built-in parameter
+sets:
+
+.. code-block:: python
+
+   from gasfir import get_parameters
+
+   get_parameters()  # prints a table of all available material keys
+
+**Ionization probability (GASFIR kernel)**
 
 .. code-block:: python
 
    from gasfir import create_pulse, get_diabatic_ionization_probability, get_parameters
-   
-   # Create a laser pulse
-   laser = create_pulse(800, 1e14, 0, 6)  # 800 nm, 1e14 W/cm², CEP=0, 6 optical cycles
-   
-   # Get parameters for hydrogen
+
+   # Create a laser pulse: 800 nm, 1e14 W/cm², CEP=0, 6 optical cycles
+   laser = create_pulse(800, 1e14, 0, 6)
+
+   # Load GASFIR parameters for hydrogen
    params = get_parameters("Hydrogen_SFA")
-   
-   # Calculate ionization probability
-   prob = get_diabatic_ionization_probability(laser_field=laser, param_dict=params)
+
+   # Compute total ionization probability
+   prob = get_diabatic_ionization_probability(pulse=laser, param_dict=params)
    print(f"Ionization probability: {prob:.6f}")
+
+**Time-resolved ionization rate**
+
+.. code-block:: python
+
+   from gasfir import create_pulse, get_diabatic_ionization_rate, get_parameters
+   import numpy as np
+
+   laser = create_pulse(800, 1e14, 0, 6)
+   params = get_parameters("Hydrogen_SFA")
+
+   t_grid = laser.t          # time grid in atomic units
+   rate = get_diabatic_ionization_rate(t_grid, laser, params)
+   # rate[i] is the instantaneous ionization rate at t_grid[i]
+
+**Quasi-static (tunneling) rate**
+
+.. code-block:: python
+
+   from gasfir import create_pulse, get_quasi_static_rate_for_field, get_parameters
+
+   laser = create_pulse(800, 1e14, 0, 6)
+   params = get_parameters("Hydrogen_SFA")
+
+   field_values = laser.E    # electric field array in atomic units
+   qs_rate = get_quasi_static_rate_for_field(field_values, params)
+
+**Exact SFA calculation**
+
+Swap in an SFA parameter set — the same probability function is used:
+
+.. code-block:: python
+
+   from gasfir import create_pulse, get_diabatic_ionization_probability, get_parameters
+
+   laser = create_pulse(800, 1e14, 0, 6)
+   params_sfa = get_parameters("H_SFA")   # exact SFA parameters for hydrogen
+
+   prob_sfa = get_diabatic_ionization_probability(pulse=laser, param_dict=params_sfa)
+   print(f"Exact SFA probability: {prob_sfa:.6f}")
+
+**Batch processing over intensities**
+
+.. code-block:: python
+
+   from gasfir import create_pulse, get_diabatic_ionization_probability, get_parameters
+
+   params = get_parameters("Hydrogen_SFA")
+   intensities = [5e13, 1e14, 2e14, 5e14]  # W/cm²
+
+   results = []
+   for I in intensities:
+       laser = create_pulse(800, I, 0, 6)
+       prob = get_diabatic_ionization_probability(pulse=laser, param_dict=params)
+       results.append((I, prob))
+       print(f"I = {I:.0e} W/cm²  ->  P = {prob:.6f}")
 
 Features
 --------

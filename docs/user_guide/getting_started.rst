@@ -62,13 +62,58 @@ Every GASFIR calculation follows three steps:
     prob   = get_diabatic_ionization_probability(pulse=laser, param_dict=params)
     print(f"P = {prob:.4e}")
 
+Ionization Rate Models
+----------------------
+
+GASFIR provides three ionization rate models, selectable by the function you
+call after creating a pulse and loading parameters:
+
+**Diabatic probability** (recommended for most uses — accounts for
+non-adiabatic corrections):
+
+.. code-block:: python
+
+    from gasfir import get_diabatic_ionization_probability
+
+    prob = get_diabatic_ionization_probability(pulse=laser, param_dict=params)
+
+**Quasi-static (QS) rate** (adiabatic limit; fastest to evaluate):
+
+.. code-block:: python
+
+    from gasfir import get_QS_ionization_probability
+
+    prob_qs = get_QS_ionization_probability(pulse=laser, param_dict=params)
+
+**Exact SFA** (strong-field approximation; most accurate for atoms in the
+tunnelling–multiphoton crossover regime):
+
+.. code-block:: python
+
+    from gasfir import get_SFA_ionization_probability
+
+    prob_sfa = get_SFA_ionization_probability(pulse=laser, param_dict=params)
+
+All three functions accept the same ``pulse`` and ``param_dict`` arguments and
+return a scalar probability (float).
+
 Available Parameter Sets
 ------------------------
 
-::
+Calling :func:`gasfir.get_parameters` with no argument returns a list of all
+built-in medium names, including their aliases:
 
-    from gasfir import get_parameters
-    print(get_parameters())   # list all built-in names
+.. code-block:: python
+
+    import gasfir
+    gasfir.get_parameters()  # prints table of all available materials
+
+The full table of built-in parameter sets is shown below.  It is
+auto-generated at docs build time by a ``conf.py`` hook that writes
+``docs/_static/parameter_table.txt``:
+
+.. literalinclude:: ../_static/parameter_table.txt
+   :language: text
 
 See :doc:`parameters` for a full description of each set.
 
@@ -85,6 +130,42 @@ First ionization potentials for all 118 elements are built into GASFIR::
 
 These values are used automatically when fitting a medium not yet in the
 parameter store — you only need to provide E_g for crystals.
+
+Batch Processing
+----------------
+
+**Intensity scan** — compute ionization probabilities over a range of
+intensities:
+
+.. code-block:: python
+
+    import numpy as np
+    from gasfir import create_pulse, get_diabatic_ionization_probability, get_parameters
+
+    params = get_parameters("H_SFA")
+    intensities = np.logspace(13, 15, 20)  # W/cm^2
+    probs = [
+        get_diabatic_ionization_probability(
+            pulse=create_pulse(800, I, 0, 6), param_dict=params
+        )
+        for I in intensities
+    ]
+
+**Residual computation** — evaluate fit residuals over a dataset (useful when
+implementing custom cost functions):
+
+.. code-block:: python
+
+    from gasfir import get_diabatic_ionization_probability
+    import numpy as np
+
+    def compute_residuals(params, data_df):
+        """data_df has columns: pulses (Pulse objects), Y (measured probabilities)"""
+        predicted = np.array([
+            get_diabatic_ionization_probability(pulse=row.pulses, param_dict=params)
+            for _, row in data_df.iterrows()
+        ])
+        return predicted - data_df["Y"].values
 
 Parameter Fitting & Retrieval (``gasfir[retrieval]``)
 ------------------------------------------------------

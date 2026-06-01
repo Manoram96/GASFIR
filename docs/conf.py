@@ -14,6 +14,7 @@ import os
 import sys
 sys.path.insert(0, os.path.abspath('..'))
 sys.path.insert(0, os.path.abspath('../src'))
+sys.path.insert(0, os.path.abspath('_ext'))
 
 # -- Project information -----------------------------------------------------
 
@@ -23,8 +24,8 @@ author = 'Manoram Agarwal'
 email = 'manoram.agarwal@mpq.mpg.de'
 
 # The full version, including alpha/beta/rc tags
-release = '0.6.0'
-version = '0.6.0'
+release = '1.0.0rc1'
+version = '1.0.0'
 
 # -- General configuration ---------------------------------------------------
 
@@ -43,6 +44,7 @@ extensions = [
     'sphinx.ext.doctest',
     'sphinx.ext.githubpages',
     'sphinx_rtd_theme',
+    'generate_parameter_table',   # auto-generates _static/parameter_table.txt
     'sphinx_autodoc_typehints',
     'sphinx_copybutton',
     'myst_parser',
