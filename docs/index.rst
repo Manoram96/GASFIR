@@ -68,17 +68,11 @@ Features
 * **Comprehensive Documentation**: Detailed API documentation and examples
 * **Extensive Testing**: Thorough test suite with high coverage
 
-Installation
-------------
-
 .. toctree::
    :maxdepth: 2
    :caption: Installation
 
    installation
-
-User Guide
-----------
 
 .. toctree::
    :maxdepth: 2
@@ -89,9 +83,6 @@ User Guide
    user_guide/ionization_calculations
    user_guide/parameters
    user_guide/examples
-
-API Reference
--------------
 
 .. toctree::
    :maxdepth: 2
@@ -104,9 +95,6 @@ API Reference
    api/fitting
    api/parameter_store
 
-Examples
---------
-
 .. toctree::
    :maxdepth: 2
    :caption: Examples
@@ -115,9 +103,6 @@ Examples
    examples/advanced_usage
    examples/parameter_fitting
    examples/performance_optimization
-
-Development
------------
 
 .. toctree::
    :maxdepth: 2
@@ -133,26 +118,3 @@ Indices and tables
 * :ref:`genindex`
 * :ref:`modindex`
 * :ref:`search`
-
-.. toctree::
-   :hidden:
-
-   installation
-   user_guide/getting_started
-   user_guide/laser_fields
-   user_guide/ionization_calculations
-   user_guide/parameters
-   user_guide/examples
-   api/gasfir
-   api/pulse
-   api/kernels
-   api/utils
-   api/fitting
-   api/parameter_store
-   examples/basic_usage
-   examples/advanced_usage
-   examples/parameter_fitting
-   examples/performance_optimization
-   development/contributing
-   development/testing
-   development/releasing 
