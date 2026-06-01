@@ -42,6 +42,8 @@ Example:
 
 from importlib.metadata import PackageNotFoundError, version
 
+# Resolve the installed package version (falls back to "unknown" for an
+# editable/source checkout that was never installed).
 try:
     __version__ = version("gasfir")
 except PackageNotFoundError:
