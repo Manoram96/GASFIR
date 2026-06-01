@@ -207,7 +207,7 @@ publish-testpypi:
     # Sanity-check: only upload wheels that match the current tag / branch,
     # to avoid accidentally uploading a stale artifact from a previous run.
     - ls -la dist/
-    - python -m twine upload --repository testpypi dist/* --skip-existing --verbose
+    - python -m twine upload --repository testpypi dist/*.whl --skip-existing --verbose
   rules:
     # Only publish when a fresh wheel was built (same changes guard as build)
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
@@ -230,7 +230,7 @@ publish-pypi:
     - pip install --upgrade pip twine
   script:
     - ls -la dist/
-    - python -m twine upload dist/* --skip-existing --verbose
+    - python -m twine upload dist/*.whl --skip-existing --verbose
   rules:
     - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/
       when: manual
