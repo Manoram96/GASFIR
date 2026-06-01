@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "gasfir"
-version = "1.0.0rc2"
+version = "1.0.0"
 description = "General approximator for strong-field ionization rates — retrieval of sub-cycle ionization dynamics from ab initio or experimental probabilities (Agarwal, Scrinzi & Yakovlev, PRA 113, L021101, 2026)"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -17,7 +17,7 @@ maintainers = [
     {name = "Manoram Agarwal", email = "manoram.agarwal@mpq.mpg.de"}
 ]
 classifiers = [
-    "Development Status :: 4 - Beta",
+    "Development Status :: 5 - Production/Stable",
     "Intended Audience :: Science/Research",
     "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",

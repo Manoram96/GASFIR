@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-06-01
+
+First stable release, accompanying the published paper
+(Agarwal, Scrinzi & Yakovlev, *Phys. Rev. A* **113**, L021101, 2026).
+
 ### Added
 - Comprehensive test suite with unit, integration, and performance tests
 - GitLab CI/CD pipeline for automated testing, building, and publishing
