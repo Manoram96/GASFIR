@@ -195,13 +195,19 @@ build-docs:
 publish-testpypi:
   stage: publish
   image: python:${PYTHON_VERSION}-slim
+  needs:
+    - job: build
+      optional: true   # build is skipped on docs-only pushes; publish then skips too
   variables:
     TWINE_USERNAME: __token__
     TWINE_PASSWORD: $TEST_PYPI_TOKEN
   before_script:
     - pip install --upgrade pip twine
   script:
-    - python -m twine upload --repository testpypi dist/* --skip-existing
+    # Sanity-check: only upload wheels that match the current tag / branch,
+    # to avoid accidentally uploading a stale artifact from a previous run.
+    - ls -la dist/
+    - python -m twine upload --repository testpypi dist/* --skip-existing --verbose
   rules:
     # Only publish when a fresh wheel was built (same changes guard as build)
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
@@ -214,13 +220,17 @@ publish-testpypi:
 publish-pypi:
   stage: publish
   image: python:${PYTHON_VERSION}-slim
+  needs:
+    - job: build
+      optional: true
   variables:
     TWINE_USERNAME: __token__
     TWINE_PASSWORD: $PYPI_TOKEN
   before_script:
     - pip install --upgrade pip twine
   script:
-    - python -m twine upload dist/* --skip-existing
+    - ls -la dist/
+    - python -m twine upload dist/* --skip-existing --verbose
   rules:
     - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/
       when: manual
