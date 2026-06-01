@@ -174,6 +174,62 @@ class TestTIPTOEPhysics:
             f"P={P_pump:.4f} by {abs(P_separated - P_pump)/P_pump:.1%}"
         )
 
+    def test_zero_delay_equals_quadruple_intensity(self, h_sfa):
+        """pump + probe (same pulse) at delay=0 → field doubles → P = P(4I).
+
+        When two identical pulses overlap perfectly at zero delay:
+          A_total(t) = 2 × A_single(t)   →   E_total = 2 × E_single
+          E_0 ∝ √I,  so  (2E_0)² = 4I
+
+        Therefore P(TIPTOE, delay=0) must equal P(single pulse at 4×I).
+        """
+        I = 1e13   # low intensity → small P, no saturation
+        pump  = create_pulse(800, I, 0, 2)
+        probe = create_pulse(800, I, 0, 2)   # identical copy
+
+        P_tiptoe = get_diabatic_ionization_probability(
+            pulse=TIPTOE(pump, probe).at_delay(0.0), param_dict=h_sfa
+        )
+        P_4I = get_diabatic_ionization_probability(
+            pulse=create_pulse(800, 4 * I, 0, 2), param_dict=h_sfa
+        )
+
+        rel_err = abs(P_tiptoe - P_4I) / P_4I
+        assert rel_err < 0.001, (
+            f"P(TIPTOE delay=0) = {P_tiptoe:.4e}  ≠  P(4I) = {P_4I:.4e}  "
+            f"(rel error {rel_err:.2%}, expected < 0.1 %)"
+        )
+
+    def test_zero_overlap_equals_twice_single(self, h_sfa):
+        """Completely separated pulses give P ≈ 2 × P_single.
+
+        When the probe is shifted beyond the pump's time window there is no
+        overlap.  For small ionisation probabilities (P ≪ 1) the two events
+        are independent and:
+          P_total ≈ P_pump + P_probe = 2 × P_single   (identical pulses)
+        """
+        I = 1e13   # keep P small so the linear approximation holds
+        pump  = create_pulse(800, I, 0, 2)
+        probe = create_pulse(800, I, 0, 2)
+
+        # Shift probe completely beyond the pump
+        p_min, p_max = pump.get_time_interval()
+        r_min, r_max = probe.get_time_interval()
+        sep_delay = (p_max - p_min) / 2 + (r_max - r_min) / 2 + 50.0
+
+        P_sep    = get_diabatic_ionization_probability(
+            pulse=TIPTOE(pump, probe).at_delay(sep_delay), param_dict=h_sfa
+        )
+        P_single = get_diabatic_ionization_probability(
+            pulse=create_pulse(800, I, 0, 2), param_dict=h_sfa
+        )
+
+        ratio = P_sep / (2.0 * P_single)
+        assert abs(ratio - 1.0) < 0.02, (
+            f"P(separated) / (2 × P_single) = {ratio:.4f}  "
+            f"(expected ≈ 1.0, tolerance 2 %)"
+        )
+
     def test_delay_scan_has_oscillation(self, scanner, h_sfa):
         """P(τ) over a short delay range oscillates with the optical period."""
         T0 = 2.0 * np.pi / scanner.probe.get_w0()
