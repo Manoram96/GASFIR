@@ -55,7 +55,7 @@ test-matrix:
   image: python:${PYTHON_VERSION}-slim
   parallel:
     matrix:
-      - PYTHON_VERSION: ["3.8", "3.9", "3.10", "3.11", "3.12"]
+      - PYTHON_VERSION: ["3.10", "3.11", "3.12"]
   before_script:
     - python -V
     - pip install --upgrade pip setuptools wheel
