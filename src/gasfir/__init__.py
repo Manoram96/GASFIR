@@ -1,13 +1,24 @@
-"""GASFIR: General Approximator for Strong Field Ionization Rates.
+"""GASFIR: General Approximator for Strong-Field Ionization Rates.
 
-This package provides tools for calculating ionization rates and probabilities
-in atoms and molecules under strong laser fields.
+Python implementation of the ionization-rate retrieval framework introduced in:
 
-The package implements three different methods:
+    Agarwal, Scrinzi & Yakovlev,
+    "General approximator for strong-field ionization rates",
+    Physical Review A 113, L021101 (2026).
+    https://doi.org/10.1103/vxgm-kdtt
 
-1. GASFIR (Gaussian Smoothed Field Ionization Rates)
-2. Exact SFA (Strong Field Approximation)
-3. QS (Quasi-Static)
+GASFIR retrieves sub-optical-cycle ionization dynamics from ionization
+probabilities of few-cycle laser pulses.  The five-parameter kernel
+
+    K(t, T) = E₊ E₋ exp{iT[2Iₚ + σ²_A(t,T)]} f(t, T)
+
+provides a versatile framework within and beyond the strong-field approximation.
+
+Three calculation methods are provided:
+
+1. GASFIR — semi-analytic kernel (Eqs. 2, 3, 7 of the paper)
+2. Exact SFA — full numerical saddle-point integration
+3. QS — quasistatic (tunneling) limit; connects to ADK/PPT theory
 
 Core install (``pip install gasfir``)
 --------------------------------------

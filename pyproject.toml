@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "gasfir"
 version = "0.8.0"
-description = "General Approximator for Strong Field Ionization Rates - A package for calculating ionization rates and probabilities"
+description = "General approximator for strong-field ionization rates — retrieval of sub-cycle ionization dynamics from ab initio or experimental probabilities (Agarwal, Scrinzi & Yakovlev, PRA 113, L021101, 2026)"
 readme = "README.md"
 requires-python = ">=3.8"
 license = {file = "LICENSE"}

@@ -1,4 +1,4 @@
-# GASFIR: General Approximator for Strong Field Ionization Rates
+# GASFIR: General Approximator for Strong-Field Ionization Rates
 
 [![PyPI version](https://badge.fury.io/py/gasfir.svg)](https://badge.fury.io/py/gasfir)
 [![Python 3.8+](https://img.shields.io/badge/python-3.8+-blue.svg)](https://www.python.org/downloads/)
@@ -6,13 +6,26 @@
 [![Documentation](https://img.shields.io/badge/docs-latest-brightgreen.svg)](https://gasfir.readthedocs.io)
 [![Tests](https://gitlab.mpcdf.mpg.de/gaf/gasfir/badges/main/pipeline.svg)](https://gitlab.mpcdf.mpg.de/gaf/gasfir/-/pipelines)
 [![Coverage](https://gitlab.mpcdf.mpg.de/gaf/gasfir/badges/main/coverage.svg)](https://gitlab.mpcdf.mpg.de/gaf/gasfir/-/pipelines)
+[![DOI](https://img.shields.io/badge/DOI-10.1103%2Fvxgm--kdtt-blue)](https://doi.org/10.1103/vxgm-kdtt)
 
-A Python package for calculating strong-field ionization rates and probabilities in atoms,
-molecules, and solids. GASFIR implements three methods:
+GASFIR is a Python package implementing the ionization-rate retrieval framework
+introduced in:
 
-1. **GASFIR** — Gaussian Smoothed Field Ionization Rates (semi-analytic, fast)
-2. **Exact SFA** — Strong Field Approximation (numerical saddle-point)
-3. **QS** — Quasi-Static (tunnel-ionization limit)
+> **Agarwal, Scrinzi & Yakovlev** — *General approximator for strong-field ionization rates*  
+> *Physical Review A* **113**, L021101 (2026) — [10.1103/vxgm-kdtt](https://doi.org/10.1103/vxgm-kdtt)
+
+It addresses the long-standing problem of determining accurate, time-resolved
+ionization rates for atoms in strong laser fields — a quantity fundamental to
+attosecond science.  By fitting a five-parameter kernel to ionization
+probabilities computed for a set of few-cycle laser pulses, GASFIR retrieves
+sub-optical-cycle ionization dynamics within and beyond the strong-field
+approximation.
+
+Three calculation methods are provided:
+
+1. **GASFIR** — semi-analytic kernel, Eqs. (2), (3), (7) of the paper; fast
+2. **Exact SFA** — full numerical saddle-point integration of the SFA kernel, Eq. (6)
+3. **QS** — quasistatic (tunneling) limit, Eq. (9); connects to ADK/PPT theory
 
 All internal quantities are in **atomic units** unless stated otherwise.
 
@@ -410,12 +423,19 @@ MIT — see [LICENSE](LICENSE).
 
 ## Citation
 
+If you use GASFIR in your research, please cite the paper:
+
 ```bibtex
-@software{gasfir2024,
-  title  = {GASFIR: General Approximator for Strong Field Ionization Rates},
-  author = {Agarwal, Manoram},
-  year   = {2024},
-  url    = {https://gitlab.mpcdf.mpg.de/gaf/gasfir}
+@article{Agarwal2026gasfir,
+  title     = {General approximator for strong-field ionization rates},
+  author    = {Agarwal, Manoram and Scrinzi, Armin and Yakovlev, Vladislav S.},
+  journal   = {Physical Review A},
+  volume    = {113},
+  pages     = {L021101},
+  year      = {2026},
+  publisher = {American Physical Society},
+  doi       = {10.1103/vxgm-kdtt},
+  url       = {https://doi.org/10.1103/vxgm-kdtt}
 }
 ```
 
