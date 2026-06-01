@@ -86,10 +86,11 @@ test:
       changes: *src-changes
 
 # ---------------------------------------------------------------------------
-# Python version matrix — source changes on main only
+# Python version matrix — only after test passes on main
 # ---------------------------------------------------------------------------
 test-matrix:
   stage: test
+  needs: [test]
   image: python:${PYTHON_VERSION}-slim
   <<: *pip-cache
   parallel:
@@ -110,10 +111,11 @@ test-matrix:
       changes: *src-changes
 
 # ---------------------------------------------------------------------------
-# Performance tests — source changes on main only
+# Performance tests — only after test passes on main
 # ---------------------------------------------------------------------------
 performance:
   stage: test
+  needs: [test]
   image: python:${PYTHON_VERSION}-slim
   <<: *pip-cache
   before_script:
@@ -193,11 +195,13 @@ build-docs:
 publish-testpypi:
   stage: publish
   image: python:${PYTHON_VERSION}-slim
+  variables:
+    TWINE_USERNAME: __token__
+    TWINE_PASSWORD: $TEST_PYPI_TOKEN
   before_script:
     - pip install --upgrade pip twine
   script:
     - python -m twine upload --repository testpypi dist/*
-        --username __token__ --password $TEST_PYPI_TOKEN
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
     - if: $CI_COMMIT_TAG =~ /^v.*-(rc|alpha|beta).*$/
@@ -208,10 +212,13 @@ publish-testpypi:
 publish-pypi:
   stage: publish
   image: python:${PYTHON_VERSION}-slim
+  variables:
+    TWINE_USERNAME: __token__
+    TWINE_PASSWORD: $PYPI_TOKEN
   before_script:
     - pip install --upgrade pip twine
   script:
-    - python -m twine upload dist/* --username __token__ --password $PYPI_TOKEN
+    - python -m twine upload dist/*
   rules:
     - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/
       when: manual
