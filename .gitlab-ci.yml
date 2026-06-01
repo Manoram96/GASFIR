@@ -42,15 +42,19 @@ test:
         --cov-report=xml
         --cov-report=term-missing
         --cov-report=html
+        --junitxml=report.xml
     - coverage report
   coverage: '/TOTAL.*\s+(\d+%)$/'
   artifacts:
+    when: always
     reports:
+      junit: report.xml
       coverage_report:
         coverage_format: cobertura
         path: coverage.xml
     paths:
       - htmlcov/
+      - report.xml
     expire_in: 1 week
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
@@ -74,7 +78,12 @@ test-matrix:
     - pip install --upgrade pip
     - pip install -e ".[dev]"
   script:
-    - pytest tests/ -m "not slow" -q
+    - pytest tests/ -m "not slow" -q --junitxml=report.xml
+  artifacts:
+    when: always
+    reports:
+      junit: report.xml
+    expire_in: 1 week
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
 
