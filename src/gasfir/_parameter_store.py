@@ -269,15 +269,11 @@ def _write_parameters(new_parameters: Dict[str, Dict[str, float]]) -> None:
 
 
 def return_parameter_table():
-    r"""Return a formatted string of all parameters for display in a latex table.
-    format: medium_name  & a0 & a1 & a2 & a3 & a4 & E_g & m_eff \\
-    \begin{tabularx}{\\linewidth}{@{} l *{5}{>{\raggedleft\arraybackslash}X} @{}}
-        \toprule
-        & $a_0$ & $a_1$ & $a_2$ & $a_3$ & $a_4$ & E_g & m_eff \\
-        \midrule
+    r"""Return a formatted LaTeX ``tabularx`` string of all stored parameters.
 
-        \bottomrule
-        \end{tabularx}
+    Each row is ``medium_name & a0 & a1 & a2 & a3 & a4 & E_g & m_eff``.
+    The returned string is a complete ``tabularx`` environment ready to be
+    pasted into a LaTeX document.
     """
     media = get_parameters()
     table_str = "\\begin{tabularx}{\\linewidth}{@{} l *{5}{>{\\raggedleft\\arraybackslash}X} @{} }\n"

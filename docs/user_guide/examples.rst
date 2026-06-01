@@ -19,7 +19,7 @@ A minimal end-to-end example::
     params = get_parameters("He_Hacc5_QS")
 
     # Non-adiabatic probability
-    prob = get_diabatic_ionization_probability(laser_field=laser, param_dict=params)
+    prob = get_diabatic_ionization_probability(pulse=laser, param_dict=params)
     print(f"P_NA = {prob:.4e}")
 
     # Quasi-static rate over a field range

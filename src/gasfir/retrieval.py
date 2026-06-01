@@ -252,8 +252,8 @@ class RetrievalConfig:
         fixed_params: Names of parameters to hold fixed (not varied).
             ``E_g`` and ``m_eff`` are fixed by default for non-crystal media.
         relative_bound: Half-width of parameter bounds as a multiple of
-            |initial value|.  Default 2.0 means the search range is
-            ``[val - 2|val|, val + 2|val|]``.
+            the absolute initial value.  Default 5.0 means the search range is
+            ``[val - 5*abs(val), val + 5*abs(val)]``.
         is_crystal: If ``True``, ``m_eff`` is also varied and ``a0_per_au3``
             is converted to ``a0`` using the lattice constant.
         simultaneous: If ``True``, load and concatenate quasi-static residuals.
@@ -448,8 +448,8 @@ def setup_parameters(
         params_dict: Initial parameter values (e.g. from
             :func:`~gasfir.get_parameters`).
         relative_bound: Half-width of the search range as a multiple of
-            ``|value|``.  A value of 2.0 means the range spans
-            ``[val - 2|val|, val + 2|val|]``.
+            the absolute value.  A value of 5.0 means the range spans
+            ``[val - 5*abs(val), val + 5*abs(val)]``.
         fixed_params: Names of parameters to hold fixed.  Defaults to
             ``["E_g"]`` for atomic/molecular media.  For crystals (``is_crystal=True``)
             only explicitly listed names are fixed.

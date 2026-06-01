@@ -536,13 +536,12 @@ def get_diabatic_ionization_rate(
         ret_tgrid: Whether to return the time grid (default: False)
 
     Returns:
-        If ret_tgrid is False:
-            Array of ionization rates at each time point
-        If ret_tgrid is True:
-            Tuple of (time grid, ionization rates)
+        If ``ret_tgrid`` is False, an array of ionization rates at each time
+        point.  If ``ret_tgrid`` is True, a tuple ``(time_grid, rates)``.
 
     Notes:
         The function handles various input formats for t_grid:
+
         - None: Uses laser field's default time grid
         - pandas Series: Converts to numpy array
         - list: Converts to numpy array
@@ -742,10 +741,8 @@ def get_diabatic_ionization_probability(
         ret_Rate: Whether to return rates array (default: False)
 
     Returns:
-        If ret_Rate is False:
-            Total ionization probability
-        If ret_Rate is True:
-            Tuple of (probability, t_grid, rates array)
+        If ``ret_Rate`` is False, the total ionization probability (float).
+        If ``ret_Rate`` is True, a tuple ``(probability, t_grid, rates)``.
     """
     t_min, t_max = pulse.get_time_interval()
     a1_injection = int(max(abs(t_min), abs(t_max))) + 1

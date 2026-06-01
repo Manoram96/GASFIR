@@ -74,6 +74,9 @@ html_theme = 'sphinx_rtd_theme'
 # Theme options are theme-specific and customize the look and feel of a theme
 # further.  For a list of options available for each theme, see the
 # documentation.
+# Only options supported by sphinx_rtd_theme are listed here.  (Options like
+# github_url / use_repository_button belong to sphinx-book-theme and were
+# previously emitting "unsupported theme option" warnings.)
 html_theme_options = {
     'navigation_depth': 4,
     'titles_only': False,
@@ -81,17 +84,9 @@ html_theme_options = {
     'sticky_navigation': True,
     'includehidden': True,
     'logo_only': False,
-    'display_version': True,
     'prev_next_buttons_location': 'bottom',
     'style_external_links': True,
     'style_nav_header_background': '#2980B9',
-    'github_url': 'https://gitlab.mpcdf.mpg.de/gaf/gasfir',
-    'repository_url': 'https://gitlab.mpcdf.mpg.de/gaf/gasfir',
-    'repository_branch': 'main',
-    'use_edit_page_button': True,
-    'use_issues_button': True,
-    'use_repository_button': True,
-    'use_download_button': True,
 }
 
 # Add any paths that contain custom static files (such as style sheets) here,
@@ -130,13 +125,17 @@ autodoc_typehints_signature = False
 # Don't show typehints in the description
 autodoc_typehints_description_target = 'documented'
 
-# Mock imports for external dependencies (core + retrieval extras)
+# Mock imports ONLY for packages that are NOT installed in the docs build.
+#
+# numpy / scipy / numba / pandas are CORE dependencies (installed via the
+# package itself when RTD runs `pip install .[docs]`), so they must NOT be
+# mocked — mocking real numpy replaces ``np.float64`` with a mock object and
+# breaks every ``float | npt.NDArray[np.float64]`` union annotation, causing
+# "unsupported operand type(s) for |: 'type' and 'numpy.float64'".
+#
+# The retrieval extras (lmfit, emcee, cma, …) and matplotlib are optional and
+# are not installed in the docs environment, so they are mocked here.
 autodoc_mock_imports = [
-    'numpy',
-    'scipy',
-    'numba',
-    'pandas',
-    # retrieval extras (optional)
     'lmfit',
     'uncertainties',
     'asteval',
@@ -194,11 +193,10 @@ copybutton_line_continuation_character = "\\"
 
 # -- Options for MathJax ----------------------------------------------------
 
-# MathJax configuration
-mathjax_config = {
-    'TeX': {
-        'equationNumbers': {'autoNumber': 'AMS'},
-        'extensions': ['AMSmath.js', 'AMSsymbols.js'],
+# MathJax 3 configuration (MathJax 2's mathjax_config is no longer supported).
+mathjax3_config = {
+    'tex': {
+        'tags': 'ams',
     }
 }
 

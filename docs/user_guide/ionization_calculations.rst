@@ -43,12 +43,13 @@ For validation against tunnel-ionization benchmarks::
 Batch Processing
 ----------------
 
-When fitting to many pulses, pre-compute the expensive part once and reuse it::
+To compute probabilities for many pulses in one parallelised call, use
+:func:`~gasfir.get_diabatic_ionization_probability_vec`::
 
-    from gasfir import precompute_pulse_batch
+    from gasfir import get_diabatic_ionization_probability_vec
 
-    pulses      = [create_pulse(800, I, 0, 6) for I in intensities]
-    precomputed = precompute_pulse_batch(pulses, dt=2, dT=0.5)
+    pulses = [create_pulse(800, I, 0, 6) for I in intensities]
+    probs  = get_diabatic_ionization_probability_vec(pulses, params)
 
 Numerical / DataPulse Fields
 -----------------------------

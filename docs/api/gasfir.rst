@@ -66,7 +66,5 @@ Classes
    :undoc-members:
    :show-inheritance:
 
-.. autoclass:: gasfir.AtomicUnits
-   :members:
-   :undoc-members:
-   :show-inheritance:
+The :class:`gasfir.AtomicUnits` unit-conversion helper is documented on the
+:doc:`utils` page.

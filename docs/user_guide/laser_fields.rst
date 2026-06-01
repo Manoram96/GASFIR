@@ -23,16 +23,18 @@ The convenience factory :func:`gasfir.create_pulse` is the recommended entry poi
 Constructing Directly
 ---------------------
 
-For full control over pulse parameters use the class constructors directly::
+For full control over pulse parameters use the class constructor directly.
+Note that the constructor takes the FWHM in **atomic units** (not optical
+cycles); use :func:`gasfir.OptCyc_au` to convert from optical cycles::
 
-    from gasfir import CosNPulse, AtomicUnits
+    from gasfir import CosNPulse, OptCyc_au
 
     laser = CosNPulse(
-        wavelength_nm=800,
-        intensity=1e14,
-        cep=0.0,
-        n_cycles=30,
-        N=2,       # power of the cos envelope
+        central_wavelength=800,            # nm
+        peak_intensity=1e14,               # W/cm²
+        cep=0.0,                           # rad
+        FWHM=OptCyc_au(30, 800),           # FWHM in a.u. (30 optical cycles)
+        envelope_N=2,                      # power of the cos envelope (default 8)
     )
 
 Accessing Field Properties

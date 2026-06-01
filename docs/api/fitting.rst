@@ -13,12 +13,8 @@ gasfir.retrieval — automated pipeline
 .. autofunction:: gasfir.retrieval.retrieve
 
 .. autoclass:: gasfir.retrieval.RetrievalConfig
-   :members:
-   :undoc-members:
 
 .. autoclass:: gasfir.retrieval.RetrievalResult
-   :members:
-   :undoc-members:
 
 Individual phases
 ~~~~~~~~~~~~~~~~~

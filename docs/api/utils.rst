@@ -1,7 +1,5 @@
 gasfir.utils — unit conversion
 ================================
 
-.. autoclass:: gasfir.AtomicUnits
-   :members:
-   :undoc-members:
+.. autoclass:: gasfir.utils.AtomicUnits
    :show-inheritance:

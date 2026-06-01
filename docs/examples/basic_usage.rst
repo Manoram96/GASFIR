@@ -10,7 +10,7 @@ Ionization Probability for Hydrogen
 
     laser = create_pulse(800, 1e14, 0, 30)   # 800 nm, 1e14 W/cm², 30 optical cycles
     params = get_parameters("Hydrogen_SFA")
-    prob = get_diabatic_ionization_probability(laser_field=laser, param_dict=params)
+    prob = get_diabatic_ionization_probability(pulse=laser, param_dict=params)
     print(f"P = {prob:.6e}")
 
 Time-Resolved Rate
@@ -22,7 +22,7 @@ Time-Resolved Rate
     import matplotlib.pyplot as plt
 
     t = laser.get_tgrid(dt=0.25)
-    rate = get_diabatic_ionization_rate(t_grid=t, laser_field=laser, param_dict=params)
+    rate = get_diabatic_ionization_rate(t_grid=t, pulse=laser, param_dict=params)
 
     plt.semilogy(t, rate)
     plt.xlabel("Time (a.u.)")

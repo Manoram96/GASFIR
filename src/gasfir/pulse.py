@@ -120,10 +120,9 @@ class Pulse(ABC):
         """Get the Fourier transform of the pulse.
 
         Returns:
-            if w0=None:
-                Tuple of (frequencies, amplitudes) in atomic
-            if w0 is an array:
-                Amplitude at frequency(ies) w0 in atomic units
+            If ``omega`` is None, a tuple ``(frequencies, amplitudes)`` in
+            atomic units.  If ``omega`` is an array, the amplitude at the
+            given frequency(ies) in atomic units.
         """
         tgrid = self.get_tgrid(dt=1)
         vpot = self.get_vector_potential(tgrid)

@@ -79,7 +79,7 @@ sets:
    laser = create_pulse(800, 1e14, 0, 6)
    params = get_parameters("Hydrogen_SFA")
 
-   t_grid = laser.t          # time grid in atomic units
+   t_grid = laser.get_tgrid(dt=1.0)        # time grid in atomic units
    rate = get_diabatic_ionization_rate(t_grid, laser, params)
    # rate[i] is the instantaneous ionization rate at t_grid[i]
 
@@ -92,7 +92,8 @@ sets:
    laser = create_pulse(800, 1e14, 0, 6)
    params = get_parameters("Hydrogen_SFA")
 
-   field_values = laser.E    # electric field array in atomic units
+   t_grid = laser.get_tgrid(dt=1.0)
+   field_values = laser.get_electric_field(t_grid)   # E(t) array in atomic units
    qs_rate = get_quasi_static_rate_for_field(field_values, params)
 
 **Exact SFA calculation**
