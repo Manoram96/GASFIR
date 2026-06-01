@@ -694,6 +694,161 @@ class SumOfPulses(Pulse):
         tmax = max(pulse.get_time_interval()[1] for pulse in self.pulses)
         return (tmin, tmax)
 
+class _DelayedPulse(Pulse):
+    """Internal wrapper that shifts a pulse in time by a fixed delay.
+
+    All public ``Pulse`` calls on the wrapper are forwarded to the
+    underlying pulse with the time argument offset by ``delay``.  The
+    underlying pulse retains its own cache, so repeated evaluations on the
+    same wrapped pulse are still cheap.
+
+    Args:
+        pulse: Any :class:`Pulse` instance.
+        delay: Time shift in atomic units (positive = probe arrives later).
+    """
+
+    def __init__(self, pulse: "Pulse", delay: float) -> None:
+        super().__init__()
+        self._pulse = pulse
+        self._delay = float(delay)
+
+    def _vector_potential(self, t):
+        return self._pulse.get_vector_potential(np.asarray(t) - self._delay)
+
+    def _e_field(self, t):
+        return self._pulse.get_electric_field(np.asarray(t) - self._delay)
+
+    def _cummulative_vector_potential(self, t):
+        return self._pulse.get_cummulative_vector_potential(np.asarray(t) - self._delay)
+
+    def _cummulative_vector_potential_squared(self, t):
+        return self._pulse.get_cummulative_vector_potential_squared(np.asarray(t) - self._delay)
+
+    def _cummulative_electric_field_squared(self, t):
+        return self._pulse.get_cummulative_electric_field_squared(np.asarray(t) - self._delay)
+
+    def get_w0(self) -> float:
+        return self._pulse.get_w0()
+
+    def get_time_interval(self) -> Tuple[float, float]:
+        t_min, t_max = self._pulse.get_time_interval()
+        return (t_min + self._delay, t_max + self._delay)
+
+
+class TIPTOE:
+    """Two-pulse delay scanner for pump–probe TIPTOE spectroscopy.
+
+    Generates :class:`SumOfPulses` objects at arbitrary pump–probe delays and
+    provides a Nyquist-sampled delay grid for scanning experiments.
+
+    The *pump* pulse is held fixed; the *probe* is shifted in time by the
+    requested delay using a lightweight :class:`_DelayedPulse` wrapper that
+    adds no computational overhead beyond the underlying pulse's own caching.
+
+    Args:
+        pump:  Fixed pump pulse (any :class:`Pulse` subclass).
+        probe: Probe pulse to be delayed.  The zero-delay configuration
+               corresponds to the probe at its original position (``t0``).
+
+    Example::
+
+        from gasfir import create_pulse
+        from gasfir.pulse import TIPTOE
+
+        pump  = create_pulse(800, 3e14, 0, 6)
+        probe = create_pulse(800, 1e13, 0, 2)   # weak probe
+
+        scanner = TIPTOE(pump, probe)
+
+        # Scan over the Nyquist-sampled delay grid
+        delays = scanner.return_delay_array()
+        for tau in delays:
+            field = scanner.at_delay(tau)
+            prob  = get_diabatic_ionization_probability(pulse=field, param_dict=params)
+    """
+
+    def __init__(self, pump: Pulse, probe: Pulse) -> None:
+        self.pump  = pump
+        self.probe = probe
+
+    # ------------------------------------------------------------------
+    # Core methods
+    # ------------------------------------------------------------------
+
+    def at_delay(self, delay: float) -> "SumOfPulses":
+        """Return a :class:`SumOfPulses` with the probe delayed by *delay* a.u.
+
+        Args:
+            delay: Pump–probe delay in atomic units.  Positive values place
+                   the probe *after* the pump; negative values place it
+                   *before*.
+
+        Returns:
+            :class:`SumOfPulses` of the fixed pump and the shifted probe.
+        """
+        return SumOfPulses([self.pump, _DelayedPulse(self.probe, delay)])
+
+    def return_delay_array(
+        self,
+        delay_min: float | None = None,
+        delay_max: float | None = None,
+        oversample: int = 4,
+    ) -> npt.NDArray[np.float64]:
+        """Nyquist-sampled delay grid covering the full pump–probe overlap region.
+
+        The sampling theorem requires at least 2 delay points per oscillation
+        period of the highest-frequency field component.  This method uses the
+        maximum of the pump and probe carrier frequencies to set the step size::
+
+            Δτ = T₀ / oversample   where T₀ = 2π / max(ω_pump, ω_probe)
+
+        The default range extends 1.5× beyond the point where the two pulses
+        just touch (positive and negative), ensuring both fully-separated and
+        fully-overlapping configurations are included.
+
+        Args:
+            delay_min: Start of the delay range in atomic units.  ``None``
+                (default) sets it to −1.5 × (pump_half_duration +
+                probe_half_duration).
+            delay_max: End of the delay range in atomic units.  ``None``
+                (default) mirrors ``delay_min``.
+            oversample: Number of delay samples per optical cycle of the
+                highest-frequency component (default 4 — 2× Nyquist margin).
+                Use 8 or more for carrier-envelope resolved scans.
+
+        Returns:
+            1-D NumPy array of delay values in atomic units.
+
+        Example::
+
+            delays = scanner.return_delay_array()          # auto range
+            delays = scanner.return_delay_array(-500, 500, oversample=8)
+        """
+        # Dominant frequency of each pulse
+        w_pump  = self.pump.get_w0()
+        w_probe = self.probe.get_w0()
+        w_max   = max(w_pump, w_probe)
+
+        # Step size from Nyquist: T₀ / oversample
+        T0 = 2.0 * np.pi / w_max
+        dt = T0 / oversample
+
+        # Default range: 1.5× the touching distance in each direction
+        if delay_min is None or delay_max is None:
+            p_min, p_max = self.pump.get_time_interval()
+            r_min, r_max = self.probe.get_time_interval()
+            pump_half  = (p_max - p_min) / 2.0
+            probe_half = (r_max - r_min) / 2.0
+            half_range = 1.5 * (pump_half + probe_half)
+            if delay_min is None:
+                delay_min = -half_range
+            if delay_max is None:
+                delay_max = +half_range
+
+        n_steps = int(np.ceil((delay_max - delay_min) / dt)) + 1
+        return np.linspace(delay_min, delay_max, n_steps)
+
+
 class ConstructPulseFromData(Pulse):
     def __init__(self, *, data_t: npt.NDArray[np.float64], data_E: npt.NDArray[np.float64|np.complex128], desired_peak_intensity: None | float= None, cep_shift: float = 0.0, t0: float = 0.0) -> None:
         """Construct a pulse from given data.

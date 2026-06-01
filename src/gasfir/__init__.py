@@ -50,6 +50,7 @@ from .pulse import (
     create_pulse,
     ret_pulse_from_pandas_table,
 )
+from .pulse import TIPTOE   # pump-probe delay scanner
 
 from .kernels import (
     Kernel_jit,
@@ -84,6 +85,7 @@ __all__ = [
     "Pulse",
     "CosNPulse",
     "DataPulse",
+    "TIPTOE",
     "EllipticalCosNPulse",
     "create_pulse",
     "OptCyc_au",
