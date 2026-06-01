@@ -542,7 +542,7 @@ def get_diabatic_ionization_probability(
     pulse: EllipticalCosNPulse,
     param_dict: Dict[str, float],
     dt: float = 2.0,
-    dT: float = 0.5,
+    dT: float = 0.25,
     filterTreshold: float = 0.0,
     kernel_type: str = "GASFIR",
     ret_Rate: bool = False,
