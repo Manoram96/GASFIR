@@ -65,11 +65,12 @@ Every GASFIR calculation follows three steps:
 Ionization Rate Models
 ----------------------
 
-GASFIR provides three ionization rate models, selectable by the function you
-call after creating a pulse and loading parameters:
+GASFIR provides three ionization models.  The GASFIR and exact-SFA models are
+both reached through :func:`gasfir.get_diabatic_ionization_probability` via its
+``kernel_type`` argument; the quasi-static model has its own function.
 
-**Diabatic probability** (recommended for most uses — accounts for
-non-adiabatic corrections):
+**GASFIR kernel** (recommended for most uses — semi-analytic, accounts for
+non-adiabatic corrections; ``kernel_type="GASFIR"`` is the default):
 
 .. code-block:: python
 
@@ -77,25 +78,30 @@ non-adiabatic corrections):
 
     prob = get_diabatic_ionization_probability(pulse=laser, param_dict=params)
 
-**Quasi-static (QS) rate** (adiabatic limit; fastest to evaluate):
+**Exact SFA** (full numerical saddle-point integration; most accurate in the
+tunnelling–multiphoton crossover regime) — same function,
+``kernel_type="exact_SFA"``:
 
 .. code-block:: python
 
-    from gasfir import get_QS_ionization_probability
+    from gasfir import get_diabatic_ionization_probability
 
-    prob_qs = get_QS_ionization_probability(pulse=laser, param_dict=params)
+    prob_sfa = get_diabatic_ionization_probability(
+        pulse=laser, param_dict=params, kernel_type="exact_SFA"
+    )
 
-**Exact SFA** (strong-field approximation; most accurate for atoms in the
-tunnelling–multiphoton crossover regime):
+**Quasi-static (QS)** (adiabatic / tunnelling limit; fastest to evaluate):
 
 .. code-block:: python
 
-    from gasfir import get_SFA_ionization_probability
+    from gasfir import get_probability_quasi_static_limit
 
-    prob_sfa = get_SFA_ionization_probability(pulse=laser, param_dict=params)
+    prob_qs = get_probability_quasi_static_limit(pulse=laser, param_dict=params)
 
-All three functions accept the same ``pulse`` and ``param_dict`` arguments and
-return a scalar probability (float).
+All three return a scalar probability (float).  For the time-resolved rate
+instead of the integrated probability, use
+:func:`gasfir.get_diabatic_ionization_rate` (GASFIR / exact SFA) or
+:func:`gasfir.get_rate_quasi_static_limit` (QS).
 
 Available Parameter Sets
 ------------------------
@@ -106,7 +112,7 @@ built-in medium names, including their aliases:
 .. code-block:: python
 
     import gasfir
-    gasfir.get_parameters()  # prints table of all available materials
+    gasfir.get_parameters()  # returns a list of all available material names
 
 The full table of built-in parameter sets is shown below.  It is
 auto-generated at docs build time by a ``conf.py`` hook that writes
