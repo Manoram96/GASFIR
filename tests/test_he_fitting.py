@@ -46,6 +46,7 @@ pytestmark = pytest.mark.slow
 # Shared fixture: load & split once per session
 # ---------------------------------------------------------------------------
 
+
 @pytest.fixture(scope="module")
 def he_datasets():
     """Return (train_df, val_df) with ``pulses`` column populated."""
@@ -63,13 +64,13 @@ def he_datasets():
         pytest.skip("No 'used_for_fit' column found in the CSV.")
 
     train = df[df[fit_col] == True].copy().reset_index(drop=True)
-    val   = df[df[fit_col] == False].copy().reset_index(drop=True)
+    val = df[df[fit_col] == False].copy().reset_index(drop=True)
 
     assert len(train) > 0, "Training set is empty."
-    assert len(val)   > 0, "Validation set is empty."
+    assert len(val) > 0, "Validation set is empty."
 
     train["pulses"] = ret_pulse_from_pandas_table(train)
-    val["pulses"]   = ret_pulse_from_pandas_table(val)
+    val["pulses"] = ret_pulse_from_pandas_table(val)
 
     return train, val
 
@@ -84,12 +85,12 @@ def he_fit_result(he_datasets):
     residual_fn = ret_residual_function(train, uncertainty_Nadiabatic=uncertainty)
 
     p = lmfit.Parameters()
-    p.add("E_g", value=ref["E_g"],  vary=False)
-    p.add("a0",  value=ref["a0"],   vary=True, min=1e-3,  max=20.0)
-    p.add("a1",  value=ref["a1"],   vary=True, min=0.1,   max=15.0)
-    p.add("a2",  value=ref["a2"],   vary=True, min=0.1,   max=15.0)
-    p.add("a3",  value=ref["a3"],   vary=True, min=-5.0,  max=5.0)
-    p.add("a4",  value=0.0,         vary=False)
+    p.add("E_g", value=ref["E_g"], vary=False)
+    p.add("a0", value=ref["a0"], vary=True, min=1e-3, max=20.0)
+    p.add("a1", value=ref["a1"], vary=True, min=0.1, max=15.0)
+    p.add("a2", value=ref["a2"], vary=True, min=0.1, max=15.0)
+    p.add("a3", value=ref["a3"], vary=True, min=-5.0, max=5.0)
+    p.add("a4", value=0.0, vary=False)
 
     return lmfit.minimize(residual_fn, p, method="least_squares")
 
@@ -97,6 +98,7 @@ def he_fit_result(he_datasets):
 # ---------------------------------------------------------------------------
 # Tests
 # ---------------------------------------------------------------------------
+
 
 class TestHeFitting:
     """End-to-end fitting tests on the He Hacc5 dataset."""
@@ -112,12 +114,15 @@ class TestHeFitting:
         assert result.success, f"Fit did not converge: {result.message}"
         assert np.isfinite(result.redchi), "Reduced chi-squared is not finite."
 
-    @pytest.mark.parametrize("name, tol", [
-        ("a0", 0.30),
-        ("a1", 0.30),
-        ("a2", 0.30),
-        ("a3", 0.50),   # a3 (dynamic Stark shift) is the least constrained
-    ])
+    @pytest.mark.parametrize(
+        "name, tol",
+        [
+            ("a0", 0.30),
+            ("a1", 0.30),
+            ("a2", 0.30),
+            ("a3", 0.50),  # a3 (dynamic Stark shift) is the least constrained
+        ],
+    )
     def test_parameter_close_to_reference(self, name, tol, he_fit_result):
         """Each free parameter lands within *tol* relative error of the
         stored He_Hacc5 reference value."""
@@ -134,17 +139,17 @@ class TestHeFitting:
         """E_g and a4 must remain at their fixed values."""
         ref = get_parameters("He_Hacc5")
         assert he_fit_result.params["E_g"].value == pytest.approx(ref["E_g"])
-        assert he_fit_result.params["a4"].value  == pytest.approx(0.0)
+        assert he_fit_result.params["a4"].value == pytest.approx(0.0)
 
     def test_validation_generalises(self, he_datasets, he_fit_result):
         """Validation reduced chi-squared does not exceed 3× the training value,
         confirming the fit generalises rather than overfitting."""
         _, val = he_datasets
         uncert_val = 0.05 * val["Y"].to_numpy()
-        val_fn     = ret_residual_function(val, uncertainty_Nadiabatic=uncert_val)
-        val_resid  = np.asarray(val_fn(he_fit_result.params))
+        val_fn = ret_residual_function(val, uncertainty_Nadiabatic=uncert_val)
+        val_resid = np.asarray(val_fn(he_fit_result.params))
 
-        val_redchi   = float(np.sum(val_resid**2)) / len(val)
+        val_redchi = float(np.sum(val_resid**2)) / len(val)
         train_redchi = he_fit_result.redchi
 
         assert val_redchi < train_redchi * 3.0, (
@@ -161,7 +166,7 @@ class TestHeFitting:
         broken pipeline rather than model imperfection.
         """
         train, _ = he_datasets
-        uncert    = 0.05 * train["Y"].to_numpy()
+        uncert = 0.05 * train["Y"].to_numpy()
         residual_fn = ret_residual_function(train, uncertainty_Nadiabatic=uncert)
         resid = np.asarray(residual_fn(he_fit_result.params))
 

@@ -37,21 +37,22 @@ pytestmark = pytest.mark.slow
 # Shared fixture: the 10-pulse complex field
 # ---------------------------------------------------------------------------
 
+
 @pytest.fixture(scope="module")
 def complex_sum_pulse() -> SumOfPulses:
     """SumOfPulses combining 10 single-cycle pulses across 800–2000 nm."""
     pulses = [
         #           λ (nm)   I (W/cm²)   CEP          duration
-        create_pulse(800,  5e14,  0.0,              1),
-        create_pulse(800,  2e14,  np.pi / 3,        1),
-        create_pulse(1000, 4e14,  np.pi / 2,        1),
-        create_pulse(1000, 3e14,  2 * np.pi / 3,    1),
-        create_pulse(1200, 5e14,  np.pi,             1),
-        create_pulse(1200, 2e14,  4 * np.pi / 3,    1),
-        create_pulse(1600, 3e14,  3 * np.pi / 2,    1),
-        create_pulse(1600, 4e14,  5 * np.pi / 3,    1),
-        create_pulse(2000, 2e14,  np.pi / 4,        1),
-        create_pulse(2000, 5e14,  7 * np.pi / 4,    1),
+        create_pulse(800, 5e14, 0.0, 1),
+        create_pulse(800, 2e14, np.pi / 3, 1),
+        create_pulse(1000, 4e14, np.pi / 2, 1),
+        create_pulse(1000, 3e14, 2 * np.pi / 3, 1),
+        create_pulse(1200, 5e14, np.pi, 1),
+        create_pulse(1200, 2e14, 4 * np.pi / 3, 1),
+        create_pulse(1600, 3e14, 3 * np.pi / 2, 1),
+        create_pulse(1600, 4e14, 5 * np.pi / 3, 1),
+        create_pulse(2000, 2e14, np.pi / 4, 1),
+        create_pulse(2000, 5e14, 7 * np.pi / 4, 1),
     ]
     return SumOfPulses(pulses)
 
@@ -74,6 +75,7 @@ def sampled_grid(complex_sum_pulse) -> tuple:
 # Helper: ionisation probability
 # ---------------------------------------------------------------------------
 
+
 def _prob(pulse, params: dict, dt: float = 2.0, dT: float = 0.5) -> float:
     return get_diabatic_ionization_probability(
         pulse=pulse, param_dict=params, dt=dt, dT=dT
@@ -83,6 +85,7 @@ def _prob(pulse, params: dict, dt: float = 2.0, dT: float = 0.5) -> float:
 # ---------------------------------------------------------------------------
 # Tests
 # ---------------------------------------------------------------------------
+
 
 class TestDataPulseConstruction:
     """Unit tests for DataPulse construction and interface."""
@@ -139,7 +142,7 @@ class TestDataPulseConstruction:
         """∫A² and ∫E² must be non-decreasing (integrands are non-negative)."""
         t, A, E = sampled_grid
         dp = DataPulse(t, A=A)
-        t_eval = t[::10]   # coarser grid for speed
+        t_eval = t[::10]  # coarser grid for speed
         intA2 = dp.get_cummulative_vector_potential_squared(t_eval)
         intE2 = dp.get_cummulative_electric_field_squared(t_eval)
         assert np.all(np.diff(intA2) >= -1e-10), "∫A² is not monotone"
@@ -157,7 +160,7 @@ class TestDataPulseIonisationConsistency:
         dp = DataPulse(t, A=A)
 
         P_analytic = _prob(complex_sum_pulse, h_sfa_params)
-        P_data     = _prob(dp,               h_sfa_params)
+        P_data = _prob(dp, h_sfa_params)
 
         assert P_analytic > 0, "analytical probability should be positive"
         rel_err = abs(P_data - P_analytic) / P_analytic
@@ -174,7 +177,7 @@ class TestDataPulseIonisationConsistency:
         dp = DataPulse(t, E=E)
 
         P_analytic = _prob(complex_sum_pulse, h_sfa_params)
-        P_data     = _prob(dp,               h_sfa_params)
+        P_data = _prob(dp, h_sfa_params)
 
         rel_err = abs(P_data - P_analytic) / P_analytic
         assert rel_err < 0.01, (

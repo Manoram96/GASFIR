@@ -20,7 +20,11 @@ import pandas
 
 from .kernels import (
     KernelParams,
+)
+from .kernels import (
     get_diabatic_ionization_probability as _get_diabatic_ionization_probability,
+)
+from .kernels import (
     get_diabatic_ionization_probability_batch,
     get_quasi_static_rate_for_field,
     precompute_pulse_batch,
@@ -183,7 +187,9 @@ def residual_QS(
     Returns:
         Array of normalized residuals in log-rate space.
     """
-    rate = get_quasi_static_rate_for_field(data_QS["field"].to_numpy(), params.valuesdict())
+    rate = get_quasi_static_rate_for_field(
+        data_QS["field"].to_numpy(), params.valuesdict()
+    )
     if np.any(rate <= 0):
         return np.full_like(data_QS["Y"], np.inf) / uncertainty_QS
     return (np.log(rate) - data_QS["Y"]) / uncertainty_QS

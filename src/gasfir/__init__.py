@@ -51,18 +51,11 @@ except PackageNotFoundError:
 # Core public API  (no optional dependencies required)
 # ---------------------------------------------------------------------------
 
-from .pulse import (
-    AtomicUnits,
-    CosNPulse,
-    DataPulse,
-    EllipticalCosNPulse,
-    OptCyc_au,
-    Pulse,
-    create_pulse,
-    ret_pulse_from_pandas_table,
+from ._atomic_data import get_ionization_potential
+from ._parameter_store import (
+    _save_parameters,
+    get_parameters,
 )
-from .pulse import TIPTOE   # pump-probe delay scanner
-
 from .kernels import (
     Kernel_jit,
     get_diabatic_ionization_probability,
@@ -74,13 +67,17 @@ from .kernels import (
     precompute_pulse_batch,
     ret_gasfir_P_for_dataFrame,
 )
-
-from ._parameter_store import (
-    _save_parameters,
-    get_parameters,
+from .pulse import TIPTOE  # pump-probe delay scanner
+from .pulse import (
+    AtomicUnits,
+    CosNPulse,
+    DataPulse,
+    EllipticalCosNPulse,
+    OptCyc_au,
+    Pulse,
+    create_pulse,
+    ret_pulse_from_pandas_table,
 )
-
-from ._atomic_data import get_ionization_potential
 
 # ---------------------------------------------------------------------------
 # gasfir.fitting and gasfir.retrieval are intentionally NOT imported here.

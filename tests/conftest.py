@@ -13,13 +13,21 @@ All standard test pulses are constructed from first principles using hydrogen
 
 import numpy as np
 import pytest
-from gasfir import create_pulse
-from physics import IP_H_AU, WL_10PH_NM, I_TUNNEL_Wcm2, I_BORDER_Wcm2, I_MULTI_Wcm2, N_CYCLES
+from physics import (
+    IP_H_AU,
+    N_CYCLES,
+    WL_10PH_NM,
+    I_BORDER_Wcm2,
+    I_MULTI_Wcm2,
+    I_TUNNEL_Wcm2,
+)
 
+from gasfir import create_pulse
 
 # ---------------------------------------------------------------------------
 # Session-scoped fixtures
 # ---------------------------------------------------------------------------
+
 
 @pytest.fixture(scope="session")
 def standard_laser():
@@ -31,17 +39,17 @@ def standard_laser():
 def standard_params():
     """Minimal custom parameter dict for unit tests (not a fitted set)."""
     return {
-        'E_g': IP_H_AU,
-        'αPol': 0.0,
-        'a1': 1.0,
-        'a2': 1.0,
-        'a3': 0.0,
-        'a0': 1.0,
-        'a5': 1.0,
-        'a6': 1.0,
-        'a4': 1.0,
-        'div_p': 2**-4,
-        'div_theta': 1,
+        "E_g": IP_H_AU,
+        "αPol": 0.0,
+        "a1": 1.0,
+        "a2": 1.0,
+        "a3": 0.0,
+        "a0": 1.0,
+        "a5": 1.0,
+        "a6": 1.0,
+        "a4": 1.0,
+        "div_p": 2**-4,
+        "div_theta": 1,
     }
 
 
@@ -54,8 +62,8 @@ def time_grid():
 @pytest.fixture(scope="session")
 def multi_pulse_laser():
     """Two pulses at the 10-photon wavelength in different regimes."""
-    laser_tunnel = create_pulse(WL_10PH_NM, I_TUNNEL_Wcm2, 0,          N_CYCLES)
-    laser_multi  = create_pulse(WL_10PH_NM, I_MULTI_Wcm2,  np.pi / 2, N_CYCLES)
+    laser_tunnel = create_pulse(WL_10PH_NM, I_TUNNEL_Wcm2, 0, N_CYCLES)
+    laser_multi = create_pulse(WL_10PH_NM, I_MULTI_Wcm2, np.pi / 2, N_CYCLES)
     return [laser_tunnel, laser_multi]
 
 

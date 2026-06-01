@@ -26,15 +26,15 @@ from gasfir import (
 )
 from gasfir.pulse import SumOfPulses
 
-
 # ---------------------------------------------------------------------------
 # Shared fixtures
 # ---------------------------------------------------------------------------
 
+
 @pytest.fixture(scope="module")
 def scanner():
     """Pump (800 nm, 3e14 W/cm², 2 cycles) + probe (800 nm, 1e13 W/cm², 1 cycle)."""
-    pump  = create_pulse(800, 3e14, 0, 2)
+    pump = create_pulse(800, 3e14, 0, 2)
     probe = create_pulse(800, 1e13, 0, 1)
     return TIPTOE(pump, probe)
 
@@ -48,6 +48,7 @@ def h_sfa():
 # Unit tests — no kernel evaluation
 # ---------------------------------------------------------------------------
 
+
 class TestTIPTOEConstruction:
     def test_attributes(self, scanner):
         assert hasattr(scanner, "pump")
@@ -60,13 +61,13 @@ class TestTIPTOEConstruction:
 
     def test_delay_shifts_time_interval(self, scanner):
         delay = 200.0
-        field_0   = scanner.at_delay(0.0)
+        field_0 = scanner.at_delay(0.0)
         field_tau = scanner.at_delay(delay)
         t0_min, t0_max = field_0.get_time_interval()
         ta_min, ta_max = field_tau.get_time_interval()
         # The delayed SumOfPulses time interval should grow by ≈ delay
-        assert ta_max > t0_max - 1   # upper bound moves right
-        assert ta_min < t0_min + 1   # lower bound is the pump (unchanged)
+        assert ta_max > t0_max - 1  # upper bound moves right
+        assert ta_min < t0_min + 1  # lower bound is the pump (unchanged)
 
     def test_pump_unaffected_by_delay(self, scanner):
         """Pump component A(t) is the same for any delay."""
@@ -78,7 +79,9 @@ class TestTIPTOEConstruction:
             # Probe shifted far away: pump contributes alone near its peak
             t_peak = t[np.argmax(np.abs(A_pump))]
             # At a delay that moves probe completely away from pump region
-            A_at_peak_d0  = scanner.at_delay(0.0).get_vector_potential(np.array([t_peak]))[0]
+            A_at_peak_d0 = scanner.at_delay(0.0).get_vector_potential(
+                np.array([t_peak])
+            )[0]
             # This includes probe contribution, which is small but non-zero; just check it's finite
             assert np.isfinite(A_at_peak_d0)
 
@@ -101,7 +104,7 @@ class TestDelayArray:
     def test_uniform_spacing(self, scanner):
         """All consecutive differences must be equal (linspace grid)."""
         delays = scanner.return_delay_array()
-        diffs  = np.diff(delays)
+        diffs = np.diff(delays)
         assert np.allclose(diffs, diffs[0], rtol=1e-10)
 
     def test_covers_full_overlap_range(self, scanner):
@@ -109,37 +112,38 @@ class TestDelayArray:
         delays = scanner.return_delay_array()
         p_min, p_max = scanner.pump.get_time_interval()
         r_min, r_max = scanner.probe.get_time_interval()
-        pump_half  = (p_max - p_min) / 2.0
+        pump_half = (p_max - p_min) / 2.0
         probe_half = (r_max - r_min) / 2.0
-        touching   = pump_half + probe_half
-        assert delays[0]  <= -touching, "range does not reach negative touching point"
+        touching = pump_half + probe_half
+        assert delays[0] <= -touching, "range does not reach negative touching point"
         assert delays[-1] >= +touching, "range does not reach positive touching point"
 
     def test_explicit_range(self, scanner):
         delays = scanner.return_delay_array(delay_min=-100.0, delay_max=100.0)
-        assert delays[0]  <= -100.0 + 1e-6
+        assert delays[0] <= -100.0 + 1e-6
         assert delays[-1] >= +100.0 - 1e-6
 
     def test_oversample_increases_density(self, scanner):
         d4 = scanner.return_delay_array(-200.0, 200.0, oversample=4)
         d8 = scanner.return_delay_array(-200.0, 200.0, oversample=8)
-        assert len(d8) > len(d4) * 1.9   # roughly double the points
+        assert len(d8) > len(d4) * 1.9  # roughly double the points
 
     def test_probe_w0_dominates_step(self):
         """When probe has shorter wavelength (higher ω) it sets the step."""
-        pump  = create_pulse(1600, 3e14, 0, 2)   # 1600 nm, lower ω
-        probe = create_pulse(400,  1e12, 0, 1)    # 400 nm, higher ω
+        pump = create_pulse(1600, 3e14, 0, 2)  # 1600 nm, lower ω
+        probe = create_pulse(400, 1e12, 0, 1)  # 400 nm, higher ω
         scanner = TIPTOE(pump, probe)
-        w_max  = probe.get_w0()                   # probe dominates
-        T0     = 2.0 * np.pi / w_max
+        w_max = probe.get_w0()  # probe dominates
+        T0 = 2.0 * np.pi / w_max
         delays = scanner.return_delay_array(oversample=4)
-        dt     = np.mean(np.diff(delays))
+        dt = np.mean(np.diff(delays))
         assert abs(dt - T0 / 4) / (T0 / 4) < 0.01
 
 
 # ---------------------------------------------------------------------------
 # Physical / ionisation tests  (slow)
 # ---------------------------------------------------------------------------
+
 
 class TestTIPTOEPhysics:
     pytestmark = pytest.mark.slow
@@ -152,9 +156,9 @@ class TestTIPTOEPhysics:
         P_direct = get_diabatic_ionization_probability(pulse=direct, param_dict=h_sfa)
         P_tiptoe = get_diabatic_ionization_probability(pulse=tiptoe, param_dict=h_sfa)
 
-        assert abs(P_direct - P_tiptoe) / P_direct < 1e-6, (
-            f"at_delay(0) P={P_tiptoe:.6f} ≠ direct sum P={P_direct:.6f}"
-        )
+        assert (
+            abs(P_direct - P_tiptoe) / P_direct < 1e-6
+        ), f"at_delay(0) P={P_tiptoe:.6f} ≠ direct sum P={P_direct:.6f}"
 
     def test_large_delay_converges_to_pump_only(self, scanner, h_sfa):
         """At very large delay the probe is non-overlapping; P ≈ P_pump."""
@@ -164,8 +168,12 @@ class TestTIPTOEPhysics:
         sep_delay = (p_max - p_min) / 2 + (r_max - r_min) / 2 + 100.0
         separated = scanner.at_delay(sep_delay)
 
-        P_pump      = get_diabatic_ionization_probability(pulse=scanner.pump,  param_dict=h_sfa)
-        P_separated = get_diabatic_ionization_probability(pulse=separated,      param_dict=h_sfa)
+        P_pump = get_diabatic_ionization_probability(
+            pulse=scanner.pump, param_dict=h_sfa
+        )
+        P_separated = get_diabatic_ionization_probability(
+            pulse=separated, param_dict=h_sfa
+        )
 
         # With the probe completely separated and much weaker, the total
         # ionisation is dominated by the pump; allow 5 % relative margin
@@ -183,9 +191,9 @@ class TestTIPTOEPhysics:
 
         Therefore P(TIPTOE, delay=0) must equal P(single pulse at 4×I).
         """
-        I = 1e13   # low intensity → small P, no saturation
-        pump  = create_pulse(800, I, 0, 2)
-        probe = create_pulse(800, I, 0, 2)   # identical copy
+        I = 1e13  # low intensity → small P, no saturation
+        pump = create_pulse(800, I, 0, 2)
+        probe = create_pulse(800, I, 0, 2)  # identical copy
 
         P_tiptoe = get_diabatic_ionization_probability(
             pulse=TIPTOE(pump, probe).at_delay(0.0), param_dict=h_sfa
@@ -208,8 +216,8 @@ class TestTIPTOEPhysics:
         are independent and:
           P_total ≈ P_pump + P_probe = 2 × P_single   (identical pulses)
         """
-        I = 1e13   # keep P small so the linear approximation holds
-        pump  = create_pulse(800, I, 0, 2)
+        I = 1e13  # keep P small so the linear approximation holds
+        pump = create_pulse(800, I, 0, 2)
         probe = create_pulse(800, I, 0, 2)
 
         # Shift probe completely beyond the pump
@@ -217,7 +225,7 @@ class TestTIPTOEPhysics:
         r_min, r_max = probe.get_time_interval()
         sep_delay = (p_max - p_min) / 2 + (r_max - r_min) / 2 + 50.0
 
-        P_sep    = get_diabatic_ionization_probability(
+        P_sep = get_diabatic_ionization_probability(
             pulse=TIPTOE(pump, probe).at_delay(sep_delay), param_dict=h_sfa
         )
         P_single = get_diabatic_ionization_probability(
@@ -236,11 +244,15 @@ class TestTIPTOEPhysics:
         delays = scanner.return_delay_array(
             delay_min=-2.5 * T0, delay_max=2.5 * T0, oversample=8
         )
-        probs = np.array([
-            get_diabatic_ionization_probability(pulse=scanner.at_delay(tau), param_dict=h_sfa)
-            for tau in delays
-        ])
-        # The signal should vary — std > 0.1 % of the mean
-        assert probs.std() > 0.001 * probs.mean(), (
-            "P(τ) shows no variation — delay scan appears flat"
+        probs = np.array(
+            [
+                get_diabatic_ionization_probability(
+                    pulse=scanner.at_delay(tau), param_dict=h_sfa
+                )
+                for tau in delays
+            ]
         )
+        # The signal should vary — std > 0.1 % of the mean
+        assert (
+            probs.std() > 0.001 * probs.mean()
+        ), "P(τ) shows no variation — delay scan appears flat"

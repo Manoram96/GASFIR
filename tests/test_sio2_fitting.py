@@ -54,6 +54,7 @@ pytestmark = pytest.mark.slow
 # Helpers
 # ---------------------------------------------------------------------------
 
+
 def _a0_from_ref(ref: dict) -> float:
     """Convert volumetric a0_per_au3 to the scalar a0 expected by the kernel."""
     return ref["a0_per_au3"] * ref["lattice_constant_au"] ** 3
@@ -62,6 +63,7 @@ def _a0_from_ref(ref: dict) -> float:
 # ---------------------------------------------------------------------------
 # Shared fixtures
 # ---------------------------------------------------------------------------
+
 
 @pytest.fixture(scope="module")
 def sio2_datasets():
@@ -79,17 +81,17 @@ def sio2_datasets():
         pytest.skip("No 'used_for_fit' column found in the CSV.")
 
     train = df[df[fit_col] == True].copy().reset_index(drop=True)
-    val   = df[df[fit_col] == False].copy().reset_index(drop=True)
+    val = df[df[fit_col] == False].copy().reset_index(drop=True)
 
     assert len(train) > 0, "Training set is empty."
-    assert len(val)   > 0, "Validation set is empty."
+    assert len(val) > 0, "Validation set is empty."
 
     for split in (train, val):
         if "pulses" in split.columns:
             split.drop(columns=["pulses"], inplace=True)
 
     train["pulses"] = ret_pulse_from_pandas_table(train)
-    val["pulses"]   = ret_pulse_from_pandas_table(val)
+    val["pulses"] = ret_pulse_from_pandas_table(val)
 
     return train, val
 
@@ -99,7 +101,7 @@ def sio2_fit_result(sio2_datasets):
     """Run the least-squares fit once and cache the result."""
     train, _ = sio2_datasets
     ref = get_parameters("SiO2_Ulmic")
-    a0  = _a0_from_ref(ref)
+    a0 = _a0_from_ref(ref)
 
     # Clip near-zero Y values before computing 5 % relative uncertainty
     uncertainty = 0.05 * np.maximum(train["Y"].to_numpy(), 1e-15)
@@ -111,13 +113,13 @@ def sio2_fit_result(sio2_datasets):
 
     p = lmfit.Parameters()
     # Crystal: E_g and m_eff are free (unlike atomic fits where E_g is fixed)
-    p.add("E_g",  value=ref["E_g"],   vary=True, min=0.05,  max=1.0)
-    p.add("m_eff",value=ref["m_eff"], vary=True, min=0.01,  max=2.0)
-    p.add("a0",   value=a0,           vary=True, min=1e-6,  max=1.0)
-    p.add("a1",   value=ref["a1"],    vary=True, min=0.1,   max=10.0)
-    p.add("a2",   value=ref["a2"],    vary=True, min=0.01,  max=10.0)
-    p.add("a3",   value=ref["a3"],    vary=True, min=-20.0, max=5.0)
-    p.add("a4",   value=0.0,          vary=False)
+    p.add("E_g", value=ref["E_g"], vary=True, min=0.05, max=1.0)
+    p.add("m_eff", value=ref["m_eff"], vary=True, min=0.01, max=2.0)
+    p.add("a0", value=a0, vary=True, min=1e-6, max=1.0)
+    p.add("a1", value=ref["a1"], vary=True, min=0.1, max=10.0)
+    p.add("a2", value=ref["a2"], vary=True, min=0.01, max=10.0)
+    p.add("a3", value=ref["a3"], vary=True, min=-20.0, max=5.0)
+    p.add("a4", value=0.0, vary=False)
 
     return lmfit.minimize(residual_fn, p, method="least_squares")
 
@@ -125,6 +127,7 @@ def sio2_fit_result(sio2_datasets):
 # ---------------------------------------------------------------------------
 # Tests
 # ---------------------------------------------------------------------------
+
 
 class TestSiO2Fitting:
     """End-to-end fitting tests on the SiO2 Ulmic dataset."""
@@ -138,18 +141,21 @@ class TestSiO2Fitting:
         result = sio2_fit_result
         assert result.success, f"Fit did not converge: {result.message}"
         assert np.isfinite(result.redchi), "Reduced chi-squared is not finite."
-        assert result.redchi < 5.0, (
-            f"Reduced chi-squared {result.redchi:.2f} is unexpectedly large."
-        )
+        assert (
+            result.redchi < 5.0
+        ), f"Reduced chi-squared {result.redchi:.2f} is unexpectedly large."
 
-    @pytest.mark.parametrize("name, tol", [
-        ("E_g",   0.05),   # band gap tightly constrained: < 2 % expected
-        ("m_eff", 0.10),   # effective mass: < 5 % expected
-        ("a0",    0.25),
-        ("a1",    0.50),   # tunneling time constant: loosest parameter
-        ("a2",    0.25),
-        ("a3",    0.30),
-    ])
+    @pytest.mark.parametrize(
+        "name, tol",
+        [
+            ("E_g", 0.05),  # band gap tightly constrained: < 2 % expected
+            ("m_eff", 0.10),  # effective mass: < 5 % expected
+            ("a0", 0.25),
+            ("a1", 0.50),  # tunneling time constant: loosest parameter
+            ("a2", 0.25),
+            ("a3", 0.30),
+        ],
+    )
     def test_parameter_close_to_reference(self, name, tol, sio2_fit_result):
         """Each free parameter lands within *tol* relative error of the
         stored SiO2_Ulmic reference value."""
@@ -170,14 +176,14 @@ class TestSiO2Fitting:
         """Validation reduced chi-squared does not exceed 3× the training value."""
         _, val = sio2_datasets
         uncert_val = 0.05 * np.maximum(val["Y"].to_numpy(), 1e-15)
-        val_fn     = ret_residual_function(
+        val_fn = ret_residual_function(
             val,
             uncertainty_Nadiabatic=uncert_val,
             ret_electron_density=True,
         )
-        val_resid  = np.asarray(val_fn(sio2_fit_result.params))
+        val_resid = np.asarray(val_fn(sio2_fit_result.params))
 
-        val_redchi   = float(np.sum(val_resid**2)) / len(val)
+        val_redchi = float(np.sum(val_resid**2)) / len(val)
         train_redchi = sio2_fit_result.redchi
 
         assert val_redchi < train_redchi * 3.0, (
@@ -188,7 +194,7 @@ class TestSiO2Fitting:
     def test_predictions_finite(self, sio2_datasets, sio2_fit_result):
         """Residuals on the training set are all finite."""
         train, _ = sio2_datasets
-        uncert      = 0.05 * np.maximum(train["Y"].to_numpy(), 1e-15)
+        uncert = 0.05 * np.maximum(train["Y"].to_numpy(), 1e-15)
         residual_fn = ret_residual_function(
             train,
             uncertainty_Nadiabatic=uncert,

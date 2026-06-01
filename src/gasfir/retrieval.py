@@ -69,6 +69,7 @@ from scipy.optimize import differential_evolution
 try:
     import lmfit
     from lmfit.minimizer import MinimizerResult
+
     _HAS_LMFIT = True
 except ImportError:
     lmfit = None  # type: ignore[assignment]
@@ -79,6 +80,7 @@ except ImportError:
 
 try:
     import emcee
+
     _HAS_EMCEE = True
 except ImportError:
     emcee = None  # type: ignore[assignment]
@@ -87,6 +89,7 @@ except ImportError:
 try:
     import matplotlib as mpl
     import matplotlib.pyplot as plt
+
     _HAS_MPL = True
 except ImportError:
     mpl = None  # type: ignore[assignment]
@@ -95,6 +98,7 @@ except ImportError:
 
 try:
     import corner as _corner_lib
+
     _HAS_CORNER = True
 except ImportError:
     _corner_lib = None  # type: ignore[assignment]
@@ -102,15 +106,18 @@ except ImportError:
 
 try:
     from tqdm.auto import tqdm
+
     _HAS_TQDM = True
 except ImportError:
+
     def tqdm(iterable, **kwargs):  # type: ignore[misc]
         return iterable
+
     _HAS_TQDM = False
 
-from .fitting import ret_residual_function
-from ._parameter_store import get_parameters
 from ._atomic_data import get_ionization_potential
+from ._parameter_store import get_parameters
+from .fitting import ret_residual_function
 
 _log = logging.getLogger(__name__)
 
@@ -133,6 +140,7 @@ def _require_lmfit() -> None:
 # ---------------------------------------------------------------------------
 try:
     import cma  # type: ignore[import]
+
     _HAS_CMA = True
 except ImportError:
     _HAS_CMA = False
@@ -141,6 +149,7 @@ except ImportError:
 # ---------------------------------------------------------------------------
 # Pretty-print helpers
 # ---------------------------------------------------------------------------
+
 
 def _section(title: str) -> None:
     """Print a bold section header to stdout."""
@@ -191,28 +200,29 @@ def _build_emcee_minimizer_result(
         for i, name in enumerate(var_names):
             p[name].correl = {
                 var_names[j]: float(covar[i, j] / (stds[i] * stds[j]))
-                for j in range(nvarys) if j != i
+                for j in range(nvarys)
+                if j != i
             }
 
     redchi = chisqr / max(ndata - nvarys, 1)
-    aic    = chisqr + 2 * nvarys
-    bic    = chisqr + nvarys * float(np.log(ndata))
+    aic = chisqr + 2 * nvarys
+    bic = chisqr + nvarys * float(np.log(ndata))
 
     result = MinimizerResult()
-    result.method    = "emcee"
+    result.method = "emcee"
     result.var_names = var_names
-    result.params    = p
-    result.covar     = covar
-    result.nvarys    = nvarys
-    result.ndata     = ndata
-    result.nfev      = n_walkers * n_steps
-    result.success   = True
+    result.params = p
+    result.covar = covar
+    result.nvarys = nvarys
+    result.ndata = ndata
+    result.nfev = n_walkers * n_steps
+    result.success = True
     result.errorbars = True
-    result.chisqr    = chisqr
-    result.redchi    = redchi
-    result.aic       = aic
-    result.bic       = bic
-    result.residual  = np.array([])   # individual residuals not retained
+    result.chisqr = chisqr
+    result.redchi = redchi
+    result.aic = aic
+    result.bic = bic
+    result.residual = np.array([])  # individual residuals not retained
 
     try:
         result.flatchain = pd.DataFrame(flat_samples, columns=var_names)
@@ -225,6 +235,7 @@ def _build_emcee_minimizer_result(
 # ---------------------------------------------------------------------------
 # Configuration
 # ---------------------------------------------------------------------------
+
 
 @dataclass
 class RetrievalConfig:
@@ -320,6 +331,7 @@ class RetrievalConfig:
 # Result container
 # ---------------------------------------------------------------------------
 
+
 @dataclass
 class RetrievalResult:
     """Full results from a retrieval run.
@@ -361,6 +373,7 @@ class RetrievalResult:
 # ---------------------------------------------------------------------------
 # I/O helpers
 # ---------------------------------------------------------------------------
+
 
 def save_result(result: RetrievalResult, path: Union[str, Path]) -> None:
     """Serialise a :class:`RetrievalResult` to a JSON file.
@@ -421,6 +434,7 @@ def load_result(path: Union[str, Path]) -> RetrievalResult:
 # Parameter setup
 # ---------------------------------------------------------------------------
 
+
 def setup_parameters(
     params_dict: Dict[str, float],
     relative_bound: float = 5.0,
@@ -472,8 +486,11 @@ def setup_parameters(
             a0 = val * lat**3
             offset = relative_bound * abs(a0)
             params.add(
-                "a0", value=a0, vary=True,
-                min=max(1e-8, a0 - offset), max=a0 + offset,
+                "a0",
+                value=a0,
+                vary=True,
+                min=max(1e-8, a0 - offset),
+                max=a0 + offset,
             )
             continue
 
@@ -502,7 +519,9 @@ def setup_parameters(
                 params.add(name, value=val, vary=True, min=lb, max=ub)
         elif name in _positive:
             params.add(
-                name, value=val, vary=True,
+                name,
+                value=val,
+                vary=True,
                 min=max(1e-8, val - offset),
                 max=val + offset,
             )
@@ -515,6 +534,7 @@ def setup_parameters(
 # ---------------------------------------------------------------------------
 # Statistical regularisation
 # ---------------------------------------------------------------------------
+
 
 def get_cleanest_value(
     mcmc_median: float,
@@ -561,6 +581,7 @@ def get_cleanest_value(
 # Safe residual wrapper
 # ---------------------------------------------------------------------------
 
+
 def _make_safe_residual(
     base_fn: Callable[[lmfit.Parameters], npt.NDArray[np.float64]],
 ) -> Callable[[lmfit.Parameters], npt.NDArray[np.float64]]:
@@ -573,11 +594,18 @@ def _make_safe_residual(
         A wrapped callable with the same signature that never returns NaN or
         infinite values, making it safe for all optimisers.
     """
+
     def safe_fn(params: lmfit.Parameters) -> npt.NDArray[np.float64]:
         res = np.asarray(base_fn(params))
         valid = np.isfinite(res)
-        penalty = min(np.max(np.abs(res[valid])) * 10, 1e100) if np.any(valid) else 200.0
-        return np.clip(np.nan_to_num(res, nan=penalty, posinf=penalty, neginf=-penalty), -1e100, 1e100)
+        penalty = (
+            min(np.max(np.abs(res[valid])) * 10, 1e100) if np.any(valid) else 200.0
+        )
+        return np.clip(
+            np.nan_to_num(res, nan=penalty, posinf=penalty, neginf=-penalty),
+            -1e100,
+            1e100,
+        )
 
     return safe_fn
 
@@ -585,6 +613,7 @@ def _make_safe_residual(
 # ---------------------------------------------------------------------------
 # Picklable log-probability for emcee
 # ---------------------------------------------------------------------------
+
 
 class _LogProbability:
     """Picklable callable wrapping a GASFIR residual function for emcee.
@@ -608,10 +637,7 @@ class _LogProbability:
     ) -> None:
         self._residual_fn = residual_fn
         self.var_names = var_names
-        self.bounds = {
-            name: (params[name].min, params[name].max)
-            for name in var_names
-        }
+        self.bounds = {name: (params[name].min, params[name].max) for name in var_names}
         self._params_template = params
 
     def __call__(self, theta: npt.NDArray[np.float64]) -> float:
@@ -640,6 +666,7 @@ class _LogProbability:
 # ---------------------------------------------------------------------------
 # Phase 1 — global search
 # ---------------------------------------------------------------------------
+
 
 def run_global_search(
     residual_fn: Callable,
@@ -683,7 +710,10 @@ def run_global_search(
     bounds = [(params[n].min, params[n].max) for n in var_names]
 
     # Print parameter bounds table before search begins
-    print(f"\n  {'Parameter':12s} {'Initial':>14s} {'Lower':>14s} {'Upper':>14s}", flush=True)
+    print(
+        f"\n  {'Parameter':12s} {'Initial':>14s} {'Lower':>14s} {'Upper':>14s}",
+        flush=True,
+    )
     print(f"  {'─'*12} {'─'*14} {'─'*14} {'─'*14}", flush=True)
     for name in var_names:
         p = params[name]
@@ -699,21 +729,21 @@ def run_global_search(
     # the widest dimensions essentially frozen. Mapping each parameter to
     # [0, 1] removes the scale disparity so CMA-ES explores all dimensions
     # equally on the first generation.
-    lo_arr  = np.array([params[n].min for n in var_names])
-    hi_arr  = np.array([params[n].max for n in var_names])
-    width   = hi_arr - lo_arr
+    lo_arr = np.array([params[n].min for n in var_names])
+    hi_arr = np.array([params[n].max for n in var_names])
+    width = hi_arr - lo_arr
 
     def _normalise(theta: npt.NDArray) -> npt.NDArray:
-        return (theta - lo_arr) / width          # physical → [0, 1]
+        return (theta - lo_arr) / width  # physical → [0, 1]
 
     def _denormalise(u: npt.NDArray) -> npt.NDArray:
-        return lo_arr + u * width                # [0, 1] → physical
+        return lo_arr + u * width  # [0, 1] → physical
 
     # initial point and bounds in normalised space
-    x0_norm     = _normalise(np.array([params[n].value for n in var_names]))
+    x0_norm = _normalise(np.array([params[n].value for n in var_names]))
     bounds_norm = ([0.0] * len(var_names), [1.0] * len(var_names))
 
-    _ndata = [1]   # captured from first residual call
+    _ndata = [1]  # captured from first residual call
 
     def _scalar_objective(u: npt.NDArray) -> float:
         theta = _denormalise(u)
@@ -723,7 +753,7 @@ def run_global_search(
         resid = residual_fn(p)
         if _ndata[0] == 1:
             _ndata[0] = max(len(resid) - len(var_names), 1)
-        return float(np.sum(resid ** 2))
+        return float(np.sum(resid**2))
 
     if method == "differential_evolution":
         _log.info("Phase 1: Differential Evolution (workers=%d)", de_workers)
@@ -751,12 +781,12 @@ def run_global_search(
             )
         _log.info("Phase 1: CMA-ES (sigma0=%.3g, normalised)", cma_sigma0)
         # Work in normalised [0,1]^n space — removes scale disparity between params
-        scaled_sigma = cma_sigma0   # sigma0 is now a fraction of [0,1]
+        scaled_sigma = cma_sigma0  # sigma0 is now a fraction of [0,1]
         opts = cma.CMAOptions()
-        opts["bounds"]            = list(bounds_norm)
-        opts["maxfevals"]         = 100 if trial_run else cma_maxiter
-        opts["verbose"]           = -9  # suppress CMA's own output; we print selectively
-        opts["verb_log"]          = 0   # disable log files
+        opts["bounds"] = list(bounds_norm)
+        opts["maxfevals"] = 100 if trial_run else cma_maxiter
+        opts["verbose"] = -9  # suppress CMA's own output; we print selectively
+        opts["verb_log"] = 0  # disable log files
         # ── disable all early-stopping criteria ──────────────────────────────
         # CMA-ES has several heuristic stopping rules that fire long before
         # maxfevals when the landscape is flat or the optimum has been found.
@@ -766,14 +796,14 @@ def run_global_search(
         # leaving them as strings causes TypeError in newer cma versions
         # when CMA tries arithmetic on them during __init__.
         ndim_cma = len(var_names)
-        opts["popsize"]           = 4 + int(3 * np.log(ndim_cma))  # default formula evaluated
-        opts["CMA_diagonal"]      = 0          # disable diagonal-only mode
-        opts["tolx"]              = 0          # disable position-change tolerance
-        opts["tolfun"]            = 0          # disable function-value tolerance
-        opts["tolstagnation"]     = int(1e9)   # disable stagnation criterion
-        opts["tolconditioncov"]   = 1e30       # disable ill-conditioning stop
-        opts["tolflatfitness"]    = int(1e9)   # disable flat-fitness stop
-        opts["maxiter"]           = int(1e9)   # disable default generation cap
+        opts["popsize"] = 4 + int(3 * np.log(ndim_cma))  # default formula evaluated
+        opts["CMA_diagonal"] = 0  # disable diagonal-only mode
+        opts["tolx"] = 0  # disable position-change tolerance
+        opts["tolfun"] = 0  # disable function-value tolerance
+        opts["tolstagnation"] = int(1e9)  # disable stagnation criterion
+        opts["tolconditioncov"] = 1e30  # disable ill-conditioning stop
+        opts["tolflatfitness"] = int(1e9)  # disable flat-fitness stop
+        opts["maxiter"] = int(1e9)  # disable default generation cap
         #   (default = 100 + 50*ndim/popsize ≈ 133 for ndim=6, fires before maxfevals)
         # ─────────────────────────────────────────────────────────────────────
         budget = 100 if trial_run else cma_maxiter
@@ -783,21 +813,21 @@ def run_global_search(
         )
         print(f"  {'─'*5}  {'─'*6}  {'─'*7}  {'─'*15}  {'─'*12}", flush=True)
 
-        _last_rchi2      = [np.inf]
-        _print_every     = max(1, budget // 50)
-        _plateau_win     = max(20, budget // 100)
-        _plateau_thr     = 0.005
+        _last_rchi2 = [np.inf]
+        _print_every = max(1, budget // 50)
+        _plateau_win = max(20, budget // 100)
+        _plateau_thr = 0.005
         _history: List[float] = []
-        _plateau_fired   = [False]   # fire once only
+        _plateau_fired = [False]  # fire once only
 
         def _cma_callback(es: object) -> None:
-            chi2  = es.result.fbest
+            chi2 = es.result.fbest
             rchi2 = chi2 / _ndata[0]
-            gen   = es.result.iterations
-            ev    = es.result.evaluations
-            pct   = 100.0 * ev / budget
+            gen = es.result.iterations
+            ev = es.result.evaluations
+            pct = 100.0 * ev / budget
 
-            improved = rchi2 < _last_rchi2[0] * 0.99   # >1 % drop
+            improved = rchi2 < _last_rchi2[0] * 0.99  # >1 % drop
             if gen == 1 or gen % _print_every == 0 or improved:
                 delta = (
                     f"↓{100*(1 - rchi2/_last_rchi2[0]):5.1f}%"
@@ -813,7 +843,7 @@ def run_global_search(
 
             # ── plateau detection ──────────────────────────────────────────
             if _plateau_fired[0]:
-                return False   # keep returning False until cma fully stops
+                return False  # keep returning False until cma fully stops
             _history.append(rchi2)
             if len(_history) >= _plateau_win:
                 oldest = _history[-_plateau_win]
@@ -830,13 +860,13 @@ def run_global_search(
 
         es = cma.CMAEvolutionStrategy(x0_norm, scaled_sigma, opts)
         while not es.stop():
-            X    = es.ask()
-            fit  = [_scalar_objective(x) for x in X]
+            X = es.ask()
+            fit = [_scalar_objective(x) for x in X]
             es.tell(X, fit)
             _cma_callback(es)
             if _plateau_fired[0]:
                 break
-        best_x   = _denormalise(es.result.xbest)
+        best_x = _denormalise(es.result.xbest)
         rchi2_final = es.result.fbest / _ndata[0]
         print(
             f"\n  CMA-ES finished — {es.result.evaluations} evals | "
@@ -847,12 +877,15 @@ def run_global_search(
             params[name].value = val
         return params, es.result
 
-    raise ValueError(f"Unknown global_method '{method}'. Choose 'differential_evolution' or 'cma'.")
+    raise ValueError(
+        f"Unknown global_method '{method}'. Choose 'differential_evolution' or 'cma'."
+    )
 
 
 # ---------------------------------------------------------------------------
 # Phase 2 — local polish
 # ---------------------------------------------------------------------------
+
 
 def run_local_polish(
     residual_fn: Callable,
@@ -885,8 +918,7 @@ def run_local_polish(
                 flush=True,
             )
 
-    mini = lmfit.Minimizer(residual_fn, params, nan_policy="omit",
-                           iter_cb=_iter_cb)
+    mini = lmfit.Minimizer(residual_fn, params, nan_policy="omit", iter_cb=_iter_cb)
     ls_result = mini.minimize(method=method)
     print(
         f"  [LS] done — {_ls_iter[0]} iters | "
@@ -895,7 +927,8 @@ def run_local_polish(
     )
     _log.info(
         "LS finished: success=%s  redchi=%.4g",
-        ls_result.success, ls_result.redchi,
+        ls_result.success,
+        ls_result.redchi,
     )
     return ls_result.params, ls_result
 
@@ -903,6 +936,7 @@ def run_local_polish(
 # ---------------------------------------------------------------------------
 # Phase 3 — MCMC
 # ---------------------------------------------------------------------------
+
 
 def run_mcmc(
     residual_fn: Callable,
@@ -966,7 +1000,10 @@ def run_mcmc(
 
     _log.info(
         "Phase 3: emcee  ndim=%d  nwalkers=%d  steps=%d  pool=%s",
-        ndim, n_walkers, steps, "yes" if pool else "no",
+        ndim,
+        n_walkers,
+        steps,
+        "yes" if pool else "no",
     )
 
     # ----- auto-correction loop -----
@@ -1003,15 +1040,19 @@ def run_mcmc(
             if backend is not None:
                 backend.reset(n_walkers, ndim)
             x0 = np.array([final_params[n].value for n in var_names])
-            initial_state = x0 + 1e-4 * np.random.default_rng(42 + loop).standard_normal(
-                (n_walkers, ndim)
-            )
+            initial_state = x0 + 1e-4 * np.random.default_rng(
+                42 + loop
+            ).standard_normal((n_walkers, ndim))
             remaining = steps
 
-        sampler = emcee.EnsembleSampler(n_walkers, ndim, log_prob, backend=backend, pool=pool)
+        sampler = emcee.EnsembleSampler(
+            n_walkers, ndim, log_prob, backend=backend, pool=pool
+        )
 
         if remaining > 0:
-            with tqdm(total=remaining, desc=f"emcee loop {loop+1}", unit="step") as pbar:
+            with tqdm(
+                total=remaining, desc=f"emcee loop {loop+1}", unit="step"
+            ) as pbar:
                 for _ in sampler.sample(initial_state, iterations=remaining):
                     pbar.update(1)
 
@@ -1032,7 +1073,9 @@ def run_mcmc(
         lnprob_arr = sampler.get_log_prob(discard=burnin, thin=thin_auto, flat=True)
 
         if len(flat_samples) == 0:
-            _log.warning("Empty flat samples — chain too short. Proceeding without thinning.")
+            _log.warning(
+                "Empty flat samples — chain too short. Proceeding without thinning."
+            )
             flat_samples = sampler.get_chain(flat=True)
             lnprob_arr = sampler.get_log_prob(flat=True)
 
@@ -1048,7 +1091,9 @@ def run_mcmc(
             next_params[name].value = clean
             next_params[name].stderr = sigma
             if init is not None and clean != init:
-                _log.info("  DRIFT  %s: %.4g → %.4g  (σ=%.2g)", name, init, clean, sigma)
+                _log.info(
+                    "  DRIFT  %s: %.4g → %.4g  (σ=%.2g)", name, init, clean, sigma
+                )
                 all_stable = False
             else:
                 _log.info("  STABLE %s: %.4g  (σ=%.2g)", name, clean, sigma)
@@ -1075,6 +1120,7 @@ def run_mcmc(
 # Validation metrics
 # ---------------------------------------------------------------------------
 
+
 def compute_validation_metrics(
     result_params: lmfit.Parameters,
     validation_df: pd.DataFrame,
@@ -1098,19 +1144,25 @@ def compute_validation_metrics(
     """
     uncert_arr = uncertainty * validation_df["Y"].to_numpy()
     val_fn = ret_residual_function(
-        validation_df, uncert_arr, None, None,
-        dt=dt, dT=dT, ret_electron_density=ret_electron_density,
+        validation_df,
+        uncert_arr,
+        None,
+        None,
+        dt=dt,
+        dT=dT,
+        ret_electron_density=ret_electron_density,
     )
     resid = np.asarray(val_fn(result_params))
     chisqr = float(np.sum(resid**2))
     n = len(validation_df)
-    rmse = float(np.sqrt(np.mean((resid * uncert_arr)**2)))
+    rmse = float(np.sqrt(np.mean((resid * uncert_arr) ** 2)))
     return {"N": n, "chisqr": chisqr, "redchi": chisqr / n, "rmse": rmse}
 
 
 # ---------------------------------------------------------------------------
 # Stored-parameter comparison
 # ---------------------------------------------------------------------------
+
 
 def compare_to_stored(
     ls_result: MinimizerResult,
@@ -1135,7 +1187,10 @@ def compare_to_stored(
     # filter to only those present in stored_params
     names_to_check = [n for n in var_names if n in stored_params]
     if not names_to_check:
-        print("  (no overlap between fitted and stored parameters — skipping comparison)", flush=True)
+        print(
+            "  (no overlap between fitted and stored parameters — skipping comparison)",
+            flush=True,
+        )
         return
 
     _section(f"Stored vs LS-fitted parameters  ({sigma:.0f}σ tolerance)")
@@ -1148,9 +1203,9 @@ def compare_to_stored(
 
     all_pass = True
     for name in names_to_check:
-        p   = ls_result.params[name]
-        s   = stored_params[name]
-        f   = p.value
+        p = ls_result.params[name]
+        s = stored_params[name]
+        f = p.value
         err = p.stderr if p.stderr is not None else float("nan")
         nsigma = abs(s - f) / err if err > 0 else float("inf")
         ok = nsigma <= sigma
@@ -1164,7 +1219,10 @@ def compare_to_stored(
         )
 
     if all_pass:
-        print(f"\n  All stored values are within {sigma:.0f}σ of the LS fit. ✅", flush=True)
+        print(
+            f"\n  All stored values are within {sigma:.0f}σ of the LS fit. ✅",
+            flush=True,
+        )
     else:
         print(
             f"\n  Some stored values lie outside {sigma:.0f}σ — the stored parameters "
@@ -1176,6 +1234,7 @@ def compare_to_stored(
 # ---------------------------------------------------------------------------
 # Visualisation & reporting
 # ---------------------------------------------------------------------------
+
 
 def _latex_label(name: str, latex_mapping: Dict[str, str]) -> str:
     """Return the LaTeX label for a parameter, falling back to auto-escaped name."""
@@ -1249,8 +1308,12 @@ def generate_publication_corner(
             for i, name in enumerate(var_names):
                 table_data.append([display_labels[i], f"{truths[i]:.4g}"])
             for c_name, c_val in constants.items():
-                table_data.append([_latex_label(c_name, latex_mapping), f"{c_val:.4g} (Fixed)"])
-            tbl = ax_params.table(cellText=table_data, loc="center", cellLoc="center", edges="horizontal")
+                table_data.append(
+                    [_latex_label(c_name, latex_mapping), f"{c_val:.4g} (Fixed)"]
+                )
+            tbl = ax_params.table(
+                cellText=table_data, loc="center", cellLoc="center", edges="horizontal"
+            )
             tbl.auto_set_font_size(False)
             tbl.set_fontsize(14)
             tbl.scale(1, 1.8)
@@ -1267,7 +1330,9 @@ def generate_publication_corner(
             # Inset table 2: correlation matrix
             ax_corr = fig.add_axes([0.53, 0.6, 0.42, 0.15])
             ax_corr.axis("off")
-            ax_corr.set_title("Correlation Matrix", fontsize=14, fontweight="bold", pad=10)
+            ax_corr.set_title(
+                "Correlation Matrix", fontsize=14, fontweight="bold", pad=10
+            )
             corr = np.corrcoef(flat_samples, rowvar=False)
             corr_data = [[""] + display_labels]
             for i in range(len(var_names)):
@@ -1275,7 +1340,9 @@ def generate_publication_corner(
                 for j in range(len(var_names)):
                     row_data.append("1" if i == j else f"{corr[i, j]:.2g}")
                 corr_data.append(row_data)
-            tbl_c = ax_corr.table(cellText=corr_data, loc="center", cellLoc="center", edges="open")
+            tbl_c = ax_corr.table(
+                cellText=corr_data, loc="center", cellLoc="center", edges="open"
+            )
             tbl_c.auto_set_font_size(False)
             tbl_c.set_fontsize(12)
             tbl_c.scale(1, 1.8)
@@ -1338,7 +1405,7 @@ def generate_trace_plot(
         latex_mapping = {}
 
     backend = emcee.backends.HDFBackend(str(chain_path), read_only=True)
-    samples = backend.get_chain(discard=discard)   # shape: (steps, walkers, ndim)
+    samples = backend.get_chain(discard=discard)  # shape: (steps, walkers, ndim)
     ndim = len(var_names)
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -1399,7 +1466,9 @@ def generate_latex_summary(
     latex_str += "\\subsection*{Parameters and Uncertainties}\n"
     latex_str += "\\begin{table}[htbp]\n\\centering\n"
     latex_str += "\\begin{tabular}{l c c c}\n\\toprule\n"
-    latex_str += "Parameter & Initial Value & Best Fit & Uncertainty ($\\pm$) \\\\\n\\midrule\n"
+    latex_str += (
+        "Parameter & Initial Value & Best Fit & Uncertainty ($\\pm$) \\\\\n\\midrule\n"
+    )
     for name, param in result.params.items():
         label = _latex_label(name, latex_mapping)
         if not param.vary:
@@ -1434,8 +1503,7 @@ def generate_latex_summary(
         latex_str += "\\bottomrule\n\\end{tabular}\n"
         latex_str += (
             f"\\caption{{Out-of-sample validation for {clean}. "
-            r"Avg.\ Error = $\sqrt{\tilde{\chi}^2}\times5\%$.}}"
-            + "\n"
+            r"Avg.\ Error = $\sqrt{\tilde{\chi}^2}\times5\%$.}}" + "\n"
         )
         latex_str += f"\\label{{tab:val_{stem}}}\n\\end{{table}}\n\n"
 
@@ -1461,7 +1529,9 @@ def generate_latex_summary(
     # --- 4. Figure link ---
     latex_str += "\\subsection*{Parameter Correlations}\n"
     latex_str += "\\begin{figure}[htbp]\n\\centering\n"
-    latex_str += f"\\includegraphics[width=0.9\\textwidth]{{{stem}_publication_corner.pdf}}\n"
+    latex_str += (
+        f"\\includegraphics[width=0.9\\textwidth]{{{stem}_publication_corner.pdf}}\n"
+    )
     latex_str += (
         f"\\caption{{Corner plot for {clean}. "
         "Solid lines mark the adopted (snapped) parameter values.}}\n"
@@ -1478,6 +1548,7 @@ def generate_latex_summary(
 # ---------------------------------------------------------------------------
 # Post-processing: chain manipulation after a completed run
 # ---------------------------------------------------------------------------
+
 
 def post_process_mcmc(
     medium_name: str,
@@ -1518,12 +1589,16 @@ def post_process_mcmc(
         ImportError: If emcee or h5py are not installed.
     """
     if not _HAS_EMCEE:
-        raise ImportError("emcee is required for post-processing. " + _RETRIEVAL_INSTALL_HINT)
+        raise ImportError(
+            "emcee is required for post-processing. " + _RETRIEVAL_INSTALL_HINT
+        )
     if not _HAS_LMFIT:
-        raise ImportError("lmfit is required for post-processing. " + _RETRIEVAL_INSTALL_HINT)
+        raise ImportError(
+            "lmfit is required for post-processing. " + _RETRIEVAL_INSTALL_HINT
+        )
 
     output_dir = Path(output_dir)
-    h5_path   = output_dir / f"{medium_name}_emcee_chain.h5"
+    h5_path = output_dir / f"{medium_name}_emcee_chain.h5"
     json_path = output_dir / f"{medium_name}_retrieval_result.json"
 
     if not h5_path.exists():
@@ -1539,11 +1614,11 @@ def post_process_mcmc(
     backend = emcee.backends.HDFBackend(str(h5_path), read_only=True)
     try:
         tau = backend.get_autocorr_time(quiet=True)
-        burnin   = int(2 * np.max(tau))
+        burnin = int(2 * np.max(tau))
         thin_val = max(1, int(0.5 * np.min(tau)))
     except Exception:
         total = backend.get_chain().shape[0]
-        burnin   = total // 3
+        burnin = total // 3
         thin_val = 1
 
     total_steps = backend.get_chain().shape[0]
@@ -1551,7 +1626,9 @@ def post_process_mcmc(
     flat_samples = backend.get_chain(discard=burnin, thin=thin_val, flat=True)
     df_chain = pd.DataFrame(flat_samples, columns=original_var_names)
     _section(f"Post-processing MCMC chain — {medium_name}")
-    print(f"  Loaded {len(df_chain)} samples (burn={burnin}, thin={thin_val})", flush=True)
+    print(
+        f"  Loaded {len(df_chain)} samples (burn={burnin}, thin={thin_val})", flush=True
+    )
 
     # ---- apply transformations ----
     if derived_exprs:
@@ -1571,9 +1648,9 @@ def post_process_mcmc(
     print("\n  Snapping posteriors to cleanest values:", flush=True)
     for name in new_var_names:
         median = float(np.median(df_chain[name]))
-        sigma  = float(np.std(df_chain[name]))
-        init   = original_stored_params.get(name)
-        clean  = get_cleanest_value(median, sigma, init)
+        sigma = float(np.std(df_chain[name]))
+        init = original_stored_params.get(name)
+        clean = get_cleanest_value(median, sigma, init)
         tag = "STABLE" if init is not None and clean == init else "SNAPPED"
         print(f"    [{tag}] {name}: {clean:.4g}  (σ={sigma:.3g})", flush=True)
         rebuilt.add(name, value=clean, vary=True)
@@ -1597,7 +1674,8 @@ def post_process_mcmc(
         for i, name in enumerate(new_var_names):
             rebuilt[name].correl = {
                 new_var_names[j]: float(new_covar[i, j] / (stds[i] * stds[j]))
-                for j in range(len(new_var_names)) if j != i
+                for j in range(len(new_var_names))
+                if j != i
             }
 
     post_result = RetrievalResult(
@@ -1619,15 +1697,27 @@ def post_process_mcmc(
     truths = [rebuilt[n].value for n in new_var_names]
     fixed_consts: Dict[str, float] = {}
     if is_crystal and "lattice_constant_au" in original_stored_params:
-        fixed_consts["lattice_constant_au"] = original_stored_params["lattice_constant_au"]
+        fixed_consts["lattice_constant_au"] = original_stored_params[
+            "lattice_constant_au"
+        ]
 
     generate_publication_corner(
-        new_flat, new_var_names, output_dir, post_stem,
-        truths=truths, latex_mapping=latex_mapping or {},
+        new_flat,
+        new_var_names,
+        output_dir,
+        post_stem,
+        truths=truths,
+        latex_mapping=latex_mapping or {},
         constants=fixed_consts,
     )
-    generate_trace_plot(h5_path, original_var_names, output_dir, post_stem,
-                        latex_mapping=latex_mapping or {}, discard=burnin)
+    generate_trace_plot(
+        h5_path,
+        original_var_names,
+        output_dir,
+        post_stem,
+        latex_mapping=latex_mapping or {},
+        discard=burnin,
+    )
     generate_latex_summary(post_result, output_dir, latex_mapping=latex_mapping or {})
 
     # save updated JSON
@@ -1640,6 +1730,7 @@ def post_process_mcmc(
 # ---------------------------------------------------------------------------
 # Cold-start defaults
 # ---------------------------------------------------------------------------
+
 
 def _cold_start_params(
     E_g: float,
@@ -1665,35 +1756,35 @@ def _cold_start_params(
     """
     if is_crystal:
         initial = {
-            "E_g":   E_g,
-            "m_eff": 0.3,       # typical solid; can be negative
-            "a0":    50.0,      # broad: Diamond≈107, SiO2≈5
-            "a1":    5.0,       # broad: Diamond≈14, SiO2≈1.6
-            "a2":    2.0,
-            "a3":   -2.0,       # often negative for crystals
+            "E_g": E_g,
+            "m_eff": 0.3,  # typical solid; can be negative
+            "a0": 50.0,  # broad: Diamond≈107, SiO2≈5
+            "a1": 5.0,  # broad: Diamond≈14, SiO2≈1.6
+            "a2": 2.0,
+            "a3": -2.0,  # often negative for crystals
         }
         bounds = {
-            "E_g":   (max(1e-4, E_g / 5),  E_g * 5),
+            "E_g": (max(1e-4, E_g / 5), E_g * 5),
             "m_eff": (-2.0, 5.0),
-            "a0":    (1e-6, 1e5),
-            "a1":    (0.1,  200.0),
-            "a2":    (-15.0, 20.0),
-            "a3":    (-30.0, 15.0),
+            "a0": (1e-6, 1e5),
+            "a1": (0.1, 200.0),
+            "a2": (-15.0, 20.0),
+            "a3": (-30.0, 15.0),
         }
     else:
         initial = {
-            "E_g":   E_g,
-            "a0":    5.0,       # broad: He≈0.82, Ar≈14, H≈3.4
-            "a1":    3.5,       # broad: He≈2, Ar≈4, H≈3.5
-            "a2":    2.0,
-            "a3":    1.0,
+            "E_g": E_g,
+            "a0": 5.0,  # broad: He≈0.82, Ar≈14, H≈3.4
+            "a1": 3.5,  # broad: He≈2, Ar≈4, H≈3.5
+            "a2": 2.0,
+            "a3": 1.0,
         }
         bounds = {
-            "E_g":   (max(1e-4, E_g / 5),  E_g * 5),
-            "a0":    (1e-6, 1e3),
-            "a1":    (0.1,  20.0),
-            "a2":    (0.0,  15.0),
-            "a3":    (-10.0, 10.0),
+            "E_g": (max(1e-4, E_g / 5), E_g * 5),
+            "a0": (1e-6, 1e3),
+            "a1": (0.1, 20.0),
+            "a2": (0.0, 15.0),
+            "a3": (-10.0, 10.0),
         }
 
     return initial, bounds
@@ -1702,6 +1793,7 @@ def _cold_start_params(
 # ---------------------------------------------------------------------------
 # Main entry point
 # ---------------------------------------------------------------------------
+
 
 def retrieve(
     data_NA: pd.DataFrame,
@@ -1749,7 +1841,11 @@ def retrieve(
             "emcee is required for MCMC sampling. " + _RETRIEVAL_INSTALL_HINT
         )
 
-    output_dir = Path(config.output_dir) if config.output_dir is not None else Path(config.medium_name)
+    output_dir = (
+        Path(config.output_dir)
+        if config.output_dir is not None
+        else Path(config.medium_name)
+    )
     output_dir.mkdir(parents=True, exist_ok=True)
     print(f"  Output directory: {output_dir.resolve()}", flush=True)
 
@@ -1768,7 +1864,7 @@ def retrieve(
     try:
         _stored_ref = get_parameters(config.medium_name)
     except (ValueError, KeyError):
-        pass   # medium not in store → cold start unless full initial_params given
+        pass  # medium not in store → cold start unless full initial_params given
 
     if config.initial_params is not None and _stored_ref is not None:
         # Full explicit initial params provided OR store available — use directly.
@@ -1802,7 +1898,7 @@ def retrieve(
 
         E_g_init = hints.get("E_g", _auto_E_g)
         stored, _explicit_bounds = _cold_start_params(E_g_init, config.is_crystal)
-        stored.update(hints)   # user hints override defaults
+        stored.update(hints)  # user hints override defaults
         _cold_start = True
         _src = "NIST atomic database" if _auto_E_g is not None else "user-supplied"
         _E_g_eV = E_g_init * 27.21138383
@@ -1816,7 +1912,7 @@ def retrieve(
 
     # Crystal: pre-expand a0_per_au3 → a0
     if config.is_crystal and "a0_per_au3" in stored and "lattice_constant_au" in stored:
-        stored["a0"] = stored["a0_per_au3"] * stored["lattice_constant_au"]**3
+        stored["a0"] = stored["a0_per_au3"] * stored["lattice_constant_au"] ** 3
         if "a0" not in _explicit_bounds and _cold_start:
             _explicit_bounds["a0"] = _explicit_bounds.pop("a0", (1e-6, 1e5))
 
@@ -1833,9 +1929,12 @@ def retrieve(
 
     # --- residual function ---
     base_residual = ret_residual_function(
-        data_NA, uncertainty_NA,
-        data_QS, uncertainty_QS,
-        dt=config.dt, dT=config.dT,
+        data_NA,
+        uncertainty_NA,
+        data_QS,
+        uncertainty_QS,
+        dt=config.dt,
+        dT=config.dT,
         ret_electron_density=config.ret_electron_density,
     )
     residual_fn = _make_safe_residual(base_residual)
@@ -1848,7 +1947,8 @@ def retrieve(
     # === Phase 1: Global search ===
     if run_global:
         params, de_result = run_global_search(
-            residual_fn, params,
+            residual_fn,
+            params,
             method=config.global_method,
             de_workers=config.de_workers,
             de_maxiter=config.de_maxiter,
@@ -1864,7 +1964,9 @@ def retrieve(
 
     # === Phase 2: Local polish ===
     if run_polish:
-        params, ls_result = run_local_polish(residual_fn, params, method=config.ls_method)
+        params, ls_result = run_local_polish(
+            residual_fn, params, method=config.ls_method
+        )
         phases_run.append("least_squares")
         _section("Phase 2 — Least Squares Fit Report")
         print(lmfit.fit_report(ls_result), flush=True)
@@ -1876,7 +1978,10 @@ def retrieve(
                 # For crystals: convert a0_per_au3 → a0 for the comparison
                 if "a0_per_au3" in stored_ref and "lattice_constant_au" in stored_ref:
                     stored_ref = stored_ref.copy()
-                    stored_ref["a0"] = stored_ref["a0_per_au3"] * stored_ref["lattice_constant_au"]**3
+                    stored_ref["a0"] = (
+                        stored_ref["a0_per_au3"]
+                        * stored_ref["lattice_constant_au"] ** 3
+                    )
                 compare_to_stored(ls_result, stored_ref)
             except (ValueError, KeyError):
                 pass  # medium not in store — skip silently
@@ -1889,7 +1994,8 @@ def retrieve(
     if run_mcmc_flag:
         backend_path = output_dir / f"{config.medium_name}_emcee_chain.h5"
         params, flat_samples, lnprob_arr, sampler = run_mcmc(
-            residual_fn, params,
+            residual_fn,
+            params,
             n_steps=config.emcee_nsteps,
             n_walkers=config.emcee_nwalkers,
             burn_fraction=config.emcee_burn_fraction,
@@ -1919,7 +2025,9 @@ def retrieve(
 
     if run_mcmc_flag and flat_samples is not None and len(flat_samples) > 0:
         emcee_mr = _build_emcee_minimizer_result(
-            params, var_names, flat_samples,
+            params,
+            var_names,
+            flat_samples,
             ndata=ndata,
             n_walkers=max(32, 4 * nvarys),
             n_steps=config.emcee_nsteps,
@@ -1930,20 +2038,22 @@ def retrieve(
 
         # Corner plot, trace plot, and LaTeX summary
         truths = [params[n].value for n in var_names]
-        fixed_consts = {
-            n: params[n].value
-            for n in params
-            if not params[n].vary
-        }
+        fixed_consts = {n: params[n].value for n in params if not params[n].vary}
         generate_publication_corner(
-            flat_samples, var_names, output_dir, config.medium_name,
+            flat_samples,
+            var_names,
+            output_dir,
+            config.medium_name,
             truths=truths,
             latex_mapping=config.latex_mapping or {},
             constants=fixed_consts,
         )
         if _chain_path and _chain_path.exists():
             generate_trace_plot(
-                _chain_path, var_names, output_dir, config.medium_name,
+                _chain_path,
+                var_names,
+                output_dir,
+                config.medium_name,
                 latex_mapping=config.latex_mapping or {},
             )
 
@@ -1953,7 +2063,9 @@ def retrieve(
         _log.info("Computing out-of-sample validation metrics...")
         subsets: Dict[str, pd.DataFrame] = {"All_Validation": data_validation}
         if "intens" in data_validation.columns:
-            subsets["High_Intensity"] = data_validation[data_validation["intens"] >= 1e14]
+            subsets["High_Intensity"] = data_validation[
+                data_validation["intens"] >= 1e14
+            ]
             subsets["Low_Intensity"] = data_validation[data_validation["intens"] < 1e14]
         if "wavel" in data_validation.columns:
             subsets["Short_wl"] = data_validation[data_validation["wavel"] <= 800]
@@ -1963,14 +2075,19 @@ def retrieve(
             if len(df_sub) == 0:
                 continue
             val_stats[subset_name] = compute_validation_metrics(
-                params, df_sub,
-                dt=config.dt, dT=config.dT,
+                params,
+                df_sub,
+                dt=config.dt,
+                dT=config.dT,
                 ret_electron_density=config.ret_electron_density,
             )
             v = val_stats[subset_name]
             _log.info(
                 "  [%s] N=%d  redchi=%.3f  RMSE=%.2e",
-                subset_name, v["N"], v["redchi"], v["rmse"],
+                subset_name,
+                v["N"],
+                v["redchi"],
+                v["rmse"],
             )
 
     # === Assemble result ===
@@ -1993,7 +2110,9 @@ def retrieve(
 
     # LaTeX summary (after val_stats are populated)
     if run_mcmc_flag and flat_samples is not None and len(flat_samples) > 0:
-        generate_latex_summary(result, output_dir, latex_mapping=config.latex_mapping or {})
+        generate_latex_summary(
+            result, output_dir, latex_mapping=config.latex_mapping or {}
+        )
 
     # === Final summary ===
     _section(f"Pipeline Complete — {config.medium_name}  [{'+'.join(phases_run)}]")
@@ -2005,7 +2124,10 @@ def retrieve(
     if val_stats:
         print(f"  Validation:", flush=True)
         for name, v in val_stats.items():
-            print(f"    {name:30s}  N={v['N']:4d}  red-χ²={v['redchi']:.3f}  RMSE={v['rmse']:.2e}", flush=True)
+            print(
+                f"    {name:30s}  N={v['N']:4d}  red-χ²={v['redchi']:.3f}  RMSE={v['rmse']:.2e}",
+                flush=True,
+            )
     print(f"  Output dir    : {output_dir}", flush=True)
 
     # === Persist ===
@@ -2018,6 +2140,7 @@ def retrieve(
 # ---------------------------------------------------------------------------
 # Multiprocessing helper
 # ---------------------------------------------------------------------------
+
 
 def make_emcee_pool(n_workers: Optional[int] = None) -> multiprocessing.Pool:
     """Create a ``multiprocessing.Pool`` for use as ``config.emcee_pool``.
@@ -2040,6 +2163,7 @@ def make_emcee_pool(n_workers: Optional[int] = None) -> multiprocessing.Pool:
         pool.close()
         pool.join()
     """
+
     def _worker_init() -> None:
         os.environ["NUMBA_NUM_THREADS"] = "1"
 

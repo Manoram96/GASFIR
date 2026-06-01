@@ -54,6 +54,7 @@ pytestmark = pytest.mark.slow
 # Shared fixture
 # ---------------------------------------------------------------------------
 
+
 @pytest.fixture(scope="module")
 def ar_datasets():
     """Return ``(train_df, val_df)`` with ``pulses`` column populated."""
@@ -70,10 +71,10 @@ def ar_datasets():
         pytest.skip("No 'used_for_fit' column found in the CSV.")
 
     train = df[df[fit_col] == True].copy().reset_index(drop=True)
-    val   = df[df[fit_col] == False].copy().reset_index(drop=True)
+    val = df[df[fit_col] == False].copy().reset_index(drop=True)
 
     assert len(train) > 0, "Training set is empty."
-    assert len(val)   > 0, "Validation set is empty."
+    assert len(val) > 0, "Validation set is empty."
 
     # Drop the stale serialised-object 'pulses' column if present; reconstruct
     # from wavel/intens/cep/FWHM_OC (or fwhmau) via the proper factory.
@@ -82,7 +83,7 @@ def ar_datasets():
             split.drop(columns=["pulses"], inplace=True)
 
     train["pulses"] = ret_pulse_from_pandas_table(train)
-    val["pulses"]   = ret_pulse_from_pandas_table(val)
+    val["pulses"] = ret_pulse_from_pandas_table(val)
 
     return train, val
 
@@ -97,16 +98,16 @@ def ar_fit_result(ar_datasets):
     residual_fn = ret_residual_function(
         train,
         uncertainty_Nadiabatic=uncertainty,
-        ret_electron_density=True,   # Y is electron density, not probability
+        ret_electron_density=True,  # Y is electron density, not probability
     )
 
     p = lmfit.Parameters()
-    p.add("E_g", value=ref["E_g"],  vary=False)
-    p.add("a0",  value=ref["a0"],   vary=True, min=1e-3,  max=100.0)
-    p.add("a1",  value=ref["a1"],   vary=True, min=0.1,   max=20.0)
-    p.add("a2",  value=ref["a2"],   vary=True, min=0.1,   max=20.0)
-    p.add("a3",  value=ref["a3"],   vary=True, min=-10.0, max=10.0)
-    p.add("a4",  value=0.0,         vary=False)
+    p.add("E_g", value=ref["E_g"], vary=False)
+    p.add("a0", value=ref["a0"], vary=True, min=1e-3, max=100.0)
+    p.add("a1", value=ref["a1"], vary=True, min=0.1, max=20.0)
+    p.add("a2", value=ref["a2"], vary=True, min=0.1, max=20.0)
+    p.add("a3", value=ref["a3"], vary=True, min=-10.0, max=10.0)
+    p.add("a4", value=0.0, vary=False)
 
     return lmfit.minimize(residual_fn, p, method="least_squares")
 
@@ -114,6 +115,7 @@ def ar_fit_result(ar_datasets):
 # ---------------------------------------------------------------------------
 # Tests
 # ---------------------------------------------------------------------------
+
 
 class TestArFitting:
     """End-to-end fitting tests on the Ar SAE dataset."""
@@ -129,12 +131,15 @@ class TestArFitting:
         assert result.success, f"Fit did not converge: {result.message}"
         assert np.isfinite(result.redchi), "Reduced chi-squared is not finite."
 
-    @pytest.mark.parametrize("name, tol", [
-        ("a0", 0.30),
-        ("a1", 0.30),
-        ("a2", 0.30),
-        ("a3", 0.40),   # a3 is the least constrained parameter
-    ])
+    @pytest.mark.parametrize(
+        "name, tol",
+        [
+            ("a0", 0.30),
+            ("a1", 0.30),
+            ("a2", 0.30),
+            ("a3", 0.40),  # a3 is the least constrained parameter
+        ],
+    )
     def test_parameter_close_to_reference(self, name, tol, ar_fit_result):
         """Each free parameter lands within *tol* relative error of the
         stored Ar_SAE reference value."""
@@ -151,24 +156,26 @@ class TestArFitting:
         """E_g and a4 must remain at their fixed values."""
         ref = get_parameters("Ar_SAE")
         assert ar_fit_result.params["E_g"].value == pytest.approx(ref["E_g"])
-        assert ar_fit_result.params["a4"].value  == pytest.approx(0.0)
+        assert ar_fit_result.params["a4"].value == pytest.approx(0.0)
 
     def test_validation_generalises(self, ar_datasets, ar_fit_result):
         """Validation reduced chi-squared does not exceed 3× the training value."""
         _, val = ar_datasets
 
         # Subsample validation set to keep the test fast (51 → 200 points)
-        val_sample = val.sample(n=min(200, len(val)), random_state=42).reset_index(drop=True)
+        val_sample = val.sample(n=min(200, len(val)), random_state=42).reset_index(
+            drop=True
+        )
 
         uncert_val = 0.05 * val_sample["Y"].to_numpy()
-        val_fn     = ret_residual_function(
+        val_fn = ret_residual_function(
             val_sample,
             uncertainty_Nadiabatic=uncert_val,
             ret_electron_density=True,
         )
-        val_resid  = np.asarray(val_fn(ar_fit_result.params))
+        val_resid = np.asarray(val_fn(ar_fit_result.params))
 
-        val_redchi   = float(np.sum(val_resid**2)) / len(val_sample)
+        val_redchi = float(np.sum(val_resid**2)) / len(val_sample)
         train_redchi = ar_fit_result.redchi
 
         assert val_redchi < train_redchi * 3.0, (
@@ -179,7 +186,7 @@ class TestArFitting:
     def test_predictions_finite(self, ar_datasets, ar_fit_result):
         """Residuals on the training set are all finite."""
         train, _ = ar_datasets
-        uncert      = 0.05 * train["Y"].to_numpy()
+        uncert = 0.05 * train["Y"].to_numpy()
         residual_fn = ret_residual_function(
             train,
             uncertainty_Nadiabatic=uncert,
