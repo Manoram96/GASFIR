@@ -160,8 +160,6 @@ security-scan:
     - bandit -r src/ -f json -o bandit-report.json || true
     - echo "Security scans completed"
   artifacts:
-    reports:
-      security: safety-report.json
     paths:
       - safety-report.json
       - bandit-report.json
