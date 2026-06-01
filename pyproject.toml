@@ -68,6 +68,7 @@ docs = [
 # demos; they are not required to build or install the package.
 exclude = [
     "Data/",
+    "Data_to_archive/",
     "scratch/",
     "results/",
     "docs/_build/",
