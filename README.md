@@ -114,6 +114,42 @@ plt.tight_layout()
 plt.show()
 ```
 
+### Pulse types
+
+Any pulse object can be passed to every calculation function (`pulse=...`).
+
+```python
+from gasfir import create_pulse
+from gasfir.pulse import create_pulse_ellip, SumOfPulses, TIPTOE, DataPulse
+import numpy as np
+
+# 1. Linearly polarized cos^N pulse (N=8 default) — the usual workhorse
+laser = create_pulse(800, 1e14, 0, 6)          # 800 nm, 1e14 W/cm², CEP 0, 6 cycles
+
+# 2. Elliptical / circular polarization (ellip_frac=1 → circular)
+ell = create_pulse_ellip(800, 1e14, 0, 6, ellip_frac=2)
+
+# 3. Two-colour (or arbitrary) superposition
+two_colour = SumOfPulses([create_pulse(800, 1e14, 0, 6),
+                          create_pulse(400, 2e13, 0, 6)])
+
+# 4. TIPTOE pump–probe: strong pump fixed, weak probe scanned in delay
+pump  = create_pulse(800, 3e14, 0, 3)
+probe = create_pulse(800, 1e13, 0, 1)
+scanner = TIPTOE(pump, probe)
+delays  = scanner.return_delay_array()         # Nyquist-sampled delay grid
+field_at_tau = scanner.at_delay(delays[0])     # a SumOfPulses at that delay
+
+# 5. From your own data — supply E(t) OR A(t) on a time grid (atomic units;
+#    A(t) must vanish at both ends). Use it like any other pulse.
+t = np.linspace(-400, 400, 8001)
+A = np.exp(-(t/150)**2) * np.sin(0.057 * t) / 0.057
+my_pulse = DataPulse(t=t, A=A)                 # E(t) derived as -dA/dt
+```
+
+See the [Laser Fields guide](https://gasfir.readthedocs.io/en/latest/user_guide/laser_fields.html)
+for full details (pump–probe scanning, boundary conditions, combining pulses).
+
 ### Available parameter sets
 
 ```python
