@@ -78,14 +78,17 @@ non-adiabatic corrections; ``kernel_type="GASFIR"`` is the default):
 
     prob = get_diabatic_ionization_probability(pulse=laser, param_dict=params)
 
-**Exact SFA** (full numerical saddle-point integration; most accurate in the
-tunnelling–multiphoton crossover regime) — same function,
-``kernel_type="exact_SFA"``:
+**Exact SFA** (full numerical saddle-point integration) — same function,
+selected with ``kernel_type="exact_SFA"``.  The exact SFA kernel is currently
+implemented for the **hydrogen** ground state only and should be used with the
+``H_SFA`` parameters.  For hydrogen the GASFIR kernel with ``H_SFA`` reproduces
+the exact SFA result (GASFIR was fit to it), so the two agree:
 
 .. code-block:: python
 
-    from gasfir import get_diabatic_ionization_probability
+    from gasfir import get_diabatic_ionization_probability, get_parameters
 
+    params = get_parameters("H_SFA")          # hydrogen
     prob_sfa = get_diabatic_ionization_probability(
         pulse=laser, param_dict=params, kernel_type="exact_SFA"
     )

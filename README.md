@@ -1,9 +1,9 @@
 # GASFIR: General Approximator for Strong-Field Ionization Rates
 
 [![PyPI version](https://badge.fury.io/py/gasfir.svg)](https://badge.fury.io/py/gasfir)
-[![Python 3.8+](https://img.shields.io/badge/python-3.8+-blue.svg)](https://www.python.org/downloads/)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Documentation](https://img.shields.io/badge/docs-latest-brightgreen.svg)](https://gasfir.readthedocs.io)
+[![Documentation Status](https://readthedocs.org/projects/gasfir/badge/?version=latest)](https://gasfir.readthedocs.io/en/latest/?badge=latest)
 [![Tests](https://gitlab.mpcdf.mpg.de/gaf/gasfir/badges/main/pipeline.svg)](https://gitlab.mpcdf.mpg.de/gaf/gasfir/-/pipelines)
 [![Coverage](https://gitlab.mpcdf.mpg.de/gaf/gasfir/badges/main/coverage.svg)](https://gitlab.mpcdf.mpg.de/gaf/gasfir/-/pipelines)
 [![DOI](https://img.shields.io/badge/DOI-10.1103%2Fvxgm--kdtt-blue)](https://doi.org/10.1103/vxgm-kdtt)
@@ -24,10 +24,22 @@ approximation.
 Three calculation methods are provided:
 
 1. **GASFIR** — semi-analytic kernel, Eqs. (2), (3), (7) of the paper; fast
-2. **Exact SFA** — full numerical saddle-point integration of the SFA kernel, Eq. (6)
+2. **Exact SFA** — full numerical saddle-point integration of the SFA kernel,
+   Eq. (6).  Selected via ``kernel_type="exact_SFA"`` and currently implemented
+   for the **hydrogen** ground state only (use it with the ``H_SFA`` parameters)
 3. **QS** — quasistatic (tunneling) limit, Eq. (9); connects to ADK/PPT theory
 
 All internal quantities are in **atomic units** unless stated otherwise.
+
+## 📖 Documentation
+
+Full documentation — installation, user guide, worked examples, and the
+complete API reference — is hosted on Read the Docs:
+
+**→ https://gasfir.readthedocs.io**
+
+The docs are versioned: `latest` tracks the `main` branch and each release tag
+(e.g. `v1.0.0`) has its own frozen version, selectable from the flyout menu.
 
 ---
 

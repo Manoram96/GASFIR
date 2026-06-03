@@ -98,17 +98,28 @@ sets:
 
 **Exact SFA calculation**
 
-Swap in an SFA parameter set — the same probability function is used:
+The exact SFA kernel is selected with ``kernel_type="exact_SFA"`` on the same
+probability function — it is **not** chosen by swapping the parameter set.
+The exact SFA kernel is currently implemented for the **hydrogen** ground
+state only; use it together with the ``H_SFA`` parameters.  For hydrogen the
+GASFIR kernel with ``H_SFA`` reproduces the exact SFA result (GASFIR was fit
+to it), so the two should agree:
 
 .. code-block:: python
 
    from gasfir import create_pulse, get_diabatic_ionization_probability, get_parameters
 
-   laser = create_pulse(800, 1e14, 0, 6)
-   params_sfa = get_parameters("H_SFA")   # exact SFA parameters for hydrogen
+   laser  = create_pulse(800, 1e14, 0, 6)
+   params = get_parameters("H_SFA")
 
-   prob_sfa = get_diabatic_ionization_probability(pulse=laser, param_dict=params_sfa)
-   print(f"Exact SFA probability: {prob_sfa:.6f}")
+   # exact SFA (hydrogen only) — note the kernel_type argument
+   prob_sfa = get_diabatic_ionization_probability(
+       pulse=laser, param_dict=params, kernel_type="exact_SFA"
+   )
+   # GASFIR kernel (default) with the same H_SFA parameters ≈ exact SFA
+   prob_gasfir = get_diabatic_ionization_probability(pulse=laser, param_dict=params)
+
+   print(f"exact SFA = {prob_sfa:.6f},  GASFIR = {prob_gasfir:.6f}")
 
 **Batch processing over intensities**
 
