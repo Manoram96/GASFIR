@@ -376,7 +376,10 @@ lmfit.report_fit(result)
 
 ## Development
 
-### Environment setup
+### First-time contributor setup
+
+Run once after cloning — this gets you a working environment **and** the git
+hooks (auto-format on commit, test reminder on push):
 
 ```bash
 git clone https://gitlab.mpcdf.mpg.de/gaf/gasfir.git
@@ -384,7 +387,11 @@ cd gasfir
 conda env create -f environment.yml
 conda activate gasfir
 pip install -e ".[retrieval,dev,docs]"
+pre-commit install --hook-type pre-commit --hook-type pre-push
 ```
+
+(Minimal variant if you only need the dev tools: `pip install -e ".[dev]"`
+then the same `pre-commit install` line.)
 
 ### Running tests
 
