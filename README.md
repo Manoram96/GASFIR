@@ -408,6 +408,22 @@ flake8 src/ tests/        # lint
 mypy src/                 # type-check
 ```
 
+Linter versions are pinned in the `[dev]` extras so local and CI formatting
+always agree.
+
+### Pre-commit hooks (recommended)
+
+Install the git hooks once per clone so formatting is fixed automatically and
+you're reminded to run tests before pushing:
+
+```bash
+pre-commit install --hook-type pre-commit --hook-type pre-push
+```
+
+- **on `git commit`** — black + isort auto-format changed files and flake8
+  lints them (a clean commit is guaranteed to pass the CI lint stage);
+- **on `git push`** — a reminder to run the local checks before CI does.
+
 ### Building documentation
 
 ```bash
@@ -437,7 +453,7 @@ git push origin vX.Y.Z
 
 | Trigger | Stage | Action |
 |---|---|---|
-| Every branch / MR | test | lint, type-check, pytest (Python 3.8–3.12) |
+| Every branch / MR | test | lint, type-check, pytest (Python 3.10–3.12) |
 | `main` push | build | wheel + sdist, Sphinx docs |
 | `main` push | publish | **TestPyPI** (automatic) |
 | `vX.Y.Z-alpha/beta/rc` tag | publish | **TestPyPI** (automatic) |
