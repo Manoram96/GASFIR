@@ -101,41 +101,11 @@ _DEFAULT_PARAMETERS = {
         "a0": 0.0195686829574937,
         "a4": -2.913981621862887,
     },
-    # a0:   0.86324527 +/- 0.07002671 (8.11%) (init = 0.8092128)
-    # a1:   2.23433667 +/- 0.05649541 (2.53%) (init = 2.222524)
-    # a2:   3.07709554 +/- 0.19297934 (6.27%) (init = 3.062264)
-    # a3:   1.34374361 +/- 1.27474573 (94.87%) (init = 1.541954)
-    # a4:   0 (fixed)
-    "He_Hacc5": {"E_g": 0.9035551, "a1": 2.0, "a2": 3.26, "a3": 0.38, "a0": 0.82},
-    "SiO2_Ulmic": {
-        "E_g": 0.346,
-        "a1": 1.6,
-        "m_eff": 0.235,
-        "a2": 1.0,
-        "a3": -6.0,
-        "a0_per_au3": 0.01835,
-        "lattice_constant_au": 1.0,
-    },
-    "Diamond_TBmBJ": {
-        "E_g": 0.235,
-        "a1": 14,
-        "m_eff": 0.115,
-        "a2": 1.7,
-        "a3": -3.0,
-        "a0_per_au3": 0.35,
-        "lattice_constant_au": 6.74,
-    },
-    "Ar_SAE": {"E_g": 0.5791543, "a1": 4.0, "a2": 3.2, "a3": 3.5, "a0": 14.0},
-    "Si_TBmBJ": {
-        "E_g": 0.105,
-        "a1": 21,
-        "a4": 0,
-        "m_eff": 0.09,
-        "a2": 0.4,
-        "a3": 10.0,
-        "a0_per_au3": 16.0,
-        "lattice_constant_au": 10.21,
-    },
+    "He_Hacc5": {'E_g': 0.9035551,  'a1': 2., 'a2': 3.26, 'a3': 0.38, 'a0': 0.82},
+    "SiO2_Ulmic":{'E_g': 0.347,  'a1': 1.5, 'm_eff': 0.235, 'a2': 0.8, 'a3': -5.68, 'a0_per_au3': 0.0194, 'lattice_constant_au': 1.},
+    "Diamond_TBmBJ" :  {'E_g': 0.235, 'a1': 14, 'm_eff': 0.115, 'a2': 1.7, 'a3': -3., 'a0_per_au3':0.35, 'lattice_constant_au': 6.74},
+    "Ar_SAE": {'E_g': 0.5791543, 'a1': 4.4, 'a2': 2.8, 'a3': 2.6, 'a0': 16.4},
+    "Si_TBmBJ": {'E_g': 0.108, 'a1': 25.7, 'm_eff': 0.080, 'a2': -0.32, 'a3': 7.7, 'a0_per_au3': 25.4, 'lattice_constant_au': 10.21},
 }
 _DEFAULT_PARAMETERS["Hydrogen_SFA"] = _DEFAULT_PARAMETERS["H_SFA"]
 _DEFAULT_PARAMETERS["Hydrogen_diabatic"] = _DEFAULT_PARAMETERS["H_diabatic"]

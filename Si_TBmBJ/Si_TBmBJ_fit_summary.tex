@@ -1,0 +1,61 @@
+\section*{Fit Summary for Si\_TBmBJ}
+
+\subsection*{Parameters and Uncertainties}
+\begin{table}[htbp]
+\centering
+\begin{tabular}{l c c c}
+\toprule
+Parameter & Initial Value & Best Fit & Uncertainty ($\pm$) \\
+\midrule
+$E_g$ [a.u.] & 0.09797 & 0.104 & 0.0004766 \\
+$m_{\mathrm{eff}}$ & 0.08614 & 0.104 & 0.003505 \\
+$a_0$ & 1.043e+04 & 1.535e+04 & 0.002193 \\
+$a_1$ & 16.06 & 18.57 & 0.004315 \\
+$a_2$ & 0.3899 & 0.82 & 0.001519 \\
+$a_3$ & 18.02 & 9.084 & 0.002721 \\
+\bottomrule
+\end{tabular}
+\caption{Best fit parameters for Si\_TBmBJ.}
+\label{tab:params_Si_TBmBJ}
+\end{table}
+
+\subsection*{Out-of-Sample Validation}
+\begin{table}[htbp]
+\centering
+\begin{tabular}{l c c c c}
+\toprule
+Data Subset & $N$ & Reduced $\chi^2$ & RMSE & Avg.\,Error \\
+\midrule
+Training (baseline) & 32 & 1.592 & --- & 6.3\% \\
+\midrule
+All\_Validation & 80 & 76.774 & 2.098e+00 & 43.8\% \\
+Low\_Intensity & 80 & 76.774 & 2.098e+00 & 43.8\% \\
+Short\_wl & 18 & 194.375 & 4.422e+00 & 69.7\% \\
+Long\_wl & 62 & 42.632 & 5.496e-02 & 32.6\% \\
+\bottomrule
+\end{tabular}
+\caption{Out-of-sample validation for Si\_TBmBJ. Avg.\ Error = $\sqrt{\tilde{\chi}^2}\times5\%$.}}
+\label{tab:val_Si_TBmBJ}
+\end{table}
+
+\subsection*{Parameter Correlation Matrix}
+\begin{equation}
+\begin{array}{c|cccccc}
+ & $E_g$ [a.u.] & $a_0$ & $a_1$ & $a_2$ & $a_3$ & $m_{\mathrm{eff}}$ \\
+\hline
+$E_g$ [a.u.] & \mathbf{1} & -0.2766 & -0.2100 & 0.0048 & -0.3061 & -0.7567 \\
+$a_0$ & -0.2766 & \mathbf{1} & 0.0324 & -0.2663 & 0.6202 & 0.1282 \\
+$a_1$ & -0.2100 & 0.0324 & \mathbf{1} & 0.3426 & 0.3035 & 0.3120 \\
+$a_2$ & 0.0048 & -0.2663 & 0.3426 & \mathbf{1} & -0.5731 & 0.2078 \\
+$a_3$ & -0.3061 & 0.6202 & 0.3035 & -0.5731 & \mathbf{1} & 0.1929 \\
+$m_{\mathrm{eff}}$ & -0.7567 & 0.1282 & 0.3120 & 0.2078 & 0.1929 & \mathbf{1} \\
+\end{array}
+\end{equation}
+
+\subsection*{Parameter Correlations}
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.9\textwidth]{Si_TBmBJ_publication_corner.pdf}
+\caption{Corner plot for Si\_TBmBJ. Solid lines mark the adopted (snapped) parameter values.}}
+\label{fig:corner_Si_TBmBJ}
+\end{figure}
