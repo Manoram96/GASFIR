@@ -520,4 +520,4 @@ If you use GASFIR in your research, please cite the paper:
 
 Developed at the Max Planck Institute for Quantum Optics (MPQ).
 
-See [CHANGELOG.md](CHANGELOG.md) for a full history of changes.
+See the [CHANGELOG](https://gitlab.mpcdf.mpg.de/gaf/gasfir/-/blob/main/CHANGELOG.md) for a full history of changes.

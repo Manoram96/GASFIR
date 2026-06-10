@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-06-10
+
+### Fixed
+- README: use an absolute URL for the changelog link so it renders as a
+  working link on the PyPI project page (relative links 404 there).
+
 ## [1.0.1] - 2026-06-10
 
 ### Changed
