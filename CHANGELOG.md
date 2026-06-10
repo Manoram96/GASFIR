@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-06-10
+
+### Changed
+- Updated crystal reference parameters in the parameter store (Si_TBmBJ,
+  SiO2_Ulmic) to the latest retrieved values.
+
+### Added
+- Pre-commit hooks (black/isort auto-format on commit, test reminder on push)
+  and pinned linter versions for reproducible CI.
+
+### Fixed
+- Documentation: corrected exact-SFA invocation (`kernel_type="exact_SFA"`)
+  and removed references to non-existent functions.
+
 ## [1.0.0] - 2026-06-01
 
 First stable release, accompanying the published paper
