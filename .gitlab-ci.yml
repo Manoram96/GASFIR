@@ -80,8 +80,21 @@ test:
     - pip install -e ".[dev]"
     - *numba-cache-setup
   script:
-    - black --check --diff src/ tests/
-    - isort --check-only --diff src/ tests/
+    # --- formatting / style (auto-fixable) ---------------------------------
+    # A failure here is a FORMATTING issue, not a broken-code issue.  The
+    # message tells the contributor exactly how to fix it in one command.
+    - |
+      if ! black --check --diff src/ tests/ || ! isort --check-only --diff src/ tests/; then
+        echo ""
+        echo "=================================================================="
+        echo " ❌ Code-formatting check failed — this is NOT a test/logic failure."
+        echo "    Fix it automatically with:"
+        echo "        black src tests && isort src tests"
+        echo "    Or install the git hook once so it never happens again:"
+        echo "        pip install -e \".[dev]\" && pre-commit install"
+        echo "=================================================================="
+        exit 1
+      fi
     - flake8 src/ tests/
     - mypy src/
     - pytest tests/ -m "not slow"
