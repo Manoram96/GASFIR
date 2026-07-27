@@ -528,6 +528,29 @@ verify(
     sp.Rational(1, 3),
 )
 
+xY = sp.Symbol("x_Y", positive=True)  # sin^2(theta) in the YI expression
+_a = 1 + gamma**2 - xY
+_b = sp.sqrt(_a**2 + 4 * gamma**2 * xY)
+_c = sp.sqrt(
+    (sp.sqrt((_b + _a) / 2) + gamma) ** 2
+    + (sp.sqrt((_b - _a) / 2) + sp.sqrt(xY)) ** 2
+)
+Phi_YI = (
+    (gamma**2 + xY + sp.Rational(1, 2)) * sp.log(_c)
+    - 3 * sp.sqrt(_b - _a) / (2 * sp.sqrt(2)) * sp.sqrt(xY)
+    - sp.sqrt(_b + _a) / (2 * sp.sqrt(2)) * gamma
+)
+_p0 = sp.simplify(sp.powsimp(sp.expand(Phi_YI.subs(xY, 0)), force=True))
+_t0 = sp.simplify(sp.expand(gamma**2 * f_keldysh))
+_d0 = sp.simplify(
+    sp.expand(sp.logcombine(_p0 - _t0, force=True)).rewrite(sp.log)
+    .subs(sp.asinh(gamma), sp.log(gamma + sp.sqrt(1 + gamma**2)))
+)
+verify("YI Eq.(12) at theta=0 equals gamma^2 f_K", sp.simplify(sp.expand(_d0)),
+       sp.Integer(0))
+verify("YI Eq.(13) tunnelling time at theta=0 is arcsinh(gamma)",
+       -sp.im(sp.asin(-sp.I * gamma)), sp.asinh(gamma))
+
 tex(
     r"\section{Phase dependence: beyond the peak of the field}\label{sec:phase}",
     r"""Everything so far was evaluated at $\theta=0$. Yudin and Ivanov showed
@@ -630,16 +653,55 @@ phase dependence reproduces the adiabatic result} --- substituting the
 instantaneous field $E_0\cos\theta$ into the static tunnelling exponent ---
 exactly as it should. Everything beyond it, the $-1/\!\operatorname{arcsinh}\gamma$
 term and the $\beta,\beta_3$ terms, is non-adiabatic content.""",
-    r"""\paragraph{On comparing with the published $\Phi$.} Yudin and Ivanov give
-an explicit closed form for $\Phi(\theta,\gamma)$ obtained by an approximate
-treatment of Eq.~\eqref{eq:yi}. A term-by-term comparison against it is
-worthwhile but requires their expression checked against the source rather
-than reproduced from memory, so it is deliberately not attempted here. What is
-established above is the structural correspondence: the SFA limit of GASFIR
-satisfies the same saddle-point condition Eq.~\eqref{eq:yi} that Yudin--Ivanov
-solve, in the same normalisation up to $\Phi=\gamma^2f$, with the same complex
-birth time away from the peak, and it reproduces the adiabatic limit
-correctly.""",
+    r"\subsection{Direct comparison with Yudin--Ivanov}",
+    r"""Yudin and Ivanov give a closed form. Their Eq.~(11) writes
+$\Gamma\propto\exp[-(\mathcal{E}^2f^2/\omega_L^3)\Phi(\gamma,\theta)]$ --- which
+confirms the dictionary $\Phi=\gamma^2f$ above --- and their Eq.~(12) is""",
+    r"\begin{align}",
+    r"\Phi_{\mathrm{YI}}(\gamma,\theta) &= \Big(\gamma^2+\sin^2\!\theta"
+    r"+\tfrac12\Big)\ln c \;-\; \frac{3\sqrt{b-a}}{2\sqrt2}\,\sin|\theta|"
+    r"\;-\;\frac{\sqrt{b+a}}{2\sqrt2}\,\gamma,\nonumber\\",
+    r"a &= 1+\gamma^2-\sin^2\!\theta,\qquad b=\sqrt{a^2+4\gamma^2\sin^2\!\theta},"
+    r"\label{eq:yi12}\\",
+    r"c &= \sqrt{\Big(\sqrt{\tfrac{b+a}{2}}+\gamma\Big)^{2}"
+    r"+\Big(\sqrt{\tfrac{b-a}{2}}+\sin|\theta|\Big)^{2}}.\nonumber",
+    r"\end{align}",
+    r"\paragraph{At the peak of the field the two agree exactly.} Setting "
+    r"$\theta=0$ gives $b=a=1+\gamma^2$, so $\sqrt{(b-a)/2}=0$ and "
+    r"$c=\gamma+\sqrt{1+\gamma^2}$, whence",
+    r"\begin{equation}",
+    r"\Phi_{\mathrm{YI}}(\gamma,0)=\Big(\gamma^2+\tfrac12\Big)"
+    r"\operatorname{arcsinh}\gamma-\tfrac{\gamma}{2}\sqrt{1+\gamma^2}"
+    r"\;=\;\gamma^2 f_K(\gamma),",
+    r"\end{equation}",
+    r"""verified symbolically to be identically zero difference. Their Eq.~(13)
+for the tunnelling time, $\omega\tau=-\mathrm{Im}[\arcsin(\sin\theta-i\gamma)]$,
+likewise reduces to $\operatorname{arcsinh}\gamma$ at $\theta=0$ --- our $s$.
+So GASFIR, Keldysh and Yudin--Ivanov all coincide at the peak of the field.""",
+    r"\paragraph{Away from the peak they differ, and the reason is structural.}",
+    r"""The two treatments make \emph{different choices of drift momentum}, which
+is what fixes the saddle-point equation:""",
+    r"\begin{center}",
+    r"\begin{tabular}{lll}\toprule",
+    r"& momentum & saddle-point condition\\\midrule",
+    r"Yudin--Ivanov & $p=-A(t)$, i.e.\ $v_\parallel=0$ "
+    r"& $\big(A(t')-A(t)\big)^2=-2I_p$ \quad(algebraic)\\",
+    r"GASFIR / this work & $p=-\bar A$ (stationary) "
+    r"& $\xi_1+\xi_2=-2I_p$ \quad(transcendental)\\",
+    r"\bottomrule\end{tabular}",
+    r"\end{center}",
+    r"""YI's choice makes the condition algebraic in $\sin\phi(t')$, giving the
+closed form $\phi_{\mathrm{birth}}=\arcsin(\sin\theta-i\gamma)$ and hence
+Eq.~\eqref{eq:yi12}. GASFIR's stationary momentum is an average over the
+excursion, so its condition is transcendental and has no closed form. The two
+coincide when the excursion is short enough that $\bar A\to A(t)$ --- i.e.\ in
+the tunnelling limit --- and separate as $\gamma$ grows. That is exactly what
+the leading coefficients show (Table~\ref{tab:yi}): 1\,\% apart at
+$\gamma=0.1$, 60\,\% at $\gamma=1$, a factor 3 at $\gamma=2$. Both tend to the
+quasistatic $\gamma^3/3$ as $\gamma\to0$.""",
+    r"""Neither is ``more correct'' in the abstract: they are two saddle-point
+treatments of the same SFA integral with different momentum conventions, and
+they agree where the approximation that distinguishes them is immaterial.""",
 )
 
 # ---- second derivative, for the Gaussian width -------------------------
@@ -867,6 +929,7 @@ Coulomb correction is wanted, it has to be added --- as ADK and PPT both do
 print("[11] numerics")
 
 rows_sfa, rows_full, rows_pert, rows_beta, rows_pow = [], [], [], [], []
+rows_yi = []
 numerics_ok = True
 try:
     sys.path.insert(0, str(HERE.parent / "src"))
@@ -924,6 +987,42 @@ try:
                 adk_pow,
             )
         )
+
+    # --- YI comparison: leading phase coefficient, both formulae ---
+    from gasfir_jax.quasistatic import (
+        monochromatic_moments as _mm,
+        phase_from_moments as _pf,
+        solve_saddle as _ss,
+    )
+    from gasfir_jax.keldysh import sfa_saddle_seed as _seed
+
+    def _phi_yi(gm, th):
+        s2 = _np.sin(th) ** 2
+        aa = 1 + gm**2 - s2
+        bb = _np.sqrt(aa**2 + 4 * gm**2 * s2)
+        cc = _np.sqrt(
+            (_np.sqrt((bb + aa) / 2) + gm) ** 2
+            + (_np.sqrt((bb - aa) / 2) + abs(_np.sin(th))) ** 2
+        )
+        return (
+            (gm**2 + s2 + 0.5) * _np.log(cc)
+            - 3 * _np.sqrt(bb - aa) / (2 * _np.sqrt(2)) * abs(_np.sin(th))
+            - _np.sqrt(bb + aa) / (2 * _np.sqrt(2)) * gm
+        )
+
+    _sfa = KernelParams(a0=1.0, a1=1e-9, a2=0.0, E_g=Ip_ar, a3=0.0, a4=0.0)
+
+    def _phi_g(gm, th):
+        E = w_ar * k_ar / gm
+        ph = lambda TT: _pf(_mm(E, w_ar, th / w_ar, TT), TT, _sfa)
+        Ts = _ss(ph, _seed(E, w_ar, Ip_ar), n_newton=80, trust=0.9)
+        return gm**2 * (-(w_ar / (2 * Ip_ar)) * float(_np.real(complex(ph(Ts)))))
+
+    _h = 1e-3
+    for gm in (0.1, 0.25, 0.5, 1.0, 2.0):
+        yi = (_phi_yi(gm, _h) - _phi_yi(gm, 0.0)) / _np.sin(_h) ** 2
+        gg = (_phi_g(gm, _h) - _phi_g(gm, 0.0)) / _np.sin(_h) ** 2
+        rows_yi.append((gm, yi, gg, gg / yi, gm**3 / 3))
 
     for nm, ipv, a1v, a2v, tl in (
         ("Ar", 0.5791543, 4.4, 2.8, 9.0),
@@ -989,6 +1088,20 @@ checks that code and algebra agree.""",
         r"regime of validity; the mismatch with fitted Tong--Lin values is "
         r"expected.",
         "tab:tl",
+    )
+    table(
+        [r"$\gamma$", r"YI, Eq.~\eqref{eq:yi12}", "GASFIR (SFA)", "ratio",
+         r"quasistatic $\gamma^3/3$"],
+        rows_yi,
+        lambda r: (f"{r[0]:.2f} & {r[1]:.6f} & {r[2]:.6f} & {r[3]:.3f} "
+                   f"& {r[4]:.6f}"),
+        r"Leading phase coefficient $d\Phi/d\sin^2\theta$ at $\theta=0$. The "
+        r"two treatments agree in the tunnelling limit, where both tend to the "
+        r"quasistatic $\gamma^3/3$, and separate as $\gamma$ grows -- the "
+        r"signature of the differing momentum convention. GASFIR's column "
+        r"reproduces the analytic Eq.~\eqref{eq:dfdx} (times $\gamma^2$) to "
+        r"six digits.",
+        "tab:yi",
     )
     table(
         [r"$\gamma$", r"$\tau/(\tau+a_1)$", r"$d\ln P/d\ln E_0$",
