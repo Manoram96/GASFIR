@@ -1,0 +1,412 @@
+r"""Quasi-static limit by saddle-point, plus ADK / Tong--Lin.
+
+Legacy hard-codes the quasi-static rate: it substitutes the static-field values
+of every kernel quantity into ``Kernel_phase_term``/``Kernel_f_term``, then
+plugs in a saddle time and a Gaussian width that were solved for **by hand**
+(``kernels.py:625-652``).  Change the kernel and that formula is silently wrong.
+
+Here the saddle point is *found*, not hard-coded:
+
+.. math::
+    \int_0^\infty\! dT\, f(T)e^{\phi(T)} \;\approx\;
+       f(T_s)\, e^{\phi(T_s)} \sqrt{\frac{2\pi}{-\phi''(T_s)}},
+    \qquad \phi'(T_s) = 0
+
+``phi'`` and ``phi''`` come from ``jax.grad(..., holomorphic=True)`` and
+``T_s`` from a short Newton iteration.  Consequences:
+
+* the same code serves **any** kernel model, including a learned one -- nothing
+  needs re-deriving;
+* it works for **any** field profile whose moments can be written down, not
+  just a static one.  :func:`monochromatic_moments` supplies
+  :math:`E\cos(\omega t)` in closed form, giving a *non-adiabatic* quasi-static
+  rate rather than the adiabatic one;
+* the whole thing stays differentiable, so ``dRate/dparams`` and
+  ``dRate/dfield`` fall out.
+
+The analytic static-field solution is retained as the Newton starting point
+(and as a test oracle):
+
+.. math::
+    T_s = i\Big[-a_1a_2 m + \sqrt{a_1^2a_2^2m^2 + \alpha + 2E_g m/E^2}\Big]
+
+which reproduces legacy exactly at ``m_eff = 1``.  (For ``m_eff != 1`` legacy's
+hard-coded expression places ``m_eff`` differently from its own kernel phase
+term; this module follows the kernel.  See DIVERGENCES.md.)
+"""
+
+from __future__ import annotations
+
+import math
+from typing import Callable, NamedTuple
+
+import jax
+import jax.numpy as jnp
+
+from .kernel import KernelParams
+
+# ---------------------------------------------------------------------------
+# Field moments: everything the kernel needs, as functions of (t, T)
+# ---------------------------------------------------------------------------
+
+
+class Moments(NamedTuple):
+    """Kernel inputs at one ``(t, T)``, for a field known in closed form.
+
+    Attributes:
+        Ep: ``E(t+T)``
+        Em: ``E(t-T)``
+        xi1: ``|u|^2/4``  with ``u = A(t+T) - A(t-T)``
+        xi2: ``|v|^2/4``  with ``v = A(t+T) + A(t-T) - 2 Abar``
+        Abar2: ``Abar . M^-1 . Abar``
+        A2bar: ``M^-1_ij (1/2T) int A_i A_j``
+        dintE2: ``alpha_ij Delta int E_i E_j``  (**not** divided by 2T -- see note)
+        u, v: the raw vectors, for the pre-exponential
+
+    Note:
+        ``dintE2`` follows the convention of legacy's own quasi-static function
+        (``kernels.py:634``, ``E2diff = 2 field^2 T_saddle``) and of
+        ``kernels_circ.py:229``, i.e. the *unnormalised* difference.  This is
+        also the only choice that scales correctly: the Stark term enters the
+        phase as ``alphaPol * dintE2 / 2`` with no explicit factor of ``T``,
+        whereas the neighbouring ``A2bar`` term is a mean that *is* multiplied
+        by ``T``.  Legacy ``kernels.py:339`` divides by ``2T`` and so gives the
+        Stark term the wrong scaling in ``T``; that is latent there because
+        ``alphaPol = 0`` in every stored parameter set.
+    """
+
+    Ep: jnp.ndarray
+    Em: jnp.ndarray
+    xi1: jnp.ndarray
+    xi2: jnp.ndarray
+    Abar2: jnp.ndarray
+    A2bar: jnp.ndarray
+    dintE2: jnp.ndarray
+    u: jnp.ndarray
+    v: jnp.ndarray
+
+
+def static_moments(E, T, m_eff=1.0, alpha_pol=0.0) -> Moments:
+    r"""Moments for a constant field ``E``, evaluated at ``t = 0``.
+
+    With :math:`A(t') = -E t'` the integrals are elementary:
+    :math:`u = -2ET`, :math:`\bar A = 0`, :math:`v = 0`,
+    :math:`\overline{A^2} = E^2T^2/3`, :math:`\Delta\!\int\! E^2 = 2E^2T`.
+    """
+    u = -2.0 * E * T
+    return Moments(
+        Ep=E,
+        Em=E,
+        xi1=u * u / 4.0,
+        xi2=jnp.zeros_like(u),
+        Abar2=jnp.zeros_like(u),
+        A2bar=(E * T) ** 2 / 3.0 / m_eff,
+        dintE2=2.0 * E**2 * T * (alpha_pol / m_eff),
+        u=u,
+        v=jnp.zeros_like(u),
+    )
+
+
+def monochromatic_moments(E0, w, t, T, m_eff=1.0, alpha_pol=0.0) -> Moments:
+    r"""Moments for a monochromatic field :math:`E(t) = E_0\cos(\omega t)`.
+
+    Closed form throughout, so the saddle point can be solved at each
+    ionization moment ``t`` without any grid.  With
+    :math:`A(t) = -(E_0/\omega)\sin(\omega t)`:
+
+    .. math::
+        u &= -\tfrac{2E_0}{\omega}\cos(\omega t)\sin(\omega T) \\
+        \bar A &= -\tfrac{E_0}{\omega^2}\,\frac{\sin(\omega t)\sin(\omega T)}{T} \\
+        v &= -\tfrac{2E_0}{\omega}\sin(\omega t)
+                \Big[\cos(\omega T) - \tfrac{\sin(\omega T)}{\omega T}\Big] \\
+        \overline{A^2} &= \tfrac{E_0^2}{\omega^2}
+                \Big[\tfrac12 - \tfrac{\cos(2\omega t)\sin(2\omega T)}{4\omega T}\Big] \\
+        \Delta\!\int\! E^2 &= E_0^2
+                \Big[T + \tfrac{\cos(2\omega t)\sin(2\omega T)}{2\omega}\Big]
+
+    Every one of these reduces to :func:`static_moments` as
+    :math:`\omega \to 0`, which :mod:`tests.test_quasistatic` checks.
+
+    Unlike the static limit this keeps :math:`v \neq 0`, so the ``a3`` term of
+    the kernel -- the non-adiabatic correction -- actually contributes.
+
+    Args:
+        E0: Peak field amplitude (a.u.).
+        w: Angular frequency (a.u.).
+        t: Ionization moment (a.u.).
+        T: Excursion half-time; may be complex.
+        m_eff: Effective mass.
+        alpha_pol: Stark polarisability.
+    """
+    wt, wT = w * t, w * T
+    A0 = E0 / w
+
+    sinc_wT = _sinc(wT)  # sin(wT)/(wT), safe at wT = 0
+    sinc_2wT = _sinc(2.0 * wT)
+
+    u = -2.0 * A0 * jnp.cos(wt) * jnp.sin(wT)
+    # Abar = -(E0/w^2) sin(wt) sin(wT)/T = -A0 sin(wt) sinc(wT)
+    Abar = -A0 * jnp.sin(wt) * sinc_wT
+    v = -2.0 * A0 * jnp.sin(wt) * (jnp.cos(wT) - sinc_wT)
+
+    A2bar = A0**2 * (0.5 - 0.5 * jnp.cos(2.0 * wt) * sinc_2wT) / m_eff
+    dintE2 = E0**2 * (T + jnp.cos(2.0 * wt) * jnp.sin(2.0 * wT) / (2.0 * w))
+
+    return Moments(
+        Ep=E0 * jnp.cos(w * (t + T)),
+        Em=E0 * jnp.cos(w * (t - T)),
+        xi1=u * u / 4.0,
+        xi2=v * v / 4.0,
+        Abar2=Abar * Abar / m_eff,
+        A2bar=A2bar,
+        dintE2=dintE2 * (alpha_pol / m_eff),
+        u=u,
+        v=v,
+    )
+
+
+def _sinc(x):
+    """``sin(x)/x``, finite in value *and* gradient at ``x = 0``.
+
+    The double-``where`` keeps the discarded branch's derivative finite, which
+    a plain ``jnp.where`` would not.
+    """
+    small = jnp.abs(x) < 1e-8
+    safe = jnp.where(small, jnp.ones_like(x), x)
+    return jnp.where(small, 1.0 - x * x / 6.0, jnp.sin(safe) / safe)
+
+
+# ---------------------------------------------------------------------------
+# The kernel, expressed on Moments (scalar, complex T)
+# ---------------------------------------------------------------------------
+
+
+def phase_from_moments(mom: Moments, T, params: KernelParams):
+    """``phi(T)`` -- the complex exponent, matching ``kernel.kernel_matrices``."""
+    a1 = params.a1
+    return (
+        1j * (T * (2.0 * params.E_g + mom.A2bar - mom.Abar2) + 0.5 * mom.dintE2)
+        - a1 * (params.a2 * mom.xi1 + params.a3 * mom.xi2 * T / (T + 1j * a1))
+        - 3j * jnp.pi / 4.0
+    )
+
+
+def f_from_moments(mom: Moments, T, params: KernelParams):
+    """``f(T)`` -- the pre-exponential, matching ``kernel.gasfir_bilinear``."""
+    a1 = params.a1
+    term0 = 1j / (T + 1j * a1)
+    bilinear = mom.Ep * mom.Em * (
+        2.0 * term0
+        - 4.0 * params.a6 * mom.xi1
+        - 4.0 * params.a5 * mom.xi2 * term0 * term0 * T * T
+    )
+    return (1j * jnp.pi) ** 1.5 * params.a0 * term0 ** (1.5 + params.a4) * bilinear
+
+
+# ---------------------------------------------------------------------------
+# Saddle point
+# ---------------------------------------------------------------------------
+
+
+def analytic_static_saddle(E, params: KernelParams, m_eff=1.0, alpha_pol=0.0):
+    r"""Closed-form saddle time for a static field.
+
+    Solving :math:`\phi'(T) = 0` with the static moments gives
+
+    .. math::
+        T_s = i\Big[-a_1a_2 m + \sqrt{a_1^2a_2^2m^2 + \alpha + 2E_g m / E^2}\Big].
+
+    Used as the Newton starting point, and checked against the autodiff solve.
+    """
+    a1a2m = params.a1 * params.a2 * m_eff
+    disc = a1a2m**2 + alpha_pol + 2.0 * params.E_g * m_eff / (E * E)
+    return 1j * (-a1a2m + jnp.sqrt(disc))
+
+
+def solve_saddle(phi: Callable, T0, n_newton: int = 8):
+    """Newton-solve ``phi'(T) = 0`` in the complex plane, by autodiff.
+
+    ``phi`` must be holomorphic in ``T`` (the GASFIR phase is -- it is a
+    rational function of ``T`` with entire numerators).  Both derivatives come
+    from ``jax.grad(..., holomorphic=True)``, so nothing is hand-derived and the
+    routine keeps working if the kernel model changes.
+
+    A fixed iteration count keeps this ``jit``-able and differentiable; 8 steps
+    from the analytic guess is far more than needed (it converges in 2-3).
+    """
+    dphi = jax.grad(phi, holomorphic=True)
+    d2phi = jax.grad(dphi, holomorphic=True)
+
+    def step(T, _):
+        return T - dphi(T) / d2phi(T), None
+
+    T_s, _ = jax.lax.scan(step, jnp.asarray(T0, dtype=jnp.complex128), None, n_newton)
+    return T_s
+
+
+def saddle_point_rate(moments_fn: Callable, params: KernelParams, T0):
+    """Evaluate ``2 Re int f e^phi dT`` by steepest descent.
+
+    Args:
+        moments_fn: ``T -> Moments`` for complex scalar ``T``.
+        params: Kernel parameters.
+        T0: Starting guess for the saddle time.
+
+    Returns:
+        Real scalar rate.
+    """
+    phi = lambda T: phase_from_moments(moments_fn(T), T, params)
+    T_s = solve_saddle(phi, T0)
+
+    d2phi = jax.grad(jax.grad(phi, holomorphic=True), holomorphic=True)
+    width = jnp.sqrt(2.0 * jnp.pi / (-d2phi(T_s)))
+
+    return jnp.real(f_from_moments(moments_fn(T_s), T_s, params) * jnp.exp(phi(T_s)) * width)
+
+
+# ---------------------------------------------------------------------------
+# Public entry points
+# ---------------------------------------------------------------------------
+
+
+def quasistatic_rate(field, params: KernelParams, m_eff=1.0, alpha_pol=0.0):
+    """Quasi-static (tunnelling-limit) GASFIR rate for a static field.
+
+    Args:
+        field: Electric field magnitude(s) in a.u.  Zero entries return 0.
+        params: Kernel parameters.
+        m_eff: Effective mass.
+        alpha_pol: Stark polarisability.
+
+    Returns:
+        Rate, same shape as ``field``.
+    """
+    field = jnp.atleast_1d(jnp.abs(jnp.asarray(field, dtype=jnp.float64)))
+    nonzero = field > 0.0
+    safe_E = jnp.where(nonzero, field, 1.0)  # keep 1/E finite in the dead branch
+
+    def one(E):
+        T0 = analytic_static_saddle(E, params, m_eff, alpha_pol)
+        mom = lambda T: static_moments(E, T, m_eff, alpha_pol)
+        return saddle_point_rate(mom, params, T0)
+
+    return jnp.where(nonzero, jax.vmap(one)(safe_E), 0.0)
+
+
+def monochromatic_rate(E0, omega, t, params: KernelParams, m_eff=1.0, alpha_pol=0.0):
+    r"""Saddle-point rate for :math:`E_0\cos(\omega t)`, at ionization moment(s) ``t``.
+
+    This is the *non-adiabatic* counterpart of :func:`quasistatic_rate`: the
+    saddle time is solved with the full monochromatic moments rather than with
+    the instantaneous-field approximation, so the ``a3``/``xi2`` term
+    contributes and the result carries the sub-cycle dynamics that the static
+    limit throws away.
+
+    Args:
+        E0: Peak field amplitude (a.u.).
+        omega: Angular frequency (a.u.).
+        t: Ionization moment(s) (a.u.).
+        params: Kernel parameters.
+        m_eff: Effective mass.
+        alpha_pol: Stark polarisability.
+
+    Returns:
+        Rate, same shape as ``t``.
+    """
+    t = jnp.atleast_1d(jnp.asarray(t, dtype=jnp.float64))
+    E_inst = jnp.abs(E0 * jnp.cos(omega * t))
+    nonzero = E_inst > 0.0
+    safe_E = jnp.where(nonzero, E_inst, 1.0)
+
+    def one(ti, Ei):
+        # start from the static saddle at the instantaneous field
+        T0 = analytic_static_saddle(Ei, params, m_eff, alpha_pol)
+        mom = lambda T: monochromatic_moments(E0, omega, ti, T, m_eff, alpha_pol)
+        return saddle_point_rate(mom, params, T0)
+
+    return jnp.where(nonzero, jax.vmap(one)(t, safe_E), 0.0)
+
+
+# ---------------------------------------------------------------------------
+# ADK and Tong--Lin
+# ---------------------------------------------------------------------------
+
+
+def _C_nstar_sq(n_star):
+    """Asymptotic ADK coefficient, avoiding the Gamma pole when ``n* < l``."""
+    return (1.0 / (2.0 * jnp.pi * n_star)) * ((2.0 * jnp.e / n_star) ** (2.0 * n_star))
+
+
+def _f_lm(l: int, m: int) -> float:
+    """Geometric factor for the magnetic quantum number.  ``l``, ``m`` static."""
+    ma = abs(m)
+    return (
+        (2 * l + 1)
+        * math.factorial(l + ma)
+        / ((2**ma) * math.factorial(ma) * math.factorial(l - ma))
+    )
+
+
+def adk_rate(field, Ip, Z: float = 1.0, l: int = 0, m: int | None = None):
+    """Standard ADK tunnelling rate with the asymptotic coefficient.
+
+    Port of legacy ``kernels.adk_rate``.  ``l`` and ``m`` are static (they pick
+    factorials), everything else is differentiable.
+
+    Args:
+        field: Electric field magnitude(s) in a.u.
+        Ip: Ionization potential (a.u.).
+        Z: Residual-ion charge.
+        l: Orbital angular momentum quantum number.
+        m: Magnetic quantum number.  ``None`` sums over ``-l .. l``.
+
+    Returns:
+        Rate, same shape as ``field``.
+    """
+    field = jnp.abs(jnp.asarray(field, dtype=jnp.float64))
+    nonzero = field > 0.0
+    F = jnp.where(nonzero, field, 1.0)
+
+    kappa = jnp.sqrt(2.0 * Ip)
+    n_star = Z / kappa
+    C2 = _C_nstar_sq(n_star)
+    two_k3 = 2.0 * kappa**3
+
+    ms = [0] if (l == 0 and m is None) else (range(-l, l + 1) if m is None else [m])
+    prefactor = 0.0
+    for mm in ms:
+        prefactor = prefactor + C2 * _f_lm(l, mm) * Ip * (two_k3 / F) ** (
+            2.0 * n_star - abs(mm) - 1.0
+        )
+
+    return jnp.where(nonzero, prefactor * jnp.exp(-two_k3 / (3.0 * F)), 0.0)
+
+
+# Tong--Lin empirical correction constants, keyed by Ip rounded to 2 decimals
+TONG_LIN_ALPHA = {0.5: 6.0, 0.90: 7.0, 0.58: 9.0, 0.79: 9.0}  # H, He, Ar, Ne
+
+
+def tong_lin_rate(field, Ip, Z: float = 1.0, l: int = 0, m: int | None = None,
+                  alpha: float | None = None):
+    """ADK with the Tong--Lin Coulomb correction ``exp(-alpha F / (kappa^3 Ip))``.
+
+    Args:
+        alpha: Empirical constant.  ``None`` looks it up from ``Ip`` via
+            :data:`TONG_LIN_ALPHA`, matching legacy.
+
+    Raises:
+        KeyError: If ``alpha`` is not given and ``Ip`` is not tabulated.
+    """
+    if alpha is None:
+        key = round(float(Ip), 2)
+        if key not in TONG_LIN_ALPHA:
+            raise KeyError(
+                f"no tabulated Tong-Lin alpha for Ip={Ip} (rounded {key}); "
+                f"known: {sorted(TONG_LIN_ALPHA)}. Pass alpha= explicitly."
+            )
+        alpha = TONG_LIN_ALPHA[key]
+
+    field = jnp.abs(jnp.asarray(field, dtype=jnp.float64))
+    kappa = jnp.sqrt(2.0 * Ip)
+    correction = jnp.exp(-alpha * field / (kappa**3) / Ip)
+    return adk_rate(field, Ip, Z=Z, l=l, m=m) * correction

@@ -134,6 +134,7 @@ def ionization_probability_batch(
     grid: Grid,
     params: KernelParams,
     return_electron_density: bool = False,
+    chunk_size: int | None = None,
 ):
     """Probabilities for a stacked batch of pulses sharing one grid.
 
@@ -144,6 +145,11 @@ def ionization_probability_batch(
         grid: Static grid, common to the batch.
         params: Kernel parameters, shared across the batch.
         return_electron_density: See :func:`ionization_probability`.
+        chunk_size: Evaluate this many pulses at a time instead of all at once.
+            The kernel is ``(n_T, n_t)`` *per pulse*, so a plain ``vmap`` over a
+            large batch of long pulses can want tens of GB; chunking trades a
+            little parallelism for a bounded footprint.  ``None`` means one
+            ``vmap`` over everything.
 
     Returns:
         Shape ``(n_pulses,)``.
@@ -154,7 +160,9 @@ def ionization_probability_batch(
         params=params,
         return_electron_density=return_electron_density,
     )
-    return jax.vmap(fn)(fields_batch)
+    if chunk_size is None:
+        return jax.vmap(fn)(fields_batch)
+    return jax.lax.map(fn, fields_batch, batch_size=int(chunk_size))
 
 
 def stack_fields(fields_list):
@@ -162,7 +170,14 @@ def stack_fields(fields_list):
     return jax.tree.map(lambda *xs: jnp.stack(xs), *fields_list)
 
 
-def residuals(fields_batch, grid: Grid, params: KernelParams, target, sigma=5e-2):
+def residuals(
+    fields_batch,
+    grid: Grid,
+    params: KernelParams,
+    target,
+    sigma=5e-2,
+    chunk_size: int | None = None,
+):
     """Normalised residual vector ``(model - target) / sigma``.
 
     This is the function to hand to a least-squares solver.  Because
@@ -170,5 +185,20 @@ def residuals(fields_batch, grid: Grid, params: KernelParams, target, sigma=5e-2
     ``jax.jacfwd`` -- forward mode costs ``n_params`` passes and, unlike
     reverse mode, builds no tape over the ``(n_T, n_t)`` kernel.
     """
-    model = ionization_probability_batch(fields_batch, grid, params)
+    model = ionization_probability_batch(
+        fields_batch, grid, params, chunk_size=chunk_size
+    )
     return (model - target) / sigma
+
+
+def chi2(
+    fields_batch,
+    grid: Grid,
+    params: KernelParams,
+    target,
+    sigma=5e-2,
+    chunk_size: int | None = None,
+):
+    """Scalar sum of squared normalised residuals."""
+    r = residuals(fields_batch, grid, params, target, sigma, chunk_size)
+    return jnp.sum(r * r)

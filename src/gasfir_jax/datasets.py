@@ -1,0 +1,192 @@
+"""Building pulses from stored measurement/simulation tables.
+
+This is the JAX counterpart of legacy ``gasfir.pulse.ret_pulse_from_pandas_table``
+and doubles as the template for wiring your own data in.
+
+A table needs the columns ``wavel`` (nm), ``intens`` (W/cm^2), ``cep`` (rad),
+``Y`` (target), and a duration -- either ``FWHM_OC`` (optical cycles) or
+``fwhmau`` (atomic units).
+
+One structural difference from legacy matters: ``vmap`` needs every pulse in a
+batch to live on the **same grid**, so :func:`build_dataset` widens a single
+:class:`~gasfir_jax.grids.Grid` to cover the longest pulse and evaluates all of
+them on it.  Legacy instead picked ``dt``/``dT`` per pulse from its wavelength
+(``kernels.py:910``) -- note that legacy's choice is also *order-dependent*,
+because ``dt_val`` is reassigned with ``min(...)`` inside the loop and so ratchets
+downward as short-wavelength pulses are encountered.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+
+import jax.numpy as jnp
+import numpy as np
+
+from .grids import Grid
+from .observables import prepare, stack_fields
+from .pulses import create_pulse
+from .units import AtomicUnits, optical_cycles_to_au
+
+# Ionization potentials in eV, from legacy scratch/research/Argon.py
+IP_EV = {
+    "H": 13.6057, "He": 24.587, "He_Hacc5": 24.59, "Ne": 21.564, "Kr": 14.0,
+    "Xe": 12.13, "Ar": 15.7596, "H2_Hacc5": 15.439, "CO_Hacc5": 14.3,
+    "N2_Hacc5": 14.531, "Rb": 4.1771, "Cs": 3.8939, "Fr": 4.0727,
+    "K": 4.3407, "SiO2": 8.96,
+}
+
+# Static dipole polarisabilities (a.u.), same source
+ALPHA_POL = {
+    "H": 4.51, "He": 1.38, "Ne": 2.66, "Kr": 16.8, "Xe": 27.3, "Ar": 11.1,
+    "He_Hacc5": 1.38, "H2_Hacc5": 0.0, "CO_Hacc5": 13.08, "N2_Hacc5": 11.5,
+    "Rb": 320.0, "Cs": 401.0, "Fr": 318.0, "K": 290.0, "SiO2": 6.16,
+}
+
+
+@dataclass
+class Dataset:
+    """A batch of pulses with targets, ready for fitting.
+
+    Attributes:
+        fields: Stacked :class:`~gasfir_jax.pulses.ContractedFields` with a
+            leading batch axis -- **this is the cached Layer-1/2 product**.
+        grid: The shared static grid.
+        target: Measured/simulated ionization probabilities, shape ``(n,)``.
+        sigma: Per-point uncertainty, shape ``(n,)`` or scalar.
+        table: The rows used, for plotting and bookkeeping.
+    """
+
+    fields: object
+    grid: Grid
+    target: jnp.ndarray
+    sigma: jnp.ndarray
+    table: object
+
+    def __len__(self) -> int:
+        return int(self.target.shape[0])
+
+
+def fwhm_au_from_row(row) -> float:
+    """Pulse FWHM in a.u. from whichever duration column the table carries."""
+    if "fwhmau" in row and np.isfinite(row["fwhmau"]):
+        return float(row["fwhmau"])
+    if "FWHM_OC" in row:
+        return float(optical_cycles_to_au(row["FWHM_OC"], row["wavel"]))
+    raise KeyError("table needs either 'fwhmau' or 'FWHM_OC'")
+
+
+def pulses_from_table(table, n_pol: int = 1, envelope_N: int = 8, ellipticity=0.0):
+    """Build one :class:`~gasfir_jax.pulses.CosNPulse` per row.
+
+    Args:
+        table: DataFrame with ``wavel``, ``intens``, ``cep`` and a duration column.
+        n_pol: Polarization components.
+        envelope_N: Envelope power (static).
+        ellipticity: Minor/major amplitude ratio; needs ``n_pol >= 2``.
+
+    Returns:
+        List of pulses, in table order.
+    """
+    out = []
+    for _, row in table.iterrows():
+        fwhm_au = fwhm_au_from_row(row)
+        w0 = AtomicUnits.wavelength_nm_to_omega_au(float(row["wavel"]))
+        fwhm_cycles = float(fwhm_au) * w0 / (2.0 * np.pi)
+        out.append(
+            create_pulse(
+                float(row["wavel"]),
+                float(row["intens"]),
+                float(row["cep"]),
+                fwhm_cycles,
+                N=envelope_N,
+                n_pol=n_pol,
+                ellipticity=ellipticity,
+            )
+        )
+    return out
+
+
+def build_dataset(
+    table,
+    *,
+    dt: float = 2.0,
+    dT: float = 0.5,
+    n_pol: int = 1,
+    m_eff: float = 1.0,
+    alpha_pol: float = 0.0,
+    relative_sigma: float = 1e-2,
+    refine: int = 4,
+    envelope_N: int = 8,
+    progress: bool = False,
+) -> Dataset:
+    """Precompute Layers 1 and 2 for every row -- the once-only cost.
+
+    After this returns, an optimiser step touches only the kernel.
+
+    Args:
+        table: DataFrame of pulse parameters and targets (column ``Y``).
+        dt: Ionization-moment spacing (a.u.).
+        dT: Excursion-time spacing (a.u.).
+        n_pol: Polarization components.
+        m_eff: Isotropic effective mass.
+        alpha_pol: Isotropic Stark polarisability.
+        relative_sigma: Uncertainty as a fraction of each target value.
+        refine: Quadrature refinement for the field integrals.
+        envelope_N: Envelope power.
+        progress: Print a progress line every 20 pulses.
+
+    Returns:
+        A :class:`Dataset`.
+    """
+    pulses = pulses_from_table(table, n_pol=n_pol, envelope_N=envelope_N)
+    grid = Grid.covering(
+        [p.time_interval() for p in pulses], dt=dt, dT=dT, n_pol=n_pol
+    )
+
+    per_pulse = []
+    for i, p in enumerate(pulses):
+        per_pulse.append(
+            prepare(p, grid, m_eff=m_eff, alpha_pol=alpha_pol, refine=refine)
+        )
+        if progress and (i + 1) % 20 == 0:
+            print(f"    precomputed {i+1}/{len(pulses)} pulses", flush=True)
+
+    target = jnp.asarray(table["Y"].to_numpy(), dtype=jnp.float64)
+    sigma = jnp.maximum(jnp.abs(target) * relative_sigma, 1e-12)
+    return Dataset(
+        fields=stack_fields(per_pulse),
+        grid=grid,
+        target=target,
+        sigma=sigma,
+        table=table,
+    )
+
+
+def load_table(path: str | Path, drop_duplicates: bool = True):
+    """Read a stored dataset CSV, dropping repeated pulse configurations."""
+    import pandas as pd
+
+    df = pd.read_csv(path)
+    if drop_duplicates:
+        df = df.drop_duplicates(
+            subset=[c for c in ("intens", "wavel", "cep", "FWHM_OC") if c in df],
+            keep="first",
+        )
+    return df.dropna(subset=["Y"]).reset_index(drop=True)
+
+
+def sample_rows(table, n: int, seed: int = 42, query: str | None = None):
+    """Take ``n`` rows at random, reproducibly.
+
+    Args:
+        table: Source DataFrame.
+        n: Number of rows; the whole (filtered) table if it is smaller.
+        seed: RNG seed, so legacy and JAX benchmarks see identical pulses.
+        query: Optional pandas query applied before sampling.
+    """
+    sub = table.query(query) if query else table
+    if len(sub) <= n:
+        return sub.reset_index(drop=True)
+    return sub.sample(n=n, random_state=seed).reset_index(drop=True)
