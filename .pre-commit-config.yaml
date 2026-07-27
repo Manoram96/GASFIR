@@ -1,0 +1,46 @@
+# Auto-format/lint on `git commit`, and nudge to run tests on `git push`.
+#
+# One-time setup (per clone):
+#     pip install -e ".[dev]"
+#     pre-commit install --hook-type pre-commit --hook-type pre-push
+#
+# On `git commit`:
+#   * black  — auto-reformat changed Python files
+#   * isort  — auto-sort imports
+#   * flake8 — report style violations
+# black/isort modify files in place; if they change anything the commit is
+# aborted so you can re-stage (`git add -u`) and commit again.  This uses the
+# project's own black/isort/flake8 (the versions installed by `[dev]`), so a
+# clean local commit is guaranteed to pass the CI lint stage.
+#
+# On `git push`:
+#   * a non-blocking reminder to run the local checks before CI runs them.
+repos:
+  - repo: local
+    hooks:
+      - id: black
+        name: black (auto-format)
+        entry: black
+        language: system
+        types: [python]
+        stages: [pre-commit]
+      - id: isort
+        name: isort (auto-sort imports)
+        entry: isort
+        language: system
+        types: [python]
+        stages: [pre-commit]
+      - id: flake8
+        name: flake8
+        entry: flake8
+        language: system
+        types: [python]
+        stages: [pre-commit]
+      - id: push-reminder
+        name: nudge — run tests locally before pushing
+        entry: tools/push_reminder.sh
+        language: script
+        stages: [pre-push]
+        always_run: true
+        pass_filenames: false
+        verbose: true

@@ -1,0 +1,83 @@
+\section*{Fit Summary for Si\_TBmBJ\_postprocessed}
+
+\subsection*{Parameters and Uncertainties}
+\begin{table}[htbp]
+\centering
+\begin{tabular}{l c c c}
+\toprule
+Parameter & Initial Value & Best Fit & Uncertainty ($\pm$) \\
+\midrule
+$a_1$ & 25.7 & 25.7 & 4.665 \\
+$a_2$ & -0.32 & -0.32 & 0.2503 \\
+$a_3$ & 7.7 & 7.7 & 1.911 \\
+$m_{\mathrm{eff}}$ & 0.08 & 0.08 & 0.003706 \\
+$a_0 \ [\mathrm{au}^{-3}]$ & 25.4 & 25.4 & 5.403 \\
+$E_g$ [eV] & 2.93 & 2.93 & 0.03796 \\
+$a_{\mathrm{lat}} \ [\mathrm{au}]$ & 10.21 & 10.21 & (Fixed) \\
+\bottomrule
+\end{tabular}
+\caption{Best fit parameters and standard errors for Si\_TBmBJ\_postprocessed.}
+\label{tab:params_Si_TBmBJ_postprocessed}
+\end{table}
+
+\subsection*{Out-of-Sample Validation}
+\begin{table}[htbp]
+\centering
+\begin{tabular}{l c c c c}
+\toprule
+Data Subset & $N$ Points & Reduced $\chi^2$ & RMSE & Avg. Error \\
+\midrule
+Training Data (Baseline) & 32 & 1.592 & - & 6.3\% \\
+\midrule
+All\_Validation & 80 & 76.774 & 2.098e+00 & 43.8\% \\
+Low\_Intensity & 80 & 76.774 & 2.098e+00 & 43.8\% \\
+Short\_wl & 18 & 194.375 & 4.422e+00 & 69.7\% \\
+Long\_wl & 62 & 42.632 & 5.496e-02 & 32.6\% \\
+\bottomrule
+\end{tabular}
+\caption{Out-of-sample predictive performance across distinct physical regimes for Si\_TBmBJ\_postprocessed. The Avg. Error column interprets the reduced $\chi^2$ as the actual percentage miss relative to the 5\% assumed experimental uncertainty.}
+\label{tab:val_Si_TBmBJ_postprocessed}
+\end{table}
+
+\subsection*{Out-of-Sample Validation}
+\begin{table}[htbp]
+\centering
+\begin{tabular}{l c c c c}
+\toprule
+Data Subset & $N$ Points & Reduced $\chi^2$ & RMSE & Avg. Error \\
+\midrule
+Training Data (Baseline) & 32 & 1.592 & - & 6.3\% \\
+\midrule
+All\_Validation & 80 & 76.774 & 2.098e+00 & 43.8\% \\
+Low\_Intensity & 80 & 76.774 & 2.098e+00 & 43.8\% \\
+Short\_wl & 18 & 194.375 & 4.422e+00 & 69.7\% \\
+Long\_wl & 62 & 42.632 & 5.496e-02 & 32.6\% \\
+\bottomrule
+\end{tabular}
+\caption{Out-of-sample predictive performance across distinct physical regimes for Si\_TBmBJ\_postprocessed. The Avg. Error column interprets the reduced $\chi^2$ as the actual percentage miss relative to the 5\% assumed experimental uncertainty.}
+\label{tab:val_Si_TBmBJ_postprocessed}
+\end{table}
+
+\subsection*{Parameter Correlation Matrix}
+\begin{equation}
+\begin{array}{c|cccccc}
+ & $a_1$ & $a_2$ & $a_3$ & $m_{\mathrm{eff}}$ & $a_0 \ [\mathrm{au}^{-3}]$ & $E_g$ [eV] \\
+\hline
+$a_1$ & \mathbf{1} & 0.4161 & 0.1626 & -0.1106 & 0.9235 & 0.5218 \\
+$a_2$ & 0.4161 & \mathbf{1} & 0.3992 & 0.3024 & 0.2195 & 0.2065 \\
+$a_3$ & 0.1626 & 0.3992 & \mathbf{1} & -0.5612 & -0.1451 & -0.5004 \\
+$m_{\mathrm{eff}}$ & -0.1106 & 0.3024 & -0.5612 & \mathbf{1} & 0.0705 & 0.4589 \\
+$a_0 \ [\mathrm{au}^{-3}]$ & 0.9235 & 0.2195 & -0.1451 & 0.0705 & \mathbf{1} & 0.7487 \\
+$E_g$ [eV] & 0.5218 & 0.2065 & -0.5004 & 0.4589 & 0.7487 & \mathbf{1} \\
+\end{array}
+\end{equation}
+
+The dimensionless parameter correlation matrix. Values approaching $\pm 1$ indicate strong linear dependence.
+
+\subsection*{Parameter Correlations}
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.9\textwidth]{Si_TBmBJ_postprocessed_publication_corner.pdf}
+    \caption{Corner plot showing 1D marginal distributions and 2D parameter correlations for Si\_TBmBJ\_postprocessed. Estimated using MCMC. The true/snapped parameter estimates are marked with solid lines.}
+    \label{fig:corner_Si_TBmBJ_postprocessed}
+\end{figure}

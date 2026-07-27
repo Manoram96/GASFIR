@@ -1,0 +1,193 @@
+{
+    "params": {
+        "unique_symbols": {
+            "a3": -2.85305373143644,
+            "erfc": {
+                "__class__": "Callable",
+                "__name__": "erfc",
+                "pyversion": "3.11",
+                "value": "gASVKgAAAAAAAACMHXNjaXB5LnNwZWNpYWwuX3NwZWNpYWxfdWZ1bmNzlIwEZXJmY5STlC4=",
+                "importer": "scipy.special._special_ufuncs"
+            },
+            "a0": 107.1236651202286,
+            "a2": 1.7520529970652008,
+            "False": 0,
+            "None": null,
+            "pi": 3.141592653589793,
+            "gamfcn": {
+                "__class__": "Callable",
+                "__name__": "gamma",
+                "pyversion": "3.11",
+                "value": "gASVKwAAAAAAAACMHXNjaXB5LnNwZWNpYWwuX3NwZWNpYWxfdWZ1bmNzlIwFZ2FtbWGUk5Qu",
+                "importer": "scipy.special._special_ufuncs"
+            },
+            "wofz": {
+                "__class__": "Callable",
+                "__name__": "wofz",
+                "pyversion": "3.11",
+                "value": "gASVKgAAAAAAAACMHXNjaXB5LnNwZWNpYWwuX3NwZWNpYWxfdWZ1bmNzlIwEd29mepSTlC4=",
+                "importer": "scipy.special._special_ufuncs"
+            },
+            "betalnfnc": {
+                "__class__": "Callable",
+                "__name__": "betaln",
+                "pyversion": "3.11",
+                "value": "gASVLAAAAAAAAACMHXNjaXB5LnNwZWNpYWwuX3NwZWNpYWxfdWZ1bmNzlIwGYmV0YWxulJOULg==",
+                "importer": "scipy.special._special_ufuncs"
+            },
+            "True": 1,
+            "little_endian": 1,
+            "e": 2.718281828459045,
+            "E_g": 0.23447012890572388,
+            "a1": 13.689113194572073,
+            "loggammafcn": {
+                "__class__": "Callable",
+                "__name__": "loggamma",
+                "pyversion": "3.11",
+                "value": "gASVLgAAAAAAAACMHXNjaXB5LnNwZWNpYWwuX3NwZWNpYWxfdWZ1bmNzlIwIbG9nZ2FtbWGUk5Qu",
+                "importer": "scipy.special._special_ufuncs"
+            },
+            "erf": {
+                "__class__": "Callable",
+                "__name__": "erf",
+                "pyversion": "3.11",
+                "value": "gASVKQAAAAAAAACMHXNjaXB5LnNwZWNpYWwuX3NwZWNpYWxfdWZ1bmNzlIwDZXJmlJOULg==",
+                "importer": "scipy.special._special_ufuncs"
+            },
+            "nan": NaN,
+            "m_eff": 0.11613486595427439,
+            "inf": Infinity
+        },
+        "params": [
+            [
+                "E_g",
+                0.23447012890572388,
+                true,
+                null,
+                1e-08,
+                0.94,
+                null,
+                0.006694940710216914,
+                {
+                    "m_eff": -0.10021104035488058,
+                    "a0": 0.6153947320058228,
+                    "a1": 0.5785790218330386,
+                    "a2": -0.3991036710356599,
+                    "a3": -0.5377618303609805
+                },
+                0.2131938954434645,
+                null
+            ],
+            [
+                "m_eff",
+                0.11613486595427439,
+                true,
+                null,
+                -0.23000000000000004,
+                0.46,
+                null,
+                0.012226964012716623,
+                {
+                    "E_g": -0.10021104035487526,
+                    "a0": 0.2200471578992746,
+                    "a1": 0.30500662650308247,
+                    "a2": -0.01419362129419963,
+                    "a3": 0.46221614967606967
+                },
+                0.24141282807002934,
+                null
+            ],
+            [
+                "a0",
+                107.1236651202286,
+                true,
+                null,
+                1e-08,
+                428.6548336,
+                null,
+                76.02881233172454,
+                {
+                    "E_g": 0.6153947320058366,
+                    "m_eff": 0.22004715789927384,
+                    "a1": 0.9860119387756441,
+                    "a2": -0.9320868712289737,
+                    "a3": 0.26868892134643646
+                },
+                62.66128922440511,
+                null
+            ],
+            [
+                "a1",
+                13.689113194572073,
+                true,
+                null,
+                1e-08,
+                56.0,
+                null,
+                7.371889310728316,
+                {
+                    "E_g": 0.5785790218330524,
+                    "m_eff": 0.3050066265030818,
+                    "a0": 0.9860119387756442,
+                    "a2": -0.9017148799460302,
+                    "a3": 0.30464281773498497
+                },
+                22.60051852574886,
+                null
+            ],
+            [
+                "a2",
+                1.7520529970652008,
+                true,
+                null,
+                -3.3999999999999995,
+                6.8,
+                null,
+                1.352200817158207,
+                {
+                    "E_g": -0.3991036710356746,
+                    "m_eff": -0.014193621294201106,
+                    "a0": -0.9320868712289782,
+                    "a1": -0.9017148799460346,
+                    "a3": -0.3872502691050078
+                },
+                1.952561702376478,
+                null
+            ],
+            [
+                "a3",
+                -2.85305373143644,
+                true,
+                null,
+                -12.0,
+                6.0,
+                null,
+                12.730010833663632,
+                {
+                    "E_g": -0.5377618303609658,
+                    "m_eff": 0.4622161496760748,
+                    "a0": 0.2686889213464525,
+                    "a1": 0.30464281773500085,
+                    "a2": -0.3872502691050204
+                },
+                -0.16622159115616775,
+                null
+            ]
+        ]
+    },
+    "var_names": [
+        "E_g",
+        "a0",
+        "a1",
+        "a2",
+        "a3",
+        "m_eff"
+    ],
+    "chisqr": 103.8064761134621,
+    "redchi": 3.844684300498596,
+    "ndata": 33,
+    "nvarys": 6,
+    "covar": null,
+    "val_stats": {},
+    "method": "cma+least_squares"
+}
