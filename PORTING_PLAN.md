@@ -1,7 +1,28 @@
 # GASFIR → JAX: porting analysis and plan
 
-Status: **proposal, nothing implemented yet.**
 Baseline: snapshot of `gasfir` v1.0.2 at upstream commit `0416be5`, imported as commit `7c873b0`.
+
+## Status
+
+| Phase | State |
+|---|---|
+| **P0** Scaffold, x64, golden data | **done** |
+| **P1** Units, pulses as pytrees, autodiff fields | **done** — and §7.1 validated, so §2.7 is retired and the closed forms are deleted |
+| **P2** Quadrature (`IOF` + Simpson), gradient-safe | **done** — two legacy bugs found, see `DIVERGENCES.md` |
+| **P3** GASFIR kernel, merged linear+circular, tensor `n_pol` | **done** |
+| **P4** Autodiff hardening (`jacfwd`, `vmap`, `checkpoint`) | partial — `jacfwd`/`vmap` in place and benchmarked; `checkpoint` and chunking not yet |
+| **P5** Inference (`optimistix` LM, `blackjax` NUTS) | not started |
+| **P6** exact-SFA, QS/ADK/Tong–Lin, `DataPulse` | not started |
+| **P7** Docs, release | deferred by request |
+| **P8** Crystal tensors, differentiable orientation | not started |
+
+Measured on an M4 (CPU), 0.35 M-element kernel: Layer 1 precompute 11.7 ms
+(once), Layer 2 contraction 0.12 ms, Layer 3 kernel 4.1 ms per parameter
+update. `n_pol` = 1 / 2 / 3 → 4.1 / 6.9 / 8.9 ms. For 8 parameters × 16 pulses,
+`jacfwd` costs 759 ms against 726 ms for an equivalent central-difference
+Jacobian and 7915 ms for `jacrev` — confirming the forward-mode choice of §2.9.
+
+Deliberate differences from legacy are recorded in `DIVERGENCES.md`.
 
 ---
 
