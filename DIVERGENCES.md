@@ -110,22 +110,18 @@ It matters for long, many-cycle pulses where the integral grows much larger.
 a static axis. `n_pol=1` reproduces `kernels.py` exactly (verified to 1e-12
 against the 2-D and 3-D paths carrying a linear pulse).
 
-Two unresolved discrepancies **between the two legacy files** had to be
-adjudicated to write a single implementation. Both are flagged for physics
-review; neither affects `n_pol = 1`:
+Two discrepancies **between the two legacy files** had to be adjudicated to
+write a single implementation. Neither affects `n_pol = 1`:
 
-- **`a5`/`a6` on the off-diagonal.** `kernels_circ.py` applies `a5`/`a6`
-  (`internal_param_xi1`) to the diagonal `ZZ`/`XX` terms but *not* to the
-  off-diagonal `ZX`/`XZ` terms, which hardcode coefficient 1. This port follows
-  legacy `kernels_circ` for the antisymmetric term. If `a5`/`a6` are meant to
-  weight it too, `gasfir_M` in `kernel.py` needs one line changed.
-- **`E2diff` differs by a factor `2T`.** `kernels.py:339` computes
-  `(EF2[tp] - EF2[tm]) / (2T)`; `kernels_circ.py:229` computes
-  `EF2[tp] - EF2[tm]`. Both then feed `alphaPol * E2diff / 2`. One is wrong.
-  **This port follows `kernels.py`** (the `/(2T)` form), on the grounds that it
-  is the maintained scalar path and is dimensionally consistent with the
-  neighbouring `DelA2bar` term. It is latent in legacy because `alphaPol = 0`
-  in every stored parameter set, so no test could have caught it.
+- **`a5`/`a6` on the off-diagonal — still open.** `kernels_circ.py` applies
+  `a5`/`a6` (`internal_param_xi1`) to the diagonal `ZZ`/`XX` terms but *not* to
+  the off-diagonal `ZX`/`XZ` terms, which hardcode coefficient 1. This port
+  follows legacy `kernels_circ` for the antisymmetric term. If `a5`/`a6` are
+  meant to weight it too, `gasfir_M` in `kernel.py` needs one line changed.
+  Only matters for `n_pol >= 2`, so nothing currently exercises it.
+- **`E2diff` differs by a factor `2T` — resolved, see section 5.** The port
+  follows `kernels_circ.py` and legacy's quasi-static function, *not*
+  `kernels.py:339`.
 
 ---
 
