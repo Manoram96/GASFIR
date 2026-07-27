@@ -469,6 +469,179 @@ distinguish it from $a_0$.""",
 # ===========================================================================
 print("[10] Tong-Lin, and the Coulomb slot")
 
+# ===========================================================================
+print("[9b] phase dependence (Yudin-Ivanov)")
+
+x = sp.Symbol("x", nonnegative=True)  # x = sin^2(theta)
+b3, al1 = sp.symbols("beta_3 alpha_1", positive=True)
+a3p = sp.Symbol("a_3", positive=True)
+
+# the two general identities that make the phase-dependent case tractable
+xi1_gen, xi2_gen = u_hand**2 / 4, v_hand**2 / 4
+_Ap = -A0 * sp.sin(theta + w * T)
+_Am = -A0 * sp.sin(theta - w * T)
+verify(
+    "(A+ - Abar)^2 + (A- - Abar)^2 = 2(xi1 + xi2)",
+    (_Ap - Abar_hand) ** 2 + (_Am - Abar_hand) ** 2,
+    2 * (xi1_gen + xi2_gen),
+)
+verify(
+    "d/dT[T(2Ip + <A^2> - Abar^2)] = 2Ip + xi1 + xi2",
+    sp.diff(T * (2 * Ip + A2bar_hand - Abar_hand**2), T),
+    2 * Ip + xi1_gen + xi2_gen,
+)
+
+# leading phase dependence: expand in x = sin^2(theta) about the peak field
+xi1_x = A0**2 * (1 - x) * sp.sin(w * T) ** 2
+xi2_x = A0**2 * x * (sp.cos(w * T) - sp.sin(w * T) / (w * T)) ** 2
+A2_x = A0**2 / 2 * (1 - (1 - 2 * x) * sp.sin(2 * w * T) / (2 * w * T))
+Ab2_x = A0**2 * x * (sp.sin(w * T) / (w * T)) ** 2
+phi_x = sp.I * T * (2 * Ip + A2_x - Ab2_x) - a1 * (
+    a2 * xi1_x + a3p * xi2_x * T / (T + sp.I * a1)
+)
+dphidx = sp.simplify(sp.diff(phi_x, x).subs(x, 0))
+dphidx_rot = sp.simplify(
+    sp.expand(
+        sp.simplify(sp.expand_trig(dphidx.subs(T, sp.I * s / w)).rewrite(sp.exp))
+    ).rewrite(sp.sinh)
+)
+dphidx_hand = (
+    -(A0**2) * (sp.sinh(2 * s) / (2 * w) - sp.sinh(s) ** 2 / (w * s))
+    - a1 * a2 * A0**2 * sp.sinh(s) ** 2
+    - a1 * a3p * A0**2 * (sp.cosh(s) - sp.sinh(s) / s) ** 2 * (s / w) / (s / w + a1)
+)
+verify("dphi/d(sin^2 theta) at the peak", dphidx_rot, dphidx_hand, rewrite=sp.exp)
+
+df_dx = sp.simplify(-(w / (2 * Ip)) * dphidx_hand.subs(A0**2, 2 * Ip / gamma**2))
+df_dx = df_dx.subs(a1 * a2, beta / w).subs(a1 * a3p, b3 / w).subs(a1, al1 / w)
+df_sfa = sp.simplify(
+    sp.expand_trig(sp.simplify(df_dx.subs({beta: 0, b3: 0}).subs(s, sp.asinh(gamma))))
+)
+verify(
+    "SFA phase coefficient",
+    df_sfa,
+    sp.sqrt(1 + gamma**2) / gamma - 1 / sp.asinh(gamma),
+)
+verify(
+    "its tunnelling limit is gamma/3",
+    sp.limit(df_sfa / gamma, gamma, 0),
+    sp.Rational(1, 3),
+)
+
+tex(
+    r"\section{Phase dependence: beyond the peak of the field}\label{sec:phase}",
+    r"""Everything so far was evaluated at $\theta=0$. Yudin and Ivanov showed
+that the sub-cycle structure --- the rate as a function of where in the cycle
+the electron leaves --- carries the non-adiabatic physics that a
+quasi-static picture misses. Our \S2 already has every moment at general
+$\theta$, so nothing new has to be set up.""",
+    r"\subsection{The saddle-point condition at any phase}",
+    r"""Two identities make this tractable. From Eqs.~\eqref{eq:u}--\eqref{eq:v},
+$A(t{\pm}T)-\bar A=(v\pm u)/2$, so""",
+    r"\begin{equation}",
+    r"\big(A(t{+}T)-\bar A\big)^2+\big(A(t{-}T)-\bar A\big)^2"
+    r"=\frac{(v+u)^2+(v-u)^2}{4}=\frac{u^2+v^2}{2}=2(\xi_1+\xi_2),",
+    r"\end{equation}",
+    r"and, because $\bar A$ is the stationary momentum (so $\partial/\partial\bar A$ "
+    r"of the action vanishes),",
+    r"\begin{equation}",
+    r"\frac{d}{dT}\Big[T\big(2I_p+\overline{A^2}-\bar A^{\,2}\big)\Big]"
+    r"\;=\;2I_p+\xi_1+\xi_2 .",
+    r"\end{equation}",
+    r"""Both hold at \emph{arbitrary} $\theta$ (verified symbolically). Setting
+$d\phi/dT=0$ therefore gives, with no approximation and no choice of phase,""",
+    r"\begin{equation}",
+    r"\boxed{\;i\big(2I_p+\xi_1+\xi_2\big)\;=\;a_1a_2\,\partial_T\xi_1"
+    r"\;+\;a_1a_3\,\partial_T\!\Big[\xi_2\frac{T}{T+ia_1}\Big]\;}",
+    r"\label{eq:saddle-general}",
+    r"\end{equation}",
+    r"""In the SFA limit $a_1\to0$ the right-hand side vanishes and this collapses
+to a remarkably compact statement:""",
+    r"\begin{equation}",
+    r"\boxed{\;\xi_1+\xi_2\;=\;-2I_p\;}\qquad\text{(SFA, any phase)}",
+    r"\label{eq:yi}",
+    r"\end{equation}",
+    r"""which is the Yudin--Ivanov saddle-point condition in these variables.
+Written out with Eqs.~\eqref{eq:u} and \eqref{eq:v} and divided by $A_0^2$,""",
+    r"\begin{equation}",
+    r"\cos^2\!\theta\,\sin^2\omega T"
+    r"\;+\;\sin^2\!\theta\Big[\cos\omega T-\frac{\sin\omega T}{\omega T}\Big]^2"
+    r"\;=\;-\gamma^2 .",
+    r"\label{eq:yi-explicit}",
+    r"\end{equation}",
+    r"""At $\theta=0$ this is $\sin^2\omega T=-\gamma^2$, i.e.\
+Eq.~\eqref{eq:saddle} with $\beta=0$, as it must be. \textbf{Away from the peak
+the root $T_s$ is no longer purely imaginary}: it acquires a real part, which
+is precisely the Yudin--Ivanov statement that the electron is born at a complex
+time whose real part shifts within the cycle. That is also why the numerical
+solver in \texttt{keldysh.py} has to track the root by continuation in $\theta$
+rather than solve each phase independently.""",
+    r"\subsection{Normalisation dictionary}",
+    r"""Yudin and Ivanov write the sub-cycle rate as
+$w\propto\exp[-(E_0^2/\omega^3)\,\Phi(\theta,\gamma)]$, whereas we have used
+$\exp[-(2I_p/\omega)f]$. Since $2I_p=\gamma^2E_0^2/\omega^2$,""",
+    r"\begin{equation}",
+    r"\frac{2I_p}{\omega}f=\frac{\gamma^2E_0^2}{\omega^3}f"
+    r"\qquad\Longrightarrow\qquad \boxed{\;\Phi(\theta,\gamma)=\gamma^2 f(\theta,\gamma)\;}",
+    r"\end{equation}",
+    r"""so the two conventions differ by a factor $\gamma^2$ and nothing else.""",
+    r"\subsection{The leading sub-cycle coefficient}",
+    r"""A closed form at general $\theta$ requires solving the transcendental
+Eq.~\eqref{eq:yi-explicit}, which has none. But the leading phase dependence
+follows analytically. Everything depends on $\theta$ only through
+$\cos^2\theta$, $\sin^2\theta$ and $\cos2\theta$, so $f$ is a function of
+$x\equiv\sin^2\theta$, and the envelope theorem again removes the implicit
+dependence through $s$:""",
+    r"\begin{equation}",
+    r"\frac{df}{dx}\bigg|_{x=0}=\frac{1}{\gamma^2}\left[\frac{\sinh 2s}{2}"
+    r"-\frac{\sinh^2 s}{s}+\beta\sinh^2\! s"
+    r"+\beta_3\Big(\cosh s-\frac{\sinh s}{s}\Big)^{\!2}\frac{s}{s+\alpha_1}\right],",
+    r"\label{eq:dfdx}",
+    r"\end{equation}",
+    r"with $\beta_3\equiv a_1a_3\omega$ and $\alpha_1\equiv a_1\omega$, and $s$ "
+    r"the peak-field root of Eq.~\eqref{eq:saddle}. So to leading order",
+    r"\begin{equation}",
+    r"f(\theta)\;\simeq\;f(0)\;+\;\frac{df}{dx}\bigg|_{0}\sin^2\!\theta .",
+    r"\end{equation}",
+    r"""\textbf{This is where $a_3$ finally appears.} It was provably absent at
+the peak (\S3); it enters the exponent at first order in $\sin^2\theta$,
+weighted by $\beta_3=a_1a_3\omega$ and by the same
+$s/(s+\alpha_1)$ factor that governs $a_4$'s leverage in
+Eq.~\eqref{eq:theta-slope}. So $a_3$ is a purely \emph{sub-cycle} parameter:
+it cannot be constrained by cycle-peak data, only by data sensitive to where
+in the cycle ionization happens.""",
+    r"\subsection{Check: the adiabatic limit}",
+    r"In the SFA limit Eq.~\eqref{eq:dfdx} collapses to",
+    r"\begin{equation}",
+    r"\frac{df}{dx}\bigg|_{x=0}^{\mathrm{SFA}}"
+    r"=\frac{\sqrt{1+\gamma^2}}{\gamma}-\frac{1}{\operatorname{arcsinh}\gamma}"
+    r"\;\xrightarrow{\;\gamma\to0\;}\;\frac{\gamma}{3}.",
+    r"\end{equation}",
+    r"""That limit is a strong check. Putting it back into the exponent, with
+$2I_p=\kappa^2$ and $\gamma=\omega\kappa/E_0$,""",
+    r"\begin{equation}",
+    r"-\frac{2I_p}{\omega}\Big[f_K+\frac{\gamma}{3}\sin^2\!\theta\Big]"
+    r"= -\frac{2\kappa^3}{3E_0}-\frac{\kappa^3}{3E_0}\sin^2\!\theta"
+    r"\;\simeq\;-\frac{2\kappa^3}{3\,E_0\cos\theta},",
+    r"\end{equation}",
+    r"""since $-\tfrac{2\kappa^3}{3E_0}\sec\theta\simeq
+-\tfrac{2\kappa^3}{3E_0}(1+\tfrac{\theta^2}{2})$. \textbf{The leading sub-cycle
+phase dependence reproduces the adiabatic result} --- substituting the
+instantaneous field $E_0\cos\theta$ into the static tunnelling exponent ---
+exactly as it should. Everything beyond it, the $-1/\!\operatorname{arcsinh}\gamma$
+term and the $\beta,\beta_3$ terms, is non-adiabatic content.""",
+    r"""\paragraph{On comparing with the published $\Phi$.} Yudin and Ivanov give
+an explicit closed form for $\Phi(\theta,\gamma)$ obtained by an approximate
+treatment of Eq.~\eqref{eq:yi}. A term-by-term comparison against it is
+worthwhile but requires their expression checked against the source rather
+than reproduced from memory, so it is deliberately not attempted here. What is
+established above is the structural correspondence: the SFA limit of GASFIR
+satisfies the same saddle-point condition Eq.~\eqref{eq:yi} that Yudin--Ivanov
+solve, in the same normalisation up to $\Phi=\gamma^2f$, with the same complex
+birth time away from the peak, and it reproduces the adiabatic limit
+correctly.""",
+)
+
 # ---- second derivative, for the Gaussian width -------------------------
 d2phi = sp.simplify(sp.diff(phi_hand, T, 2))
 d2_at = sp.simplify(sp.expand_trig(d2phi.subs(T, sp.I * tau)).rewrite(sp.exp))
