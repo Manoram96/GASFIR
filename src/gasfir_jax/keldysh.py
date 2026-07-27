@@ -66,6 +66,8 @@ correspondence can be read off numerically instead of guessed.
 
 from __future__ import annotations
 
+import functools
+
 import jax
 import jax.numpy as jnp
 
@@ -89,6 +91,7 @@ def keldysh_gamma(E0, omega, Ip):
     return omega * jnp.sqrt(2.0 * Ip) / E0
 
 
+@jax.jit
 def keldysh_f(gamma):
     r"""Keldysh's exponent function.
 
@@ -166,7 +169,9 @@ def monochromatic_saddle(
     return solve_saddle(phi, sfa_saddle_seed(E_inst, omega, params.E_g), n_newton)
 
 
-def gasfir_keldysh_f(E0, omega, params: KernelParams, m_eff=1.0, alpha_pol=0.0):
+@jax.jit
+def gasfir_keldysh_f(E0, omega, params: KernelParams, m_eff=1.0,
+                     alpha_pol=0.0):
     r"""GASFIR's effective Keldysh function, directly comparable to :func:`keldysh_f`.
 
     Defined so that the two coincide when GASFIR reduces to SFA:
@@ -219,6 +224,7 @@ def gasfir_saddle_s(gamma, beta, n_newton: int = 40):
     return s
 
 
+@jax.jit
 def gasfir_f_closed(gamma, beta):
     r"""Closed-form GASFIR exponent function.
 
@@ -302,6 +308,7 @@ def sfa_params(E_g, a0=1.0, a1=1e-9, a4=0.0):
 FIELD_CUTOFF = 1e-2
 
 
+@functools.partial(jax.jit, static_argnames=("n_newton", "field_cutoff"))
 def instantaneous_rate(
     E0,
     omega,
@@ -352,6 +359,9 @@ def instantaneous_rate(
     return jnp.where(alive, jax.vmap(one)(t, E_safe), 0.0)
 
 
+@functools.partial(
+    jax.jit, static_argnames=("n_theta", "theta_max", "tol", "n_newton")
+)
 def rate_vs_theta(
     E0,
     omega,
@@ -431,6 +441,7 @@ def cycle_average_from_theta(theta, rate, residual, tol: float = 1e-9):
     return mean, tail / jnp.maximum(integral, 1e-300)
 
 
+@functools.partial(jax.jit, static_argnames=("n_t",))
 def cycle_averaged_rate(
     E0, omega, params: KernelParams, m_eff=1.0, alpha_pol=0.0, n_t: int = 201
 ):
@@ -464,6 +475,7 @@ def cycle_averaged_rate(
     return mean
 
 
+@functools.partial(jax.jit, static_argnames=("n_t",))
 def cycle_averaged_rate_with_bound(
     E0, omega, params: KernelParams, m_eff=1.0, alpha_pol=0.0, n_t: int = 201
 ):

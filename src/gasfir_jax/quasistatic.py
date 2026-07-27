@@ -37,6 +37,7 @@ term; this module follows the kernel.  See DIVERGENCES.md.)
 
 from __future__ import annotations
 
+import functools
 import math
 from typing import Callable, NamedTuple
 
@@ -84,6 +85,21 @@ class Moments(NamedTuple):
     dintE2: jnp.ndarray
     u: jnp.ndarray
     v: jnp.ndarray
+
+
+def _medium(params: KernelParams, m_eff, alpha_pol):
+    """Resolve the medium parameters, defaulting to what ``params`` carries.
+
+    ``m_eff`` and ``alpha_pol`` live in :class:`~gasfir_jax.kernel.KernelParams`
+    so they are fittable.  These functions predate that and took them as
+    arguments; defaulting to ``params`` keeps a caller who sets
+    ``params.m_eff`` from being silently ignored here while the grid kernel
+    honours it.
+    """
+    return (
+        params.m_eff if m_eff is None else m_eff,
+        params.alpha_pol if alpha_pol is None else alpha_pol,
+    )
 
 
 def static_moments(E, T, m_eff=1.0, alpha_pol=0.0) -> Moments:
@@ -325,18 +341,21 @@ def saddle_point_rate(moments_fn: Callable, params: KernelParams, T0):
 # ---------------------------------------------------------------------------
 
 
-def quasistatic_rate(field, params: KernelParams, m_eff=1.0, alpha_pol=0.0):
+@jax.jit
+def quasistatic_rate(field, params: KernelParams, m_eff=None, alpha_pol=None):
     """Quasi-static (tunnelling-limit) GASFIR rate for a static field.
 
     Args:
         field: Electric field magnitude(s) in a.u.  Zero entries return 0.
         params: Kernel parameters.
-        m_eff: Effective mass.
-        alpha_pol: Stark polarisability.
+        m_eff: Override ``params.m_eff``.  ``None`` (default) reads it from
+            ``params``, so this cannot silently disagree with the grid kernel.
+        alpha_pol: Override ``params.alpha_pol``, same convention.
 
     Returns:
         Rate, same shape as ``field``.
     """
+    m_eff, alpha_pol = _medium(params, m_eff, alpha_pol)
     field = jnp.atleast_1d(jnp.abs(jnp.asarray(field, dtype=jnp.float64)))
     nonzero = field > 0.0
     safe_E = jnp.where(nonzero, field, 1.0)  # keep 1/E finite in the dead branch
@@ -349,7 +368,9 @@ def quasistatic_rate(field, params: KernelParams, m_eff=1.0, alpha_pol=0.0):
     return jnp.where(nonzero, jax.vmap(one)(safe_E), 0.0)
 
 
-def monochromatic_rate(E0, omega, t, params: KernelParams, m_eff=1.0, alpha_pol=0.0):
+@jax.jit
+def monochromatic_rate(E0, omega, t, params: KernelParams, m_eff=None,
+                       alpha_pol=None):
     r"""Saddle-point rate for :math:`E_0\cos(\omega t)`, at ionization moment(s) ``t``.
 
     This is the *non-adiabatic* counterpart of :func:`quasistatic_rate`: the
@@ -369,6 +390,7 @@ def monochromatic_rate(E0, omega, t, params: KernelParams, m_eff=1.0, alpha_pol=
     Returns:
         Rate, same shape as ``t``.
     """
+    m_eff, alpha_pol = _medium(params, m_eff, alpha_pol)
     t = jnp.atleast_1d(jnp.asarray(t, dtype=jnp.float64))
     E_inst = jnp.abs(E0 * jnp.cos(omega * t))
     nonzero = E_inst > 0.0
@@ -403,6 +425,7 @@ def _f_lm(l: int, m: int) -> float:
     )
 
 
+@functools.partial(jax.jit, static_argnames=("l", "m"))
 def adk_rate(field, Ip, Z: float = 1.0, l: int = 0, m: int | None = None):
     """Standard ADK tunnelling rate with the asymptotic coefficient.
 

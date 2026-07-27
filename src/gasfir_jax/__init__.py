@@ -21,6 +21,10 @@ import jax as _jax
 
 _jax.config.update("jax_enable_x64", True)
 
+from ._compilation_cache import configure_compilation_cache  # noqa: E402
+
+configure_compilation_cache()
+
 del _jax
 
 from .grids import Grid  # noqa: E402

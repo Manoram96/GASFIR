@@ -25,6 +25,8 @@ from __future__ import annotations
 
 from typing import Sequence
 
+import functools
+
 import jax
 import jax.numpy as jnp
 from jax.tree_util import register_pytree_node_class
@@ -258,6 +260,22 @@ limiting term.
 def precompute_fields(
     pulse, grid: Grid, refine: int = DEFAULT_REFINE
 ) -> PulseFields:
+    """Validate, then dispatch to the jitted implementation.
+
+    The argument checks stay out here so they raise ordinary Python errors
+    instead of tracer errors, and so they cost nothing inside the trace.
+    """
+    if pulse.n_pol != grid.n_pol:
+        raise ValueError(
+            f"pulse has n_pol={pulse.n_pol} but grid has n_pol={grid.n_pol}"
+        )
+    if refine < 1:
+        raise ValueError(f"refine must be >= 1, got {refine}")
+    return _precompute_fields(pulse, grid=grid, refine=int(refine))
+
+
+@functools.partial(jax.jit, static_argnames=("grid", "refine"))
+def _precompute_fields(pulse, grid: Grid, refine: int) -> PulseFields:
     """Evaluate every field quantity a kernel can need, on the dense grid.
 
     ``E`` comes from ``jacfwd`` of ``A`` -- exact to machine precision, with no
@@ -277,13 +295,6 @@ def precompute_fields(
     Returns:
         A :class:`PulseFields` pytree, always sampled on ``grid.t_dense``.
     """
-    if pulse.n_pol != grid.n_pol:
-        raise ValueError(
-            f"pulse has n_pol={pulse.n_pol} but grid has n_pol={grid.n_pol}"
-        )
-    if refine < 1:
-        raise ValueError(f"refine must be >= 1, got {refine}")
-
     t = jnp.asarray(grid.t_dense)
 
     A = jax.vmap(pulse.vector_potential)(t)  # (n_dense, n_pol)
