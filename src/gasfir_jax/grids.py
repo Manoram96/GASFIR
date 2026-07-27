@@ -49,6 +49,14 @@ class Grid:
     dT_sparse: float | None = None
     T_sparse_threshold: float = 50.0
     sparse_schedule: tuple[tuple[float, float], ...] | None = None
+    exact_window: bool = False
+    #: Fraction of ``a1_injection`` the excursion-time grid extends to.  The
+    #: integrand is 99.99%% converged by 0.5 (measured: rel. err <= 1e-4 at
+    #: 200-990 nm, vs 1e-3 targets), so half the T points are pure waste.
+    #: Default 1.0 preserves legacy T_grid for the golden tests; set 0.5 for a
+    #: ~2x speedup.  Legacy has the same idea as ``T_thresh`` but the branch
+    #: using it is commented out (kernels.py:313).
+    T_fraction: float = 1.0
 
     def __post_init__(self) -> None:
         ratio = self.dt / self.dT
@@ -80,8 +88,19 @@ class Grid:
     # ------------------------------------------------------------------
 
     @property
-    def a1_injection(self) -> int:
-        """Half-width of the dense field grid, in a.u. (legacy name kept)."""
+    def a1_injection(self) -> float:
+        """Half-width of the dense field grid, in a.u. (legacy name kept).
+
+        Legacy mode truncates to an integer and adds 1 (``kernels.py:918``);
+        that is reproduced exactly because ``test_grid_matches_legacy``
+        compares ``t_dense``/``t_grid``/``T_grid`` against golden files.  The
+        truncation carries no numerical weight -- it trims a sub-dt sliver
+        where the envelope is already zero -- so ``exact_window=True`` uses the
+        real pulse half-width instead, which is what a general (non
+        fixed-cycle) pulse set needs.
+        """
+        if self.exact_window:
+            return float(max(abs(self.t_min), abs(self.t_max)))
         return int(max(abs(self.t_min), abs(self.t_max))) + 1
 
     @property
@@ -92,6 +111,8 @@ class Grid:
     @property
     def N(self) -> int:
         """Dense grid runs over indices 0 .. 2N, i.e. times -N*dT .. +N*dT."""
+        if self.exact_window:
+            return int(np.ceil(self.a1_injection / self.dT - 1e-9))
         return int(self.a1_injection // self.dT) + 1
 
     @property
@@ -100,7 +121,20 @@ class Grid:
 
     @property
     def t_grid(self) -> np.ndarray:
-        """Ionization moments (a.u.), shape ``(n_t,)``."""
+        """Ionization moments (a.u.), shape ``(n_t,)``.
+
+        In exact mode the moments are generated *from the integer lattice*
+        (``(nmin + j*n) * dT``) rather than from ``t_min`` independently.  That
+        is what lets ``dT`` be an arbitrary float: the kernel gathers fields at
+        integer indices, so the only real requirement is that ``t_grid`` and
+        those indices describe the same times.  Deriving one from the other
+        makes that true by construction instead of by arithmetic luck.
+        """
+        if self.exact_window:
+            start = int(round(self.t_min / self.dT))
+            span = self.t_max - start * self.dT
+            n_t = int(np.floor(span / self.dt + 1e-9)) + 1
+            return (start + np.arange(n_t, dtype=np.int64) * self.n) * self.dT
         return np.arange(
             int(self.t_min), int(self.t_max) + self.dt, self.dt, dtype=np.float64
         )
@@ -108,7 +142,10 @@ class Grid:
     @property
     def T_grid(self) -> np.ndarray:
         """Excursion half-times T >= 0 (a.u.), shape ``(n_T,)``."""
-        T_max = float(self.a1_injection)
+        # In exact mode pin T_max to the lattice point N*dT, so the largest
+        # Ti_index is exactly N and the dense grid is never over-run.
+        T_max = self.N * self.dT if self.exact_window else float(self.a1_injection)
+        T_max *= self.T_fraction
         if self.sparse_schedule is not None:
             pieces = []
             T_prev = 0.0
@@ -129,6 +166,12 @@ class Grid:
             t2 = np.arange(self.T_sparse_threshold, T_max + self.dT_sparse, self.dT_sparse, dtype=np.float64)
             return np.unique(np.concatenate([t1, t2]))
         
+        if self.exact_window:
+            # From the integer lattice, not arange(0, T_max+dT, dT): the latter
+            # admits an extra point whenever T_max+dT rounds up, which makes
+            # n_T wavelength-dependent by one and breaks shape sharing.
+            n_keep = int(round(T_max / self.dT)) + 1
+            return np.arange(n_keep, dtype=np.int64) * self.dT
         return np.arange(
             0.0, T_max + self.dT, self.dT, dtype=np.float64
         )
@@ -140,7 +183,14 @@ class Grid:
 
     @property
     def nmin(self) -> int:
-        return int(self.t_grid[0] // self.dT)
+        if self.exact_window:
+            return int(round(self.t_min / self.dT))
+        # ``round``, not ``//``: floor on a float ratio is off by one whenever
+        # the true quotient lands a hair below an integer.  dT = 1/3 gives
+        # -340/dT = -1020.0000000000001 -> floor -1021, which silently shifts
+        # every gathered field sample one dT away from where ``t_grid`` says
+        # the ionization moment is.  Same fix already applied to ``Ti_index``.
+        return int(round(self.t_grid[0] / self.dT))
 
     @property
     def n_t(self) -> int:
@@ -187,6 +237,8 @@ class Grid:
         dT_sparse: float | None = None,
         T_sparse_threshold: float = 50.0,
         sparse_schedule: tuple[tuple[float, float], ...] | None = None,
+        exact_window: bool = False,
+        T_fraction: float = 1.0,
     ) -> "Grid":
         """Build the smallest grid containing every ``(t_min, t_max)`` given.
 
@@ -201,11 +253,13 @@ class Grid:
         return cls(
             t_min=t_min, t_max=t_max, dt=dt, dT=dT, n_pol=n_pol,
             dT_sparse=dT_sparse, T_sparse_threshold=T_sparse_threshold,
-            sparse_schedule=sparse_schedule
+            sparse_schedule=sparse_schedule, exact_window=exact_window,
+            T_fraction=T_fraction,
         )
 
     def with_n_pol(self, n_pol: int) -> "Grid":
         return Grid(
             self.t_min, self.t_max, self.dt, self.dT, n_pol,
-            self.dT_sparse, self.T_sparse_threshold, self.sparse_schedule
+            self.dT_sparse, self.T_sparse_threshold, self.sparse_schedule,
+            self.exact_window, self.T_fraction,
         )

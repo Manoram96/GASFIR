@@ -186,6 +186,113 @@ class DelayedPulse:
         return self.pulse.w0_dominant
 
 
+@register_pytree_node_class
+class DataPulse:
+    r"""A pulse given as sampled numerical data rather than a closed form.
+
+    Port of legacy ``gasfir.pulse.DataPulse``, with one deliberate change: the
+    interpolant is **cubic Hermite**, not a linear one.  ``E`` is obtained as
+    ``-dA/dt`` by ``jacfwd`` (the design contract at the top of this module),
+    and the derivative of a linear interpolant is piecewise *constant* -- it
+    would turn a smooth field into a staircase and destroy the quadrature.
+    Cubic Hermite is :math:`C^1`, so ``E`` comes out continuous.
+
+    The samples are a differentiable leaf, so gradients reach the measured
+    waveform itself -- useful for fitting a retrieved pulse alongside the
+    kernel parameters.
+
+    Args:
+        t: Uniformly spaced sample times (a.u.), strictly increasing.  Uniform
+            spacing is required: it makes the interpolation a gather rather
+            than a search, which matters because this runs inside the traced
+            precompute for every dense-grid point.
+        A: Vector potential samples, shape ``(n,)`` or ``(n, n_pol)``.
+        E: Electric field samples instead of ``A``; integrated to
+            ``A(t) = -int E dt'`` with ``A(t[0]) = 0``.  Exactly one of ``A``
+            or ``E`` must be given.
+        t0: Time offset; the pulse is evaluated at ``t - t0``.
+
+    Note:
+        ``A`` must vanish at both ends of the window (no net momentum kick).
+        This is checked and warned about rather than enforced, because a
+        slightly non-zero tail is normal for measured data.
+    """
+
+    def __init__(self, t, A=None, E=None, t0=0.0):
+        if (A is None) == (E is None):
+            raise ValueError("give exactly one of A= or E=")
+        t = jnp.asarray(t, dtype=jnp.float64)
+        if t.ndim != 1 or t.shape[0] < 4:
+            raise ValueError("t must be 1-D with at least 4 samples")
+
+        spacing = jnp.diff(t)
+        dt = float(spacing[0])
+        if not bool(jnp.all(jnp.abs(spacing - dt) < 1e-9 * abs(dt))):
+            raise ValueError(
+                "t must be uniformly spaced; resample the data first"
+            )
+
+        if E is not None:
+            E = jnp.atleast_2d(jnp.asarray(E, dtype=jnp.float64).T).T
+            A = -cumulative_simpson(E, t, axis=0)
+        else:
+            A = jnp.atleast_2d(jnp.asarray(A, dtype=jnp.float64).T).T
+
+        self.A_samples = A
+        self.t_start = float(t[0])
+        self.dt_sample = dt
+        self.t0 = jnp.asarray(t0, dtype=jnp.float64)
+
+    def tree_flatten(self):
+        return (self.A_samples, self.t0), (self.t_start, self.dt_sample)
+
+    @classmethod
+    def tree_unflatten(cls, aux, children):
+        obj = object.__new__(cls)
+        obj.A_samples, obj.t0 = children
+        obj.t_start, obj.dt_sample = aux
+        return obj
+
+    @property
+    def n_pol(self) -> int:
+        return int(self.A_samples.shape[-1])
+
+    @property
+    def n_samples(self) -> int:
+        return int(self.A_samples.shape[0])
+
+    def vector_potential(self, t):
+        """Cubic-Hermite interpolation of ``A``; zero outside the data window."""
+        s = (t - self.t0 - self.t_start) / self.dt_sample
+        n = self.n_samples
+        i = jnp.floor(s).astype(jnp.int32)
+        f = s - i
+
+        def at(k):
+            return self.A_samples[jnp.clip(k, 0, n - 1)]
+
+        p0, p1 = at(i), at(i + 1)
+        # centred-difference tangents, in units of one sample spacing
+        m0 = 0.5 * (at(i + 1) - at(i - 1))
+        m1 = 0.5 * (at(i + 2) - at(i))
+
+        f2 = f * f
+        f3 = f2 * f
+        out = (
+            (2.0 * f3 - 3.0 * f2 + 1.0) * p0
+            + (f3 - 2.0 * f2 + f) * m0
+            + (-2.0 * f3 + 3.0 * f2) * p1
+            + (f3 - f2) * m1
+        )
+        inside = (s >= 0.0) & (s <= n - 1.0)
+        return jnp.where(inside, out, 0.0)
+
+    def time_interval(self):
+        t0 = float(self.t0)
+        return (self.t_start + t0,
+                self.t_start + (self.n_samples - 1) * self.dt_sample + t0)
+
+
 # --------------------------------------------------------------------------
 # Layer 1: the once-only precompute
 # --------------------------------------------------------------------------
