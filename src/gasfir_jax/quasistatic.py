@@ -107,8 +107,8 @@ def static_moments(E, T, m_eff=1.0, alpha_pol=0.0) -> Moments:
     )
 
 
-def monochromatic_moments(E0, w, t, T, m_eff=1.0, alpha_pol=0.0) -> Moments:
-    r"""Moments for a monochromatic field :math:`E(t) = E_0\cos(\omega t)`.
+def monochromatic_moments(E0, w, t, T, m_eff=1.0, alpha_pol=0.0, cep=0.0) -> Moments:
+    r"""Moments for a monochromatic field :math:`E(t) = E_0\cos(\omega t + \varphi)`.
 
     Closed form throughout, so the saddle point can be solved at each
     ionization moment ``t`` without any grid.  With
@@ -131,30 +131,40 @@ def monochromatic_moments(E0, w, t, T, m_eff=1.0, alpha_pol=0.0) -> Moments:
     the kernel -- the non-adiabatic correction -- actually contributes.
 
     Args:
-        E0: Peak field amplitude (a.u.).
+        E0: **Peak** field amplitude (a.u.).
         w: Angular frequency (a.u.).
         t: Ionization moment (a.u.).
         T: Excursion half-time; may be complex.
         m_eff: Effective mass.
         alpha_pol: Stark polarisability.
+        cep: Carrier-envelope phase (rad).
+
+    Note:
+        The instantaneous field is :math:`E_0\cos(\theta)` with
+        :math:`\theta = \omega t + \varphi`, so the **crest is at**
+        :math:`\theta = 0`, i.e. :math:`t = -\varphi/\omega` -- *not* at
+        :math:`t = 0` unless :math:`\varphi = 0`.  Every quantity below is a
+        function of :math:`\theta`, so the phase cannot be silently assumed
+        away.  Both :math:`\xi_2` and :math:`\bar A` carry a factor
+        :math:`\sin\theta` and therefore vanish at the crest.
     """
-    wt, wT = w * t, w * T
+    theta, wT = w * t + cep, w * T
     A0 = E0 / w
 
     sinc_wT = _sinc(wT)  # sin(wT)/(wT), safe at wT = 0
     sinc_2wT = _sinc(2.0 * wT)
 
-    u = -2.0 * A0 * jnp.cos(wt) * jnp.sin(wT)
-    # Abar = -(E0/w^2) sin(wt) sin(wT)/T = -A0 sin(wt) sinc(wT)
-    Abar = -A0 * jnp.sin(wt) * sinc_wT
-    v = -2.0 * A0 * jnp.sin(wt) * (jnp.cos(wT) - sinc_wT)
+    u = -2.0 * A0 * jnp.cos(theta) * jnp.sin(wT)
+    # Abar = -(E0/w^2) sin(theta) sin(wT)/T = -A0 sin(theta) sinc(wT)
+    Abar = -A0 * jnp.sin(theta) * sinc_wT
+    v = -2.0 * A0 * jnp.sin(theta) * (jnp.cos(wT) - sinc_wT)
 
-    A2bar = A0**2 * (0.5 - 0.5 * jnp.cos(2.0 * wt) * sinc_2wT) / m_eff
-    dintE2 = E0**2 * (T + jnp.cos(2.0 * wt) * jnp.sin(2.0 * wT) / (2.0 * w))
+    A2bar = A0**2 * (0.5 - 0.5 * jnp.cos(2.0 * theta) * sinc_2wT) / m_eff
+    dintE2 = E0**2 * (T + jnp.cos(2.0 * theta) * jnp.sin(2.0 * wT) / (2.0 * w))
 
     return Moments(
-        Ep=E0 * jnp.cos(w * (t + T)),
-        Em=E0 * jnp.cos(w * (t - T)),
+        Ep=E0 * jnp.cos(theta + wT),
+        Em=E0 * jnp.cos(theta - wT),
         xi1=u * u / 4.0,
         xi2=v * v / 4.0,
         Abar2=Abar * Abar / m_eff,
@@ -223,7 +233,13 @@ def analytic_static_saddle(E, params: KernelParams, m_eff=1.0, alpha_pol=0.0):
     return 1j * (-a1a2m + jnp.sqrt(disc))
 
 
-def solve_saddle(phi: Callable, T0, n_newton: int = 8):
+def solve_saddle(
+    phi: Callable,
+    T0,
+    n_newton: int = 8,
+    trust: float = 0.5,
+    upper_half_plane: bool = True,
+):
     """Newton-solve ``phi'(T) = 0`` in the complex plane, by autodiff.
 
     ``phi`` must be holomorphic in ``T`` (the GASFIR phase is -- it is a
@@ -231,17 +247,57 @@ def solve_saddle(phi: Callable, T0, n_newton: int = 8):
     from ``jax.grad(..., holomorphic=True)``, so nothing is hand-derived and the
     routine keeps working if the kernel model changes.
 
-    A fixed iteration count keeps this ``jit``-able and differentiable; 8 steps
-    from the analytic guess is far more than needed (it converges in 2-3).
+    A fixed iteration count keeps this ``jit``-able and differentiable.
+
+    Two safeguards, both needed once the field is time-dependent:
+
+    * **Trust region.**  For a monochromatic field the phase is built from
+      ``sin``/``cos`` of ``omega*T``, so ``phi'(T) = 0`` has infinitely many
+      roots.  An undamped Newton step can overshoot into a neighbouring branch;
+      capping each step at ``trust * |T|`` keeps it near the seeded root.
+    * **Upper half plane.**  Tunnelling requires ``Im T_s > 0``; the mirror root
+      has the opposite sign of the exponent and yields an unbounded, unphysical
+      "rate".  Any step that would leave the upper half plane is retracted
+      instead.
+
+    Both are inactive once converged, so they do not perturb the answer or its
+    gradient.
+
+    Args:
+        phi: Holomorphic phase function of complex ``T``.
+        T0: Starting guess -- should be built from the *local* field.
+        n_newton: Fixed number of iterations.
+        trust: Maximum step as a fraction of ``|T|``.
+        upper_half_plane: Enforce ``Im T > 0``.
     """
     dphi = jax.grad(phi, holomorphic=True)
     d2phi = jax.grad(dphi, holomorphic=True)
 
     def step(T, _):
-        return T - dphi(T) / d2phi(T), None
+        delta = -dphi(T) / d2phi(T)
+        cap = trust * jnp.abs(T)
+        delta = delta * jnp.minimum(1.0, cap / (jnp.abs(delta) + 1e-300))
+        T_new = T + delta
+        if upper_half_plane:
+            T_new = jnp.real(T_new) + 1j * jnp.maximum(
+                jnp.imag(T_new), 0.5 * jnp.imag(T)
+            )
+        return T_new, None
 
     T_s, _ = jax.lax.scan(step, jnp.asarray(T0, dtype=jnp.complex128), None, n_newton)
     return T_s
+
+
+def saddle_residual(phi: Callable, T_s):
+    """``|phi'(T_s)|`` -- how well :func:`solve_saddle` actually converged.
+
+    **Always check this.**  The trust region and half-plane clamp in
+    :func:`solve_saddle` prevent divergence, but they can also stall the
+    iteration short of the root.  A stalled solve returns a finite, innocuous
+    looking ``T_s`` whose ``Re phi`` is far too small, which turns into a
+    spuriously *enormous* rate -- a much worse failure than an obvious NaN.
+    """
+    return jnp.abs(jax.grad(phi, holomorphic=True)(T_s))
 
 
 def saddle_point_rate(moments_fn: Callable, params: KernelParams, T0):

@@ -203,7 +203,7 @@ def kernel_matrices(fields, grid, params: KernelParams):
 
     # ---------------- phase ----------------
     phase = (
-        1j * (T * (2.0 * params.E_g + A2bar - Abar2) + 0.5 * E2bar)
+        1j * T * (2.0 * params.E_g + A2bar - Abar2 + 0.5 * E2bar)
         - a1 * (params.a2 * xi1 + params.a3 * xi2 * T / (T + 1j * a1))
         - 3j * jnp.pi / 4.0
     )

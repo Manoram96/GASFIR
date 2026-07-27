@@ -129,7 +129,49 @@ review; neither affects `n_pol = 1`:
 
 ---
 
-## 5. Not carried over
+## 5. OPEN: the Stark term's `T` scaling — three legacy sites disagree
+
+**Status: unresolved, currently breaking 15 golden tests.** All of them are the
+`with_alphaPol` cases; nothing else fails.
+
+Three places in legacy compute the Stark contribution differently:
+
+| site | `E2diff` | resulting phase term |
+|---|---|---|
+| `kernels.py:339` | `(EF2[tp]-EF2[tm]) / (2T)` | `α·Δ∫E² / (4T)` |
+| `kernels_circ.py:229` | `EF2[tp]-EF2[tm]` | `α·Δ∫E² / 2` |
+| `kernels.get_quasi_static_rate_for_field:634` | `2·field²·T_saddle` (= `Δ∫E²`) | `α·Δ∫E² / 2` |
+
+Two of the three agree. The scaling argument agrees with them: the term enters
+as `αPol·E2diff/2` with **no** explicit factor of `T`, while the neighbouring
+`DelA2bar` term is a *mean* that **is** multiplied by `T`. For the Stark phase
+to grow with excursion time — as it must — `E2diff` has to be the unnormalised
+difference. So `kernels.py:339` looks like the outlier.
+
+`kernel.py` in this port was edited to `1j*T*(... + 0.5*E2bar)`, which fixes the
+`T` scaling but lands on `α·Δ∫E²/4` — a factor 2 below the other two sites.
+With `E2bar = α·Δ∫E²/(2T)`, the coefficient that reproduces legacy's QS and
+`kernels_circ` is **1.0, not 0.5**:
+
+```python
+1j * T * (2.0*params.E_g + A2bar - Abar2 + E2bar)   # -> α·Δ∫E²/2
+```
+
+`quasistatic.py` already follows the QS/`kernels_circ` convention, so `kernel.py`
+and `quasistatic.py` currently disagree by a factor of 2 whenever `αPol ≠ 0`.
+
+**The choice is mutually exclusive:**
+
+* match the *golden data* (generated from legacy `kernels.py`) → revert the edit;
+* match legacy's QS + `kernels_circ` + the scaling argument → keep the edit,
+  change `0.5*E2bar` to `E2bar`, and regenerate the `with_alphaPol` goldens.
+
+Latent in legacy because `αPol = 0` in every stored parameter set, so no legacy
+test could have caught it.
+
+---
+
+## 6. Not carried over
 
 | Legacy | Status |
 |---|---|
