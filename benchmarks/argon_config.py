@@ -33,8 +33,12 @@ SEED = 42
 
 
 def results_path(name: str) -> Path:
-    """Per-N results filename, so runs at different sizes do not clobber."""
-    return Path(__file__).resolve().parent / f"results_{name}_n{N_POINTS}.json"
+    """Per-(N, grid) results filename, so runs do not clobber each other."""
+    tag = f"n{N_POINTS}"
+    if os.environ.get("GASFIR_BENCH_DTT"):
+        tag += f"_dT{DTT:g}"
+        tag += "_sparse" if SPARSE_SCHEDULE else "_uniform"
+    return Path(__file__).resolve().parent / f"results_{name}_{tag}.json"
 
 #: All 2-cycle pulses below 1000 nm.
 FILTER = "FWHM_OC == 2 and wavel < 1000"
@@ -60,7 +64,10 @@ DE_POPSIZE = 15
 # on exactly these for a 200-990 nm set, so pinning them here keeps the two
 # sides evaluating the same discretised model.  See HANDOFF.md
 DT = 2.0
-DTT = 0.0625
+#: Excursion-time step.  ``GASFIR_BENCH_DTT`` overrides it, and setting
+#: ``GASFIR_BENCH_SPARSE=0`` forces a uniform grid -- together these let a
+#: convergence study drive the same scripts without editing this file.
+DTT = float(os.environ.get("GASFIR_BENCH_DTT", "0.0625"))
 REFINE = 2
 DTT_SPARSE = None
 T_SPARSE_THRESHOLD = 50.0
@@ -75,7 +82,8 @@ SPARSE_SCHEDULE = (
     (160.0, 4.0),
     (320.0, 8.0),
 )
-REFINE = 2
+if os.environ.get("GASFIR_BENCH_SPARSE", "1") == "0":
+    SPARSE_SCHEDULE = None
 
 RELATIVE_SIGMA = 1e-2
 
