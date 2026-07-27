@@ -1,0 +1,61 @@
+"""GASFIR-JAX: differentiable strong-field ionization rates.
+
+A JAX rewrite of GASFIR (Agarwal, Scrinzi & Yakovlev, PRA 113, L021101, 2026)
+built for autodiff: exact Jacobians for fitting, gradient-based MCMC, and
+gradients with respect to the *laser pulse* as well as the kernel parameters.
+
+The layered design keeps recomputation minimal across an optimisation loop::
+
+    Layer 0  PulseSpec      pulse parameters (differentiable leaves)
+    Layer 1  PulseFields    dense-grid A, E, |A|, tensor integrals   <- computed ONCE
+    Layer 2  MediumTensors  m_eff / alpha contracted into the dense arrays  <- O(n_dense)
+    Layer 3  kernel         the (n_T x n_t) hot loop                 <- per evaluation
+
+Only Layer 3 (and the trivial Layer 2 contraction) reruns when kernel
+parameters change; Layer 1 is reused untouched.
+"""
+
+# x64 MUST be enabled before anything touches a device.  The kernel differences
+# large cumulative integrals divided by small T; float32 silently destroys it.
+import jax as _jax
+
+_jax.config.update("jax_enable_x64", True)
+
+del _jax
+
+from .grids import Grid  # noqa: E402
+from .kernel import KernelParams, gasfir_M  # noqa: E402
+from .observables import (  # noqa: E402
+    ionization_probability,
+    ionization_probability_batch,
+    ionization_rate,
+)
+from .pulses import (  # noqa: E402
+    CosNPulse,
+    PulseFields,
+    SumOfPulses,
+    create_pulse,
+    precompute_fields,
+)
+from .quadrature import cumulative_simpson, integrate_oscillating, simpson  # noqa: E402
+from .units import AtomicUnits  # noqa: E402
+
+__version__ = "0.0.1.dev0"
+
+__all__ = [
+    "AtomicUnits",
+    "CosNPulse",
+    "Grid",
+    "KernelParams",
+    "PulseFields",
+    "SumOfPulses",
+    "create_pulse",
+    "cumulative_simpson",
+    "gasfir_M",
+    "integrate_oscillating",
+    "ionization_probability",
+    "ionization_probability_batch",
+    "ionization_rate",
+    "precompute_fields",
+    "simpson",
+]

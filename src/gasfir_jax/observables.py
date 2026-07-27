@@ -1,0 +1,174 @@
+"""Observables: ionization rate and probability, and the batch driver.
+
+Two entry points, matching the two caching modes of PORTING_PLAN.md section 7.2:
+
+* **Mode A** -- pulse fixed, kernel parameters fitted (the usual retrieval
+  problem).  Call :func:`precompute_fields` once *outside* the differentiated
+  region and pass the result to :func:`ionization_probability`.  The dense-grid
+  fields are then a genuine value-cache: zero repeat cost across the whole run.
+* **Mode B** -- pulse parameters fitted too (pulse characterisation, TIPTOE
+  inversion).  Use :func:`probability_from_pulse`, which precomputes inside the
+  traced region so gradients reach the pulse parameters.
+
+Only the cheap Layer-2 contraction and the Layer-3 kernel rerun when kernel
+parameters change.
+"""
+
+from __future__ import annotations
+
+import functools
+
+import jax
+import jax.numpy as jnp
+
+from .grids import Grid
+from .kernel import KernelParams, kernel_matrices
+from .pulses import (
+    DEFAULT_REFINE,
+    contract_medium,
+    isotropic_tensors,
+    precompute_fields,
+)
+from .quadrature import integrate_oscillating, simpson
+
+
+@functools.partial(jax.jit, static_argnames=("grid",))
+def ionization_rate(fields, grid: Grid, params: KernelParams):
+    """Diabatic ionization rate on ``grid.t_grid``.
+
+    Args:
+        fields: :class:`~gasfir_jax.pulses.ContractedFields`.
+        grid: Static grid (hashable, so it can be a ``static_argname``).
+        params: Kernel parameters.
+
+    Returns:
+        Real array of shape ``(n_t,)``.
+    """
+    f0, phase0 = kernel_matrices(fields, grid, params)
+    T = jnp.asarray(grid.T_grid)
+    # factor 2: the kernel is symmetric in T, and we integrate only T >= 0
+    return 2.0 * jnp.real(integrate_oscillating(T, f0, phase0))
+
+
+@functools.partial(
+    jax.jit, static_argnames=("grid", "return_electron_density")
+)
+def ionization_probability(
+    fields,
+    grid: Grid,
+    params: KernelParams,
+    return_electron_density: bool = False,
+):
+    """Total ionization probability for one pulse.
+
+    Args:
+        fields: :class:`~gasfir_jax.pulses.ContractedFields`.
+        grid: Static grid.
+        params: Kernel parameters.
+        return_electron_density: Return the bare time-integral of the rate
+            instead of ``1 - exp(-integral)``.
+
+    Returns:
+        Scalar.
+    """
+    rate = ionization_rate(fields, grid, params)
+    integral = simpson(rate, jnp.asarray(grid.t_grid), axis=-1)
+    if return_electron_density:
+        return integral
+    return 1.0 - jnp.exp(-integral)
+
+
+def prepare(
+    pulse,
+    grid: Grid,
+    m_eff=1.0,
+    alpha_pol=0.0,
+    inv_mass=None,
+    alpha=None,
+    refine: int = DEFAULT_REFINE,
+):
+    """Run Layers 1 and 2 once for a single pulse.
+
+    Args:
+        pulse: Any pulse spec.
+        grid: Static grid.
+        m_eff: Isotropic effective mass (ignored if ``inv_mass`` is given).
+        alpha_pol: Isotropic Stark polarisability (ignored if ``alpha`` given).
+        inv_mass: Explicit ``(n_pol, n_pol)`` inverse-mass tensor.
+        alpha: Explicit ``(n_pol, n_pol)`` polarisability tensor.
+        refine: Quadrature refinement, see
+            :func:`~gasfir_jax.pulses.precompute_fields`.
+
+    Returns:
+        :class:`~gasfir_jax.pulses.ContractedFields`.
+    """
+    fields = precompute_fields(pulse, grid, refine=refine)
+    if inv_mass is None or alpha is None:
+        iso_m, iso_a = isotropic_tensors(grid.n_pol, m_eff, alpha_pol)
+        inv_mass = iso_m if inv_mass is None else inv_mass
+        alpha = iso_a if alpha is None else alpha
+    return contract_medium(fields, inv_mass, alpha)
+
+
+def probability_from_pulse(
+    pulse,
+    grid: Grid,
+    params: KernelParams,
+    m_eff=1.0,
+    alpha_pol=0.0,
+    return_electron_density: bool = False,
+):
+    """Mode B: probability straight from pulse parameters.
+
+    Everything -- including the field precompute -- happens inside the traced
+    region, so ``jax.grad`` reaches the pulse parameters (intensity, CEP, FWHM,
+    delay).  Costs roughly 2-3x Mode A per evaluation; use
+    :func:`ionization_probability` when the pulse is fixed.
+    """
+    fields = prepare(pulse, grid, m_eff=m_eff, alpha_pol=alpha_pol)
+    return ionization_probability(fields, grid, params, return_electron_density)
+
+
+def ionization_probability_batch(
+    fields_batch,
+    grid: Grid,
+    params: KernelParams,
+    return_electron_density: bool = False,
+):
+    """Probabilities for a stacked batch of pulses sharing one grid.
+
+    Args:
+        fields_batch: A :class:`~gasfir_jax.pulses.ContractedFields` whose
+            leaves carry a leading batch axis (build with
+            :func:`stack_fields`).
+        grid: Static grid, common to the batch.
+        params: Kernel parameters, shared across the batch.
+        return_electron_density: See :func:`ionization_probability`.
+
+    Returns:
+        Shape ``(n_pulses,)``.
+    """
+    fn = functools.partial(
+        ionization_probability,
+        grid=grid,
+        params=params,
+        return_electron_density=return_electron_density,
+    )
+    return jax.vmap(fn)(fields_batch)
+
+
+def stack_fields(fields_list):
+    """Stack per-pulse :class:`ContractedFields` along a new leading axis."""
+    return jax.tree.map(lambda *xs: jnp.stack(xs), *fields_list)
+
+
+def residuals(fields_batch, grid: Grid, params: KernelParams, target, sigma=5e-2):
+    """Normalised residual vector ``(model - target) / sigma``.
+
+    This is the function to hand to a least-squares solver.  Because
+    ``n_params`` is small and ``n_pulses`` is large, differentiate it with
+    ``jax.jacfwd`` -- forward mode costs ``n_params`` passes and, unlike
+    reverse mode, builds no tape over the ``(n_T, n_t)`` kernel.
+    """
+    model = ionization_probability_batch(fields_batch, grid, params)
+    return (model - target) / sigma

@@ -1,109 +1,123 @@
-"""Shared fixtures and physics constants for GASFIR tests.
+"""Shared fixtures.
 
-All standard test pulses are constructed from first principles using hydrogen
-(Ip = 0.5 a.u.) as the reference medium:
-
-  - Wavelength: 10-photon resonance  (ω = Ip/10, λ ≈ 911 nm)
-  - Intensities indexed by Keldysh parameter γ:
-      γ = 0.25  →  tunnel regime   (~1.4e15 W/cm²)
-      γ = 1.0   →  border regime   (~8.8e13 W/cm²)
-      γ = 4.0   →  multiphoton     (~5.5e12 W/cm²)
-  - Pulse duration: 6 optical cycles
+Pulse configurations are physics-indexed (Keldysh parameter, photon-resonance
+wavelength) rather than arbitrary -- carried over from the legacy suite, which
+got this right.
 """
+
+from __future__ import annotations
+
+from pathlib import Path
 
 import numpy as np
 import pytest
-from physics import (
-    IP_H_AU,
-    N_CYCLES,
-    WL_10PH_NM,
-    I_BORDER_Wcm2,
-    I_MULTI_Wcm2,
-    I_TUNNEL_Wcm2,
-)
 
-from gasfir import (
-    create_pulse,
-    get_diabatic_ionization_probability,
-    get_parameters,
-)
+from gasfir_jax.grids import Grid
+from gasfir_jax.kernel import KernelParams
+from gasfir_jax.observables import prepare
+from gasfir_jax.pulses import create_pulse
 
-# ---------------------------------------------------------------------------
-# JIT warm-up — compile Numba kernels once before any test runs
-# ---------------------------------------------------------------------------
-
-
-@pytest.fixture(scope="session", autouse=True)
-def warmup_numba_kernels():
-    """Trigger Numba JIT compilation once before the test suite starts.
-
-    The first call to the SFA/QS/diabatic kernel compiles all @njit functions,
-    which takes ~2 minutes on a cold cache.  Running a tiny pulse here (0.1
-    optical cycles) pays that cost once so every individual test is fast.
-    """
-    _laser = create_pulse(wavel=800, intens=1e14, cep=0, fwhmCyc=0.1)
-    _params = get_parameters("H_SFA")
-    _params["div_p"] = 1
-    _params["div_theta"] = 1
-    get_diabatic_ionization_probability(pulse=_laser, param_dict=_params)
+GOLDEN = Path(__file__).parent / "golden"
 
 
 # ---------------------------------------------------------------------------
-# Session-scoped fixtures
+# Golden reference data (see tests/golden/generate.py)
 # ---------------------------------------------------------------------------
 
+# label -> (wavelength_nm, intensity_Wcm2, cep, fwhm_cycles)
+GOLDEN_PULSES = {
+    "w800_i1e14_cep0_fw1": (800, 1e14, 0.0, 1.0),
+    "w800_i1e14_cep0_fw2": (800, 1e14, 0.0, 2.0),
+    "w800_i5e13_cepPi4_fw1": (800, 5e13, np.pi / 4, 1.0),
+    "w400_i1e14_cep0_fw2": (400, 1e14, 0.0, 2.0),
+    "w2000_i1e14_cep0_fw1": (2000, 1e14, 0.0, 1.0),
+}
+
+# name -> (kernel params, m_eff, alpha_pol)
+GOLDEN_PARAMS = {
+    "H_SFA": (
+        dict(a0=3.376633520215513, a1=3.5, a2=2.035789354025642, E_g=0.5,
+             a3=0.27574597131861167, a4=0.0),
+        1.0, 0.0,
+    ),
+    "H_diabatic": (
+        dict(a0=6.5145636716865285, a1=3.5, a2=3.412961064100051, E_g=0.5,
+             a3=3.1901975961759295, a4=-0.5),
+        1.0, 0.0,
+    ),
+    "custom_a4pos": (
+        dict(a0=1.0, a1=1.0, a2=1.0, E_g=0.5, a3=0.0, a4=1.0, a5=1.0, a6=1.0),
+        1.0, 0.0,
+    ),
+    # the only case exercising m_eff != 1
+    "SiO2_like": (
+        dict(a0=0.0194, a1=1.5, a2=0.8, E_g=0.347, a3=-5.68, a4=0.0),
+        0.235, 0.0,
+    ),
+    # the only case exercising alpha_pol != 0
+    "with_alphaPol": (
+        dict(a0=3.376633520215513, a1=3.5, a2=2.035789354025642, E_g=0.5,
+             a3=0.27574597131861167, a4=0.0),
+        1.0, 0.7,
+    ),
+}
+
+# Combinations where the T-integral is catastrophically ill-conditioned: a3 < 0
+# makes the real part of the phase *grow*, so |f0 exp(phase)| peaks ~14 orders
+# of magnitude above the final rate.  Double precision retains ~2 digits there,
+# and legacy returns an unphysical negative probability.  Both implementations
+# compute noise, so comparing them is meaningless.  Legacy's `T_thresh`
+# analytic-continuation guard was meant for exactly this and is commented out
+# (legacy kernels.py:313).
+ILL_CONDITIONED = {("w2000_i1e14_cep0_fw1", "SiO2_like")}
+
+
+def golden(name: str):
+    path = GOLDEN / f"{name}.npz"
+    if not path.exists():
+        pytest.skip(f"golden file {path} missing; run tests/golden/generate.py")
+    return np.load(path)
+
+
+def kernel_params(pdict) -> KernelParams:
+    return KernelParams(
+        **{k: v for k, v in pdict.items() if k in KernelParams._fields}
+    )
+
+
+def build_case(label: str, n_pol: int = 1):
+    """Return ``(pulse, grid)`` for a golden pulse label."""
+    wl, inten, cep, fw = GOLDEN_PULSES[label]
+    pulse = create_pulse(wl, inten, cep, fw, n_pol=n_pol)
+    t_min, t_max = pulse.time_interval()
+    grid = Grid(t_min=t_min, t_max=t_max, dt=2.0, dT=0.25, n_pol=n_pol)
+    return pulse, grid
+
 
 @pytest.fixture(scope="session")
-def standard_laser():
-    """Pulse at the γ=1 border: 10-photon wavelength, 6 optical cycles."""
-    return create_pulse(wavel=WL_10PH_NM, intens=I_BORDER_Wcm2, cep=0, fwhmCyc=N_CYCLES)
+def golden_fields():
+    return golden("fields")
 
 
 @pytest.fixture(scope="session")
-def standard_params():
-    """Minimal custom parameter dict for unit tests (not a fitted set)."""
-    return {
-        "E_g": IP_H_AU,
-        "αPol": 0.0,
-        "a1": 1.0,
-        "a2": 1.0,
-        "a3": 0.0,
-        "a0": 1.0,
-        "a5": 1.0,
-        "a6": 1.0,
-        "a4": 1.0,
-        "div_p": 2**-4,
-        "div_theta": 1,
-    }
+def golden_kernels():
+    return golden("kernel_matrices")
 
 
 @pytest.fixture(scope="session")
-def time_grid():
-    """Coarse time grid spanning the standard pulse."""
-    return np.linspace(-100, 100, 1000)
+def golden_rates():
+    return golden("rates")
 
 
 @pytest.fixture(scope="session")
-def multi_pulse_laser():
-    """Two pulses at the 10-photon wavelength in different regimes."""
-    laser_tunnel = create_pulse(WL_10PH_NM, I_TUNNEL_Wcm2, 0, N_CYCLES)
-    laser_multi = create_pulse(WL_10PH_NM, I_MULTI_Wcm2, np.pi / 2, N_CYCLES)
-    return [laser_tunnel, laser_multi]
+def golden_probabilities():
+    return golden("probabilities")
 
 
 @pytest.fixture(scope="session")
-def zero_laser():
-    """Zero-intensity pulse — edge case for ionization probability = 0."""
-    return create_pulse(WL_10PH_NM, 0, 0, N_CYCLES)
-
-
-@pytest.fixture(scope="session")
-def short_laser():
-    """Sub-cycle pulse — edge case for very short duration."""
-    return create_pulse(WL_10PH_NM, I_BORDER_Wcm2, 0, 0.1)
-
-
-@pytest.fixture(scope="session")
-def long_laser():
-    """Multi-cycle pulse at the γ=1 border (6 cycles)."""
-    return create_pulse(WL_10PH_NM, I_BORDER_Wcm2, 0, N_CYCLES)
+def small_case():
+    """A cheap 800 nm, 1-cycle pulse: ~0.35M kernel elements."""
+    pulse, grid = build_case("w800_i1e14_cep0_fw1")
+    fields = prepare(pulse, grid)
+    params = kernel_params(GOLDEN_PARAMS["H_SFA"][0])
+    return pulse, grid, fields, params
