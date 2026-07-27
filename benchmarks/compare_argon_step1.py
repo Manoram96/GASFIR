@@ -33,9 +33,17 @@ def first_time_below(trace, target):
 
 
 def main() -> None:
-    L = json.loads((HERE / "results_legacy.json").read_text())
-    J = json.loads((HERE / "results_jax.json").read_text())
+    import sys
+    sys.path.insert(0, str(HERE))
+    import argon_config as cfg
+
+    L = json.loads(cfg.results_path("legacy").read_text())
+    J = json.loads(cfg.results_path("jax").read_text())
     nd = L["n_data"]
+    assert L["n_points"] == J["n_points"], (
+        f"size mismatch: legacy {L['n_points']} vs jax {J['n_points']} -- "
+        "set GASFIR_BENCH_N identically for both runs"
+    )
 
     print(f"Argon step-1 global search  |  {L['n_points']} pulses  "
           f"[{L['filter']}]  seed {L['seed']}")
@@ -63,9 +71,10 @@ def main() -> None:
          L["trace_cma"]),
         ("jax CMA-ES", J["cma_n_eval"], J["t_cma_s"], J["chi2_best_cma"],
          J["trace_cma"]),
-        ("jax DE", J["de_n_eval"], J["t_de_s"], J["chi2_best_de"],
-         J["trace_de"]),
     ]
+    if "chi2_best_de" in J:
+        runs.append(("jax DE", J["de_n_eval"], J["t_de_s"], J["chi2_best_de"],
+                     J["trace_de"]))
     if "chi2_best_gn" in J:
         runs.append(("jax multistart GN", J["gn_n_eval"], J["t_gauss_newton_s"],
                      J["chi2_best_gn"], None))
@@ -74,7 +83,7 @@ def main() -> None:
               f"{c/nd:10.4g}")
 
     # ---- budget-matched: where was each optimiser at the *same* eval count ----
-    budget = min(L["cma_n_eval"], J["cma_n_eval"], J["de_n_eval"])
+    budget = min(n for _nm, n, _t, _c, tr in runs if tr is not None)
     print(f"\nBudget-matched at {budget} evaluations (red-chi2)")
     for name, _n, _t, _c, tr in runs:
         if tr is None:
@@ -92,7 +101,7 @@ def main() -> None:
         print(f"  {name:22s} {tt:7.1f}s" if tt != float("inf")
               else f"  {name:22s}   never")
 
-    wall = min(L["t_cma_s"], J["t_cma_s"], J["t_de_s"])
+    wall = min(t for _nm, _n, t, _c, tr in runs if tr is not None)
     print(f"\nBest red-chi2 within a common {wall:.0f}s wall clock")
     for name, _n, _t, _c, tr in runs:
         if tr is None:

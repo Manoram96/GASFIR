@@ -171,19 +171,20 @@ def gasfir_bilinear(Ep, Em, term0, u, v, T, params: KernelParams):
     swappable surface for a learned kernel); ``test_polarization`` asserts the
     two agree.
     """
-    dot = lambda a, b: jnp.sum(a * b, axis=-1)
+    dot = jnp.vecdot
 
     epem = dot(Ep, Em)
     epu, uem = dot(Ep, u), dot(u, Em)
     epv, vem = dot(Ep, v), dot(v, Em)
 
+    c = term0 * T
     out = (
         2.0 * term0 * epem
         - params.a6 * epu * uem
-        - params.a5 * (term0 * term0 * T * T) * epv * vem
+        - params.a5 * (c * c) * epv * vem
     )
     if u.shape[-1] > 1:  # helicity term; structurally zero in 1-D
-        out = out - 1j * _helicity_weight(params) * term0 * T * (
+        out = out - 1j * _helicity_weight(params) * c * (
             epu * vem - epv * uem
         )
     return out
@@ -226,13 +227,21 @@ def kernel_matrices(fields, grid, params: KernelParams):
         ``2 * Re integral f0 * exp(phase0) dT``.
     """
     fields = _apply_medium(fields, params)
-    tp_np, tm_np, valid_np = grid.indices()
-    tp = jnp.asarray(tp_np)
-    tm = jnp.asarray(tm_np)
-    valid = jnp.asarray(valid_np)
 
     T = jnp.asarray(grid.T_grid)[:, None]  # (n_T, 1)
-    is_zero = jnp.asarray(grid.Ti_index == 0)[:, None]  # (n_T, 1), static
+    is_zero = (T == 0.0)
+
+    # Generate grid indices dynamically inside JAX to avoid baking
+    # massive constant arrays into the XLA computational graph
+    Ti = jnp.arange(grid.n_T)[:, None]
+    tj = grid.N + grid.nmin + jnp.arange(grid.n_t)[None, :] * grid.n
+    tp_raw = tj + Ti
+    tm_raw = tj - Ti
+    hi = grid.n_dense - 1
+
+    valid = (tp_raw >= 0) & (tp_raw <= hi) & (tm_raw >= 0) & (tm_raw <= hi)
+    tp = jnp.clip(tp_raw, 0, hi)
+    tm = jnp.clip(tm_raw, 0, hi)
 
     a1 = params.a1
     # term0 = i/(T + i a1) = (a1 + iT)/(T^2 + a1^2) -- finite at T = 0, so no

@@ -19,13 +19,22 @@ drivers agree on a synthetic objective.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 CSV = ROOT / "Data/Unprocessed/Ar_SAE.csv"
 
-N_POINTS = 20
+#: Dataset size.  Override with ``GASFIR_BENCH_N`` so both environments pick up
+#: the same value from one place -- setting it on only one side would silently
+#: compare different problems.  1040 rows match ``FILTER``.
+N_POINTS = int(os.environ.get("GASFIR_BENCH_N", "20"))
 SEED = 42
+
+
+def results_path(name: str) -> Path:
+    """Per-N results filename, so runs at different sizes do not clobber."""
+    return Path(__file__).resolve().parent / f"results_{name}_n{N_POINTS}.json"
 
 #: All 2-cycle pulses below 1000 nm.
 FILTER = "FWHM_OC == 2 and wavel < 1000"

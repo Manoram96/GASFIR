@@ -107,6 +107,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--buckets", type=int, default=4)
     ap.add_argument("--chunk", type=int, default=4)
+    ap.add_argument("--skip-de", action="store_true")
     ap.add_argument("--skip-gn", action="store_true")
     args = ap.parse_args()
 
@@ -199,19 +200,21 @@ def main() -> None:
                trace_cma=[[int(e), float(t), float(c)] for e, t, c in trace_cma])
 
     # ---- step 1b: differential evolution, matched budget ----
-    print(f"\nDE (maxiter={cfg.DE_MAXITER}, popsize={cfg.DE_POPSIZE})")
-    t0 = time.perf_counter()
-    x_de, f_de, n_de, trace_de = cfg.run_de(objective)
-    t_de = time.perf_counter() - t0
-    print(f"DE wall clock: {t_de:.1f} s over {n_de} evaluations "
-          f"({t_de/max(n_de,1)*1e3:.0f} ms/eval)")
-    print(f"best chi2: {f_de:.6e}  (red {f_de/n_data:.4g})  at "
-          f"{dict(zip(cfg.VARY, np.round(x_de, 5)))}")
-    out.update(de_n_eval=n_de, t_de_s=t_de,
-               t_per_eval_de_s=t_de / max(n_de, 1),
-               chi2_best_de=f_de,
-               best_de={k: float(v) for k, v in zip(cfg.VARY, x_de)},
-               trace_de=[[int(e), float(t), float(c)] for e, t, c in trace_de])
+    if not args.skip_de:
+        print(f"\nDE (maxiter={cfg.DE_MAXITER}, popsize={cfg.DE_POPSIZE})")
+        t0 = time.perf_counter()
+        x_de, f_de, n_de, trace_de = cfg.run_de(objective)
+        t_de = time.perf_counter() - t0
+        print(f"DE wall clock: {t_de:.1f} s over {n_de} evaluations "
+              f"({t_de/max(n_de,1)*1e3:.0f} ms/eval)")
+        print(f"best chi2: {f_de:.6e}  (red {f_de/n_data:.4g})  at "
+              f"{dict(zip(cfg.VARY, np.round(x_de, 5)))}")
+        out.update(de_n_eval=n_de, t_de_s=t_de,
+                   t_per_eval_de_s=t_de / max(n_de, 1),
+                   chi2_best_de=f_de,
+                   best_de={k: float(v) for k, v in zip(cfg.VARY, x_de)},
+                   trace_de=[[int(e), float(t), float(c)]
+                             for e, t, c in trace_de])
 
     # ---- step 1c: JAX-native, multi-start Gauss-Newton, exact Jacobian ----
     if not args.skip_gn:
@@ -279,8 +282,9 @@ def main() -> None:
                    gn_n_eval=n_eval_gn[0], chi2_best_gn=best_c,
                    best_gn={k: float(v) for k, v in zip(cfg.VARY, best_x)})
 
-    (HERE / "results_jax.json").write_text(json.dumps(out, indent=2))
-    print(f"\nwrote {HERE/'results_jax.json'}")
+    out_path = cfg.results_path("jax")
+    out_path.write_text(json.dumps(out, indent=2))
+    print(f"\nwrote {out_path}")
 
 
 if __name__ == "__main__":

@@ -141,6 +141,7 @@ def main() -> None:
         "optimiser": "cma",
         "driver": "gasfir.retrieval.run_global_search",
         "n_points": int(len(sub)),
+        "n_requested": cfg.N_POINTS,
         "seed": cfg.SEED,
         "filter": cfg.FILTER,
         "n_residuals": int(len(r)),
@@ -162,8 +163,9 @@ def main() -> None:
         "fixed": cfg.FIXED,
         "start": cfg.START,
     }
-    (HERE / "results_legacy.json").write_text(json.dumps(out, indent=2))
-    print(f"\nwrote {HERE/'results_legacy.json'}")
+    out_path = cfg.results_path("legacy")
+    out_path.write_text(json.dumps(out, indent=2))
+    print(f"\nwrote {out_path}")
 
 
 if __name__ == "__main__":
