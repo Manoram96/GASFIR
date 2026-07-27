@@ -233,7 +233,7 @@ def kernel_matrices(fields, grid, params: KernelParams):
 
     # Generate grid indices dynamically inside JAX to avoid baking
     # massive constant arrays into the XLA computational graph
-    Ti = jnp.arange(grid.n_T)[:, None]
+    Ti = jnp.asarray(grid.Ti_index)[:, None]
     tj = grid.N + grid.nmin + jnp.arange(grid.n_t)[None, :] * grid.n
     tp_raw = tj + Ti
     tm_raw = tj - Ti

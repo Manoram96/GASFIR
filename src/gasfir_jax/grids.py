@@ -46,6 +46,9 @@ class Grid:
     dt: float = 2.0
     dT: float = 0.25
     n_pol: int = 1
+    dT_sparse: float | None = None
+    T_sparse_threshold: float = 50.0
+    sparse_schedule: tuple[tuple[float, float], ...] | None = None
 
     def __post_init__(self) -> None:
         ratio = self.dt / self.dT
@@ -58,6 +61,19 @@ class Grid:
             raise ValueError(f"n_pol must be 1, 2 or 3; got {self.n_pol}")
         if self.t_max <= self.t_min:
             raise ValueError(f"need t_max > t_min; got {self.t_min}, {self.t_max}")
+        if self.dT_sparse is not None:
+            ratio_sparse = self.dT_sparse / self.dT
+            if abs(ratio_sparse - round(ratio_sparse)) > 1e-8:
+                raise ValueError(
+                    f"dT_sparse must be an integer multiple of dT; got {self.dT_sparse} and {self.dT}"
+                )
+        if self.sparse_schedule is not None:
+            for _, dt_val in self.sparse_schedule:
+                ratio_sparse = dt_val / self.dT
+                if abs(ratio_sparse - round(ratio_sparse)) > 1e-8:
+                    raise ValueError(
+                        f"sparse_schedule step must be an integer multiple of dT; got {dt_val} and {self.dT}"
+                    )
 
     # ------------------------------------------------------------------
     # derived integers (all static)
@@ -92,8 +108,29 @@ class Grid:
     @property
     def T_grid(self) -> np.ndarray:
         """Excursion half-times T >= 0 (a.u.), shape ``(n_T,)``."""
+        T_max = float(self.a1_injection)
+        if self.sparse_schedule is not None:
+            pieces = []
+            T_prev = 0.0
+            dt_curr = self.dT
+            for T_thresh, dt_next in self.sparse_schedule:
+                if T_prev >= T_max:
+                    break
+                T_end = min(T_max, T_thresh)
+                pieces.append(np.arange(T_prev, T_end + dt_curr, dt_curr, dtype=np.float64))
+                T_prev = T_thresh
+                dt_curr = dt_next
+            if T_prev < T_max:
+                pieces.append(np.arange(T_prev, T_max + dt_curr, dt_curr, dtype=np.float64))
+            return np.unique(np.concatenate(pieces))
+
+        if self.dT_sparse is not None and self.T_sparse_threshold < T_max:
+            t1 = np.arange(0.0, self.T_sparse_threshold, self.dT, dtype=np.float64)
+            t2 = np.arange(self.T_sparse_threshold, T_max + self.dT_sparse, self.dT_sparse, dtype=np.float64)
+            return np.unique(np.concatenate([t1, t2]))
+        
         return np.arange(
-            0.0, self.a1_injection + self.dT, self.dT, dtype=np.float64
+            0.0, T_max + self.dT, self.dT, dtype=np.float64
         )
 
     @property
@@ -116,7 +153,7 @@ class Grid:
     @property
     def Ti_index(self) -> np.ndarray:
         """Integer excursion offsets, shape ``(n_T,)``."""
-        return (self.T_grid // self.dT).astype(np.int64)
+        return np.round(self.T_grid / self.dT).astype(np.int64)
 
     @property
     def tj_index(self) -> np.ndarray:
@@ -147,6 +184,9 @@ class Grid:
         dt: float = 2.0,
         dT: float = 0.25,
         n_pol: int = 1,
+        dT_sparse: float | None = None,
+        T_sparse_threshold: float = 50.0,
+        sparse_schedule: tuple[tuple[float, float], ...] | None = None,
     ) -> "Grid":
         """Build the smallest grid containing every ``(t_min, t_max)`` given.
 
@@ -158,7 +198,14 @@ class Grid:
             raise ValueError("need at least one (t_min, t_max) interval")
         t_min = min(float(a) for a, _ in intervals)
         t_max = max(float(b) for _, b in intervals)
-        return cls(t_min=t_min, t_max=t_max, dt=dt, dT=dT, n_pol=n_pol)
+        return cls(
+            t_min=t_min, t_max=t_max, dt=dt, dT=dT, n_pol=n_pol,
+            dT_sparse=dT_sparse, T_sparse_threshold=T_sparse_threshold,
+            sparse_schedule=sparse_schedule
+        )
 
     def with_n_pol(self, n_pol: int) -> "Grid":
-        return Grid(self.t_min, self.t_max, self.dt, self.dT, n_pol)
+        return Grid(
+            self.t_min, self.t_max, self.dt, self.dT, n_pol,
+            self.dT_sparse, self.T_sparse_threshold, self.sparse_schedule
+        )

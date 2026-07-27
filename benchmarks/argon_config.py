@@ -58,9 +58,23 @@ DE_POPSIZE = 15
 
 # Grid resolution.  Legacy's per-pulse sticky-min logic (kernels.py:910) settles
 # on exactly these for a 200-990 nm set, so pinning them here keeps the two
-# sides evaluating the same discretised model.  See HANDOFF.md trap 3.
+# sides evaluating the same discretised model.  See HANDOFF.md
 DT = 2.0
-DTT = 0.5
+DTT = 0.0625
+REFINE = 2
+DTT_SPARSE = None
+T_SPARSE_THRESHOLD = 50.0
+
+# 0.125/2 = 0.0625 till 5, then 0.125 till 10, 0.25 till 20, 0.5 till 40, and so on.
+SPARSE_SCHEDULE = (
+    (5.0, 0.125),
+    (10.0, 0.25),
+    (20.0, 0.5),
+    (40.0, 1.0),
+    (80.0, 2.0),
+    (160.0, 4.0),
+    (320.0, 8.0),
+)
 REFINE = 2
 
 RELATIVE_SIGMA = 1e-2

@@ -29,7 +29,9 @@ def main():
     
     # We will just put everything in one bucket for profiling a batch of 100
     print("Precomputing fields...")
-    ds = build_dataset(sub, dt=cfg.DT, dT=cfg.DTT, refine=cfg.REFINE, progress=True)
+    ds = build_dataset(sub, dt=cfg.DT, dT=cfg.DTT, refine=cfg.REFINE, progress=True,
+                       dT_sparse=cfg.DTT_SPARSE, T_sparse_threshold=cfg.T_SPARSE_THRESHOLD,
+                       sparse_schedule=getattr(cfg, "SPARSE_SCHEDULE", None))
     
     theta0 = [cfg.START[k] for k in cfg.VARY]
     params = make_params(theta0)
