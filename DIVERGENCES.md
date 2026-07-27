@@ -129,10 +129,27 @@ review; neither affects `n_pol = 1`:
 
 ---
 
-## 5. OPEN: the Stark term's `T` scaling — three legacy sites disagree
+## 5. RESOLVED: the Stark term's `T` scaling — three legacy sites disagreed
 
-**Status: unresolved, currently breaking 15 golden tests.** All of them are the
-`with_alphaPol` cases; nothing else fails.
+**Resolution:** this port follows legacy's quasi-static function and
+`kernels_circ.py` (which agree with each other), not `kernels.py:339`. The
+phase term is
+
+```python
+1j * T * (2.0*params.E_g + A2bar - Abar2 + E2bar)      # -> α·Δ∫E²/2
+```
+
+The 15 `with_alphaPol` golden comparisons are `xfail`-ed with that reason —
+they were generated from legacy `kernels.py`, whose convention is the one being
+rejected, so regenerating them would not help. Replacement coverage is
+`tests/test_stark_consistency.py`, which is a **stronger** test than the golden
+comparison it replaces: it runs at `alpha_pol ∈ {0, 0.7, −1.3}` and
+`m_eff ∈ {1, 0.235}` on a constant field whose integrals are known in closed
+form, and checks the grid kernel against `quasistatic.py`'s moments to 1e-12.
+It also asserts the Stark phase grows **linearly in `T`**, which is the property
+that settled the argument.
+
+The evidence below is what led there.
 
 Three places in legacy compute the Stark contribution differently:
 
@@ -157,14 +174,8 @@ With `E2bar = α·Δ∫E²/(2T)`, the coefficient that reproduces legacy's QS an
 1j * T * (2.0*params.E_g + A2bar - Abar2 + E2bar)   # -> α·Δ∫E²/2
 ```
 
-`quasistatic.py` already follows the QS/`kernels_circ` convention, so `kernel.py`
-and `quasistatic.py` currently disagree by a factor of 2 whenever `αPol ≠ 0`.
-
-**The choice is mutually exclusive:**
-
-* match the *golden data* (generated from legacy `kernels.py`) → revert the edit;
-* match legacy's QS + `kernels_circ` + the scaling argument → keep the edit,
-  change `0.5*E2bar` to `E2bar`, and regenerate the `with_alphaPol` goldens.
+Both modules now use `α·Δ∫E²/2` and agree to machine precision — verified
+directly at `αPol = 0.7` against a constant field with exact integrals.
 
 Latent in legacy because `αPol = 0` in every stored parameter set, so no legacy
 test could have caught it.

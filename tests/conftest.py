@@ -71,6 +71,14 @@ GOLDEN_PARAMS = {
 # (legacy kernels.py:313).
 ILL_CONDITIONED = {("w2000_i1e14_cep0_fw1", "SiO2_like")}
 
+# Parameter sets where this port deliberately differs from legacy, so the golden
+# data no longer applies.  `with_alphaPol`: legacy `kernels.py:339` divides the
+# Stark term by 2T, giving it the wrong scaling in T; this port follows legacy's
+# own quasi-static function and `kernels_circ.py`, which agree with each other
+# and with the scaling argument.  See DIVERGENCES.md section 5.  Replacement
+# coverage lives in tests/test_stark_consistency.py.
+DIVERGENT_PARAMS = {"with_alphaPol"}
+
 
 def golden(name: str):
     path = GOLDEN / f"{name}.npz"

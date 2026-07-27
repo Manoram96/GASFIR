@@ -15,6 +15,7 @@ import pytest
 from conftest import (
     GOLDEN_PARAMS,
     GOLDEN_PULSES,
+    DIVERGENT_PARAMS,
     ILL_CONDITIONED,
     build_case,
     kernel_params,
@@ -29,6 +30,15 @@ pytestmark = pytest.mark.golden
 PULSE_IDS = list(GOLDEN_PULSES)
 PARAM_IDS = list(GOLDEN_PARAMS)
 CASES = [(p, k) for p in PULSE_IDS for k in PARAM_IDS]
+
+
+def skip_if_divergent(pname):
+    """Golden data is stale for parameter sets we deliberately diverge on."""
+    if pname in DIVERGENT_PARAMS:
+        pytest.xfail(
+            f"{pname}: intentional divergence from legacy's Stark convention "
+            "(DIVERGENCES.md section 5); covered by test_stark_consistency.py"
+        )
 
 
 def relerr(got, want) -> float:
@@ -113,6 +123,7 @@ def test_quadrature_converges_at_fourth_order(label, golden_fields):
 
 @pytest.mark.parametrize("label,pname", CASES)
 def test_kernel_matrices(label, pname, golden_kernels):
+    skip_if_divergent(pname)
     pulse, grid = build_case(label)
     pdict, m_eff, alpha_pol = GOLDEN_PARAMS[pname]
     fields = prepare(pulse, grid, m_eff=m_eff, alpha_pol=alpha_pol)
@@ -156,6 +167,7 @@ def equivalence_tol(fields, grid, params, floor=1e-8) -> float:
 
 @pytest.mark.parametrize("label,pname", CASES)
 def test_ionization_rate(label, pname, golden_rates):
+    skip_if_divergent(pname)
     if (label, pname) in ILL_CONDITIONED:
         pytest.skip("ill-conditioned: ~14 orders of cancellation, both sides noise")
     pulse, grid = build_case(label)
@@ -170,6 +182,7 @@ def test_ionization_rate(label, pname, golden_rates):
 
 @pytest.mark.parametrize("label,pname", CASES)
 def test_ionization_probability(label, pname, golden_probabilities):
+    skip_if_divergent(pname)
     if (label, pname) in ILL_CONDITIONED:
         pytest.skip("ill-conditioned: ~14 orders of cancellation, both sides noise")
     pulse, grid = build_case(label)
