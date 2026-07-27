@@ -57,7 +57,7 @@ tex(
 the \emph{excursion half-time} $T$ --- the time the electron spends under the
 barrier, entering at $t-T$ and returning at $t+T$:""",
     r"\begin{equation}",
-    r"\boxed{\;r(t)\;=\;2\,\mathrm{Re}\!\int_0^{\infty}\!\! dT\;"
+    r"\boxed{\;r(t)\;=\;2\,\mathrm{Re}\!\int_0^{\infty}\!\! dT\; "
     r"f(t,T)\,e^{\phi(t,T)}\;}",
     r"\label{eq:rate}",
     r"\end{equation}",
@@ -76,7 +76,7 @@ the pre-exponential $f$. Writing $A$ for the vector potential and""",
     r"\;+\;\tfrac{\alpha_p}{2}\,\Delta\!\!\int\!\! E^2\Big]"
     r"\;-\;a_1\Big(a_2\xi_1+a_3\xi_2\tfrac{T}{T+ia_1}\Big)"
     r"\;-\;\tfrac{3i\pi}{4},\label{eq:phi}\\[4pt]",
-    r"f &\;=\; (i\pi)^{3/2}a_0\,\Theta^{\,3/2+a_4}\,E(t{+}T)\,E(t{-}T)\,"
+    r"f &\;=\; (i\pi)^{3/2}a_0\,\Theta^{\,3/2+a_4}\,E(t{+}T)\,E(t{-}T)\, "
     r"\Big(2\Theta-4a_6\xi_1-4a_5\xi_2\Theta^2T^2\Big),\label{eq:f0}",
     r"\end{align}",
     r"with $\Theta \equiv i/(T+ia_1)$.",
@@ -131,7 +131,7 @@ convenient to work in the phase""",
     r"\begin{equation}",
     r"\theta \;\equiv\; \omega t + \varphi,",
     r"\end{equation}",
-    r"""so the field maximum (the ``crest'') is at $\theta=0$. Note this is
+    r"""so the field maximum (the peak of the field) is at $\theta=0$. Note this is
 $t=-\varphi/\omega$, \emph{not} $t=0$: $E_0$ is always the peak amplitude, and
 the carrier-envelope phase decides where in time the peak falls.
 Then $A(t\pm T)=-A_0\sin(\theta\pm\omega T)$ and every moment is elementary.""",
@@ -160,9 +160,9 @@ Then $A(t\pm T)=-A_0\sin(\theta\pm\omega T)$ and every moment is elementary.""",
     r"\end{equation}",
     r"\paragraph{The mean square.} Using $\sin^2 x=\tfrac12(1-\cos 2x)$,",
     r"\begin{equation}",
-    r"\overline{A^2}\;=\;\frac{A_0^2}{2}\Big[1-\cos 2\theta\,"
-    r"\frac{\sin 2\omega T}{2\omega T}\Big],\qquad"
-    r"\Delta\!\!\int\!\! E^2 \;=\; E_0^2\Big[T+\cos2\theta\,"
+    r"\overline{A^2}\;=\;\frac{A_0^2}{2}\Big[1-\cos 2\theta\, "
+    r"\frac{\sin 2\omega T}{2\omega T}\Big],\qquad "
+    r"\Delta\!\!\int\!\! E^2 \;=\; E_0^2\Big[T+\cos2\theta\, "
     r"\frac{\sin2\omega T}{2\omega}\Big].",
     r"\label{eq:A2bar}",
     r"\end{equation}",
@@ -171,7 +171,7 @@ SymPy integration (see the verification table at the end).""",
 )
 
 # ===========================================================================
-print("[3] specialising to the crest")
+print("[3] specialising to the peak field")
 
 u_c = sp.simplify(u_hand.subs(theta, 0))
 v_c = sp.simplify(v_hand.subs(theta, 0))
@@ -179,34 +179,34 @@ Abar_c = sp.simplify(Abar_hand.subs(theta, 0))
 A2bar_c = sp.simplify(A2bar_hand.subs(theta, 0))
 xi1_c = sp.simplify(u_c**2 / 4)
 
-verify("at crest: Abar = 0", Abar_c, sp.Integer(0))
-verify("at crest: v = 0", v_c, sp.Integer(0))
-verify("at crest: xi1 = A0^2 sin^2(wT)", xi1_c, A0**2 * sp.sin(w * T) ** 2)
+verify("at peak: Abar = 0", Abar_c, sp.Integer(0))
+verify("at peak: v = 0", v_c, sp.Integer(0))
+verify("at peak: xi1 = A0^2 sin^2(wT)", xi1_c, A0**2 * sp.sin(w * T) ** 2)
 
 tex(
-    r"\section{Specialising to the field crest}",
+    r"\section{Specialising to the field peak field}",
     r"""Keldysh's exponent describes the cycle-averaged rate, which is dominated
 by the field maxima. So set $\theta=0$. Both $\bar A$ and $v$ carry an explicit
 factor $\sin\theta$ and therefore \emph{vanish identically}:""",
     r"\begin{equation}",
-    r"\bar A\big|_{\theta=0}=0,\qquad v\big|_{\theta=0}=0,\qquad"
+    r"\bar A\big|_{\theta=0}=0,\qquad v\big|_{\theta=0}=0,\qquad "
     r"\xi_2\big|_{\theta=0}=0,\qquad \xi_1\big|_{\theta=0}=A_0^2\sin^2\omega T.",
     r"\end{equation}",
     r"""\textbf{Consequence: $a_3$ drops out.} It multiplies only $\xi_2$, so it
 cannot appear anywhere in the Keldysh-comparable exponent. It acts only away
-from the crest, and so influences the cycle-\emph{averaged} rate without ever
+from the peak field, and so influences the cycle-\emph{averaged} rate without ever
 appearing in $f(\gamma)$. We also set $\alpha_p=0$ for now (the Stark term is
 restored in \S\ref{sec:stark}).""",
 )
 
 # ===========================================================================
-print("[4] the phase at the crest")
+print("[4] the phase at the peak field")
 
 phi_c = sp.I * (T * (2 * Ip + A2bar_c)) - a1 * a2 * xi1_c
 phi_hand = sp.I * (
     2 * Ip * T + A0**2 / 2 * (T - sp.sin(2 * w * T) / (2 * w))
 ) - a1 * a2 * A0**2 * sp.sin(w * T) ** 2
-verify("phi at crest", phi_c, phi_hand)
+verify("phi at peak", phi_c, phi_hand)
 
 dphi = sp.simplify(sp.diff(phi_hand, T))
 dphi_hand = sp.I * (2 * Ip + A0**2 * sp.sin(w * T) ** 2) - a1 * a2 * w * A0**2 * sp.sin(
@@ -215,14 +215,14 @@ dphi_hand = sp.I * (2 * Ip + A0**2 * sp.sin(w * T) ** 2) - a1 * a2 * w * A0**2 *
 verify("dphi/dT", dphi, dphi_hand)
 
 tex(
-    r"\section{The phase at the crest}",
+    r"\section{The phase at the peak field}",
     r"Substituting into Eq.~\eqref{eq:phi} and using "
     r"$T\cdot\overline{A^2}=\tfrac{A_0^2}{2}\big(T-\tfrac{\sin2\omega T}{2\omega}\big)$:",
     r"\begin{equation}",
     r"\boxed{\;\phi(T)\;=\;i\Big[2I_pT+\frac{A_0^2}{2}"
     r"\Big(T-\frac{\sin 2\omega T}{2\omega}\Big)\Big]"
     r"\;-\;a_1a_2A_0^2\sin^2\omega T\;}",
-    r"\label{eq:phicrest}",
+    r"\label{eq:phipeak field}",
     r"\end{equation}",
     r"""(the constant $-3i\pi/4$ is dropped: it is purely imaginary and does not
 affect $\mathrm{Re}\,\phi$). Differentiating, and using
@@ -252,7 +252,7 @@ saddle_from_bracket = sp.simplify(
     saddle_from_bracket.subs(2 * Ip / A0**2, gamma**2)
 )
 verify(
-    "saddle condition",
+    "saddle-point condition",
     sp.simplify(saddle_from_bracket.subs(Ip, gamma**2 * A0**2 / 2)),
     saddle_hand,
     rewrite=sp.exp,
@@ -287,16 +287,16 @@ parameter squared, since $A_0=E_0/\omega$:""",
     r"""The remaining group $a_1a_2\omega$ is also dimensionless ($a_1$ is a
 time). Naming the two,""",
     r"\begin{equation}",
-    r"\gamma\;=\;\frac{\omega\sqrt{2I_p}}{E_0},\qquad"
+    r"\gamma\;=\;\frac{\omega\sqrt{2I_p}}{E_0},\qquad "
     r"\boxed{\;\beta\;\equiv\;a_1a_2\,\omega\;},\qquad s\;\equiv\;\omega\tau,",
     r"\end{equation}",
-    r"the saddle condition takes its final form",
+    r"the saddle-point condition takes its final form",
     r"\begin{equation}",
     r"\boxed{\;\sinh^2 s\;+\;\beta\,\sinh 2s\;=\;\gamma^2\;}",
     r"\label{eq:saddle}",
     r"\end{equation}",
-    r"""\textbf{This is the central structural result.} Keldysh's saddle
-condition is $\sinh s=\gamma$; GASFIR's differs by exactly one extra term,
+    r"""\textbf{This is the central structural result.} Keldysh's
+saddle-point condition is $\sinh s=\gamma$; GASFIR's differs by exactly one extra term,
 controlled by the single dimensionless combination $\beta=a_1a_2\omega$. At
 $\beta=0$ we recover $s=\operatorname{arcsinh}\gamma$ exactly.""",
 )
@@ -327,7 +327,7 @@ verify(
 
 tex(
     r"\section{The exponent}",
-    r"Substituting $T=i\tau$ into Eq.~\eqref{eq:phicrest}, with "
+    r"Substituting $T=i\tau$ into Eq.~\eqref{eq:phipeak field}, with "
     r"$\sin(2i\omega\tau)=i\sinh2\omega\tau$ and $\sin^2(i\omega\tau)=-\sinh^2\omega\tau$:",
     r"\begin{equation}",
     r"\phi(i\tau)\;=\;-\Big[2I_p\tau+\frac{A_0^2}{2}\Big(\tau-"
@@ -368,9 +368,9 @@ verify("f(gamma, 0) == f_Keldysh", f0, f_keldysh)
 
 tex(
     r"\section{Setting $\beta=0$: Keldysh, exactly}",
-    r"At $\beta=0$ the saddle is $s=\operatorname{arcsinh}\gamma$, so",
+    r"At $\beta=0$ the saddle point is $s=\operatorname{arcsinh}\gamma$, so",
     r"\begin{equation}",
-    r"\sinh s=\gamma,\qquad \cosh s=\sqrt{1+\gamma^2},\qquad"
+    r"\sinh s=\gamma,\qquad \cosh s=\sqrt{1+\gamma^2},\qquad "
     r"\sinh 2s = 2\sinh s\cosh s = 2\gamma\sqrt{1+\gamma^2}.",
     r"\end{equation}",
     r"Substituting into Eq.~\eqref{eq:f} with $\beta=0$:",
@@ -383,7 +383,7 @@ tex(
     r"\end{align}",
     r"""which is \textbf{precisely Keldysh's exponent function} $f_K(\gamma)$.
 Not approximately: SymPy confirms the difference is identically zero. GASFIR
-therefore \emph{contains} Keldysh, and every deviation from it at the crest is
+therefore \emph{contains} Keldysh, and every deviation from it at the peak field is
 attributable to the single parameter $\beta$.""",
 )
 
@@ -469,71 +469,231 @@ distinguish it from $a_0$.""",
 # ===========================================================================
 print("[10] Tong-Lin, and the Coulomb slot")
 
+# ---- second derivative, for the Gaussian width -------------------------
+d2phi = sp.simplify(sp.diff(phi_hand, T, 2))
+d2_at = sp.simplify(sp.expand_trig(d2phi.subs(T, sp.I * tau)).rewrite(sp.exp))
+d2_at = sp.simplify(d2_at.rewrite(sp.sinh).subs(w * tau, s)).subs(a1 * a2, beta / w)
+d2_hand = -(A0**2) * w * (sp.sinh(2 * s) + 2 * beta * sp.cosh(2 * s))
+verify("phi''(T_s) = -A0^2 w [sinh2s + 2 beta cosh2s]", d2_at, d2_hand, rewrite=sp.exp)
+
+phase_const = sp.simplify(
+    sp.expand((sp.I * sp.pi) ** sp.Rational(3, 2) * sp.exp(-3 * sp.I * sp.pi / 4))
+)
+verify("(i pi)^{3/2} e^{-3i pi/4} = pi^{3/2}",
+       sp.nsimplify(sp.expand_complex(phase_const)), sp.pi ** sp.Rational(3, 2))
+
 tex(
-    r"\section{Comparison with Tong--Lin}",
-    r"""Tong and Lin multiply ADK by an empirical factor
-$\exp\!\big[-\alpha F/(\kappa^3 I_p)\big]$. With $I_p=\kappa^2/2$ this is an
-exponent correction $-2\alpha E_0/\kappa^5$. Equating to the $O(\beta^2)$ term
-just derived,""",
+    r"\section{The full derived GASFIR rate}\label{sec:full}",
+    r"""So far only the exponent. To compare with published rate formulae we need
+the pre-exponential too. The saddle-point evaluation of Eq.~\eqref{eq:rate} is""",
     r"\begin{equation}",
-    r"\kappa\,a_1^2a_2^2 \;=\; \frac{2\alpha}{\kappa^5}"
-    r"\qquad\Longrightarrow\qquad"
-    r"\boxed{\;\alpha_{\mathrm{eff}}=\tfrac12\,a_1^2a_2^2\,\kappa^6\;}",
+    r"r \;\simeq\; \mathrm{Re}\left[\,f(T_s)\,e^{\phi(T_s)}"
+    r"\sqrt{\frac{2\pi}{-\phi''(T_s)}}\,\right],",
+    r"\label{eq:spa}",
     r"\end{equation}",
-    r"""So GASFIR reproduces the \emph{form} of Tong--Lin automatically, without
-it having been put in. The \emph{magnitude} does not match the fitted
-Tong--Lin constants, and should not be expected to: Eq.~\eqref{eq:pert} is an
-expansion in $\beta$, and for fitted atomic parameters $\beta\approx0.4$--$0.7$
-at 800\,nm, comparable to $\gamma$ itself over the usual experimental range.
-GASFIR is not operating as a small perturbation of Keldysh there. The
-correspondence is structural, not quantitative.""",
-    r"\section{Where a Coulomb tail would go}\label{sec:coulomb}",
-    r"""Neither Keldysh nor GASFIR contains the long-range Coulomb interaction;
-ADK adds it as a pre-exponential factor. Return to Eq.~\eqref{eq:f0} and
-evaluate it at the crest. There $T_s=is/\omega$, so""",
+    r"""where the Gaussian factor already covers the full line: the kernel is even
+in $T$, so $2\,\mathrm{Re}\!\int_0^\infty=\int_{-\infty}^{\infty}$ and no extra
+factor of two appears. Differentiating Eq.~\eqref{eq:dphi} once more and
+rotating,""",
     r"\begin{equation}",
-    r"\Theta=\frac{i}{T+ia_1}\bigg|_{T=i\tau}=\frac{1}{\tau+a_1}"
-    r"\qquad\text{is \emph{real}},",
+    r"\phi''(T_s)\;=\;-A_0^2\,\omega\big[\sinh 2s+2\beta\cosh 2s\big]\;<\;0,",
     r"\end{equation}",
-    r"""and $E(t{\pm}T)=E_0\cosh s$ while $A_0^2\sinh^2 s=2I_p$ is
-field-independent at the saddle. In the tunnelling limit $s\to\gamma$ and
-$\tau\to\kappa/E_0$, so for $\tau\gg a_1$""",
+    r"""which is real and negative, so the Gaussian is well defined --- a check
+that we are on the right branch.
+
+At the peak of the field every ingredient of Eq.~\eqref{eq:f0} is real:
+$\Theta_s=1/(\tau+a_1)$ with $\tau=s/\omega$; $E(t\pm T)=E_0\cosh s$; and
+$\xi_1=-A_0^2\sinh^2 s$, $\xi_2=0$. The one complex factor is $(i\pi)^{3/2}$,
+and it is cancelled exactly by the constant $-3i\pi/4$ we dropped earlier:""",
     r"\begin{equation}",
-    r"f \;\sim\; \underbrace{E_0^2}_{E(t+T)E(t-T)}\;\times\;"
-    r"\underbrace{\Big(\frac{E_0}{\kappa}\Big)^{3/2+a_4}}_{\Theta^{3/2+a_4}}"
-    r"\;\propto\;E_0^{\,7/2+a_4}.",
+    r"(i\pi)^{3/2}\,e^{-3i\pi/4}\;=\;\pi^{3/2}.",
     r"\end{equation}",
-    r"ADK's Coulomb factor is $\big(2\kappa^3/F\big)^{2n^*-|m|-1}$ with "
-    r"$n^*=Z/\kappa$, i.e.\ $\propto E_0^{-(2n^*-|m|-1)}$. Matching powers,",
+    r"""\emph{That is what the $-3i\pi/4$ in Eq.~\eqref{eq:phi} is for.} Collecting
+everything, the GASFIR rate at the peak of a monochromatic field is""",
     r"\begin{equation}",
-    r"\tfrac72+a_4=-(2n^*-|m|-1)\qquad\Longrightarrow\qquad"
-    r"\boxed{\;a_4^{\mathrm{ADK}}=|m|-2n^*-\tfrac52\;}",
+    r"\boxed{\begin{aligned}",
+    r"r_{\mathrm{GASFIR}}(E_0) &= \pi^{3/2}a_0\;\Theta_s^{\,3/2+a_4}\; "
+    r"E_0^2\cosh^2\! s\;\Big(2\Theta_s+4a_6A_0^2\sinh^2\! s\Big)\\[2pt]",
+    r"&\quad\times\sqrt{\frac{2\pi}"
+    r"{A_0^2\,\omega\big[\sinh 2s+2\beta\cosh 2s\big]}}"
+    r"\;\times\;\exp\!\Big[-\frac{2I_p}{\omega}f(\gamma,\beta)\Big]",
+    r"\end{aligned}}",
+    r"\label{eq:gasfir-full}",
     r"\end{equation}",
-    r"""Two conclusions. First, fitted $a_4$ values (typically $0$ or $-1/2$)
-are nowhere near the ADK-matching values ($\approx-4$, tabulated below): this
-is the quantitative statement that \textbf{GASFIR carries no Coulomb tail}.
-Second, PPT generalise ADK's factor to
-$\big(2\kappa^3/(F\sqrt{1+\gamma^2})\big)^{2n^*}$ --- the same power of the
-field, but with $F\to F\sqrt{1+\gamma^2}$. GASFIR's $\Theta^{3/2+a_4}$ carries
-no $\sqrt{1+\gamma^2}$, so \emph{no} choice of $a_4$ can reproduce PPT at
-finite $\gamma$, even though one can be chosen to match ADK as
-$\gamma\to0$. That is a concrete and testable difference.""",
-    r"\section{The Stark term}\label{sec:stark}",
-    r"""Restoring $\alpha_p$ adds $i\tfrac{\alpha_p}{2}\Delta\!\int\!E^2$ to
-Eq.~\eqref{eq:phi}. At the crest, from Eq.~\eqref{eq:A2bar},
-$\Delta\!\int\!E^2=E_0^2\big[T+\tfrac{\sin2\omega T}{2\omega}\big]$, which at
-$T=i\tau$ contributes $-\tfrac{\alpha_p}{2}E_0^2\big[\tau+\tfrac{\sinh
-2s}{2\omega}\big]$ to $\mathrm{Re}\,\phi$. It therefore enters $f$ additively
-and does not change the saddle structure derived above; in the static limit it
-merely shifts $\gamma^2\to\gamma^2+\alpha_p\omega^2/\!\ldots$, which is why the
-static saddle of \texttt{quasistatic.py} carries an $+\alpha$ under its square
-root.""",
+    r"with $\Theta_s=\big(s/\omega+a_1\big)^{-1}$, $A_0=E_0/\omega$, and $s$ the "
+    r"root of Eq.~\eqref{eq:saddle}.",
+)
+
+# ===========================================================================
+print("[10b] literature formulae")
+
+tex(
+    r"\section{The published rate formulae}\label{sec:lit}",
+    r"""A comparison is only meaningful once both sides are written out in full.
+This section states each published rate as it is normally given (and, where
+relevant, exactly as implemented in \texttt{quasistatic.py}); the next section
+does the comparing. Throughout $\kappa=\sqrt{2I_p}$, $n^*=Z/\kappa$, $F$ is the
+instantaneous field, and $\gamma=\omega\kappa/E_0$.""",
+    r"\subsection{Keldysh}",
+    r"""Keldysh's cycle-averaged rate for a monochromatic field and a short-range
+potential has the structure""",
+    r"\begin{equation}",
+    r"W_{\mathrm{K}}(E_0)\;=\;A_{\mathrm{K}}(\gamma)\; "
+    r"\exp\!\Big[-\frac{2I_p}{\omega}f_K(\gamma)\Big],\qquad "
+    r"f_K(\gamma)=\Big(1+\frac{1}{2\gamma^2}\Big)\operatorname{arcsinh}\gamma"
+    r"-\frac{\sqrt{1+\gamma^2}}{2\gamma}.",
+    r"\label{eq:keldysh}",
+    r"\end{equation}",
+    r"""The exponent is unambiguous and agreed across the literature. The
+prefactor $A_{\mathrm{K}}$ is \emph{not}: different treatments of the
+above-threshold sum, the momentum integral and the cycle average differ by
+factors of order unity and by powers of $\gamma$. We therefore compare
+exponents \emph{exactly} and prefactors only by their field scaling, and say so
+rather than pretending otherwise.""",
+    r"\subsection{ADK}",
+    r"""ADK is the static-field (tunnelling) limit with the long-range Coulomb
+interaction restored as a pre-exponential factor. In the asymptotic form
+implemented in \texttt{quasistatic.adk\_rate},""",
+    r"\begin{equation}",
+    r"W_{\mathrm{ADK}}(F)\;=\;|C_{n^*}|^2\,f_{\ell m}\,I_p\, "
+    r"\left(\frac{2\kappa^3}{F}\right)^{2n^*-|m|-1}"
+    r"\exp\!\left[-\frac{2\kappa^3}{3F}\right],",
+    r"\label{eq:adk}",
+    r"\end{equation}",
+    r"\begin{equation}",
+    r"|C_{n^*}|^2=\frac{1}{2\pi n^*}\Big(\frac{2e}{n^*}\Big)^{2n^*},\qquad "
+    r"f_{\ell m}=\frac{(2\ell+1)(\ell+|m|)!}{2^{|m|}\,|m|!\,(\ell-|m|)!}.",
+    r"\end{equation}",
+    r"""The exponential is exactly the $\gamma\to0$ limit found in \S8. The
+Coulomb content is entirely in the algebraic factor
+$(2\kappa^3/F)^{2n^*-|m|-1}$, which \emph{grows} as the field falls.""",
+    r"\subsection{PPT}",
+    r"""PPT extend ADK to arbitrary $\gamma$. They keep Keldysh's exponent and
+generalise ADK's Coulomb factor by replacing $F\to F\sqrt{1+\gamma^2}$:""",
+    r"\begin{equation}",
+    r"W_{\mathrm{PPT}}(E_0)\;\propto\; "
+    r"\left(\frac{2\kappa^3}{E_0\sqrt{1+\gamma^2}}\right)^{2n^*}"
+    r"A_{\mathrm{PPT}}(\omega,\gamma)\, "
+    r"\exp\!\Big[-\frac{2I_p}{\omega}f_K(\gamma)\Big].",
+    r"\label{eq:ppt}",
+    r"\end{equation}",
+    r"""The $\sqrt{1+\gamma^2}$ is the whole point: it is what makes the Coulomb
+correction non-adiabatic, and it reduces to ADK as $\gamma\to0$.""",
+    r"\subsection{Tong--Lin}",
+    r"""Tong and Lin correct ADK empirically for the breakdown of the asymptotic
+wavefunction at high field, with a single fitted constant $\alpha$ per
+species. As implemented in \texttt{quasistatic.tong\_lin\_rate},""",
+    r"\begin{equation}",
+    r"W_{\mathrm{TL}}(F)\;=\;W_{\mathrm{ADK}}(F)\; "
+    r"\exp\!\left[-\alpha\,\frac{Z^2}{I_p}\,\frac{F}{\kappa^3}\right],",
+    r"\label{eq:tl}",
+    r"\end{equation}",
+    r"""i.e.\ a correction to the \emph{exponent} that is linear in the field.
+Tabulated values are $\alpha=6$ (H), $7$ (He), $9$ (Ar), $9$ (Ne).""",
+)
+
+# ===========================================================================
+print("[10c] the comparisons")
+
+tex(
+    r"\section{Comparison}\label{sec:compare}",
+    r"""With Eq.~\eqref{eq:gasfir-full} and
+Eqs.~\eqref{eq:keldysh}--\eqref{eq:tl} both on the table, the comparisons can
+be stated precisely.""",
+    r"\subsection{Against Keldysh: the exponents are identical}",
+    r"""Comparing the exponential of Eq.~\eqref{eq:gasfir-full} with
+Eq.~\eqref{eq:keldysh}: both are $\exp[-\tfrac{2I_p}{\omega}f]$, and \S7 showed
+$f(\gamma,0)=f_K(\gamma)$ \emph{identically}. So GASFIR reproduces Keldysh's
+exponent exactly in the limit $\beta=a_1a_2\omega\to0$, and departs from it in
+a way controlled by that single parameter. This is an equality of exponents,
+not of rates: the prefactors are not compared, for the reason given in
+\S\ref{sec:lit}.""",
+    r"\subsection{Against ADK: the exponent matches, the prefactor cannot}",
+    r"""\paragraph{Exponent.} Setting $\gamma\to0$ in $f_K$ gives
+$-2\kappa^3/3E_0$, which is exactly the exponential of Eq.~\eqref{eq:adk}. The
+tunnelling exponents agree.""",
+    r"""\paragraph{Prefactor.} Here the comparison fails, and not in the way one
+might guess. ADK's Coulomb factor is a fixed power of the field,
+$F^{-(2n^*-|m|-1)}$. GASFIR's prefactor in Eq.~\eqref{eq:gasfir-full} is
+\textbf{not a power law at all}. The $a_4$ dependence enters only through
+$\Theta_s=(\tau+a_1)^{-1}$, whose logarithmic field derivative is""",
+    r"\begin{equation}",
+    r"\frac{d\ln\Theta_s}{d\ln E_0}\;=\;\frac{\tau}{\tau+a_1},"
+    r"\qquad \tau=\frac{s}{\omega},",
+    r"\label{eq:theta-slope}",
+    r"\end{equation}",
+    r"""which runs from $0$ (strong field, $\tau\ll a_1$) to $1$ (weak field,
+$\tau\gg a_1$). So $a_4$'s leverage on the field scaling is itself
+field-dependent, and there is no regime in which the prefactor is a clean
+power $E_0^{\,p}$ with constant $p$.
+
+It is tempting to argue that in the tunnelling limit $\tau\to\kappa/E_0$ so
+$\Theta_s\to E_0/\kappa$ and the prefactor becomes $\propto
+E_0^{\,7/2+a_4}$, which would then be matched to ADK by choosing
+$a_4=|m|-2n^*-5/2$. \textbf{That argument is wrong twice over}: it drops the
+Gaussian factor of Eq.~\eqref{eq:spa}, which carries its own field dependence,
+and it requires $\tau\gg a_1$, i.e.\ $\gamma\gg a_1\omega$ --- while the
+tunnelling limit demands $\gamma\ll1$. For Argon at 800\,nm
+$a_1\omega=0.25$, so the two conditions leave no usable window. Measuring the
+effective power directly (Table~\ref{tab:power}) confirms it: it varies by a
+factor of three across the experimental range and is \emph{positive}
+throughout, whereas ADK's is negative. \textbf{No constant $a_4$ can reproduce
+ADK's Coulomb factor.}""",
+    r"\subsection{Against PPT}",
+    r"""PPT shares Keldysh's exponent, so GASFIR matches PPT's exponent at
+$\beta=0$ on exactly the same footing as it matches Keldysh's. The Coulomb
+factor of Eq.~\eqref{eq:ppt} carries $F\sqrt{1+\gamma^2}$; nothing in
+Eq.~\eqref{eq:gasfir-full} produces a $\sqrt{1+\gamma^2}$, so the
+$\gamma$-dependence of the PPT correction is not reproduced --- independently
+of the power-law objection above.""",
+    r"\subsection{Against Tong--Lin: the form matches, the size does not}",
+    r"""Tong--Lin add $-\alpha Z^2F/(I_p\kappa^3)$ to the ADK exponent ---
+linear in the field. \S9 showed GASFIR's $O(\beta^2)$ term contributes
+$-\kappa a_1^2a_2^2E_0$ to the exponent, also linear in the field. Equating,""",
+    r"\begin{equation}",
+    r"\kappa\,a_1^2a_2^2\;=\;\frac{2\alpha}{\kappa^5}\qquad\Longrightarrow\qquad "
+    r"\boxed{\;\alpha_{\mathrm{eff}}\;=\;\tfrac12\,a_1^2a_2^2\,\kappa^6\;}"
+    r"\qquad (Z=1)",
+    r"\end{equation}",
+    r"""So GASFIR generates a Tong--Lin-shaped correction without one having been
+put in. The magnitude does not agree with the fitted $\alpha$
+(Table~\ref{tab:tl}), and it should not: Eq.~\eqref{eq:pert} is an expansion in
+$\beta$, and $\beta\approx0.4$--$0.7$ for fitted parameters at 800\,nm ---
+comparable to $\gamma$ itself. The correspondence is structural, not
+quantitative.""",
+    r"\subsection{Summary of the comparison}",
+    r"\begin{table}[h]\centering\small",
+    r"\begin{tabular}{lll}\toprule",
+    r"theory & exponent & pre-exponential\\\midrule",
+    r"Keldysh, Eq.~\eqref{eq:keldysh} & $f_K(\gamma)$ "
+    r"& convention-dependent\\",
+    r"GASFIR, Eq.~\eqref{eq:gasfir-full} & $f(\gamma,\beta)$, "
+    r"$=f_K$ at $\beta=0$ & not a power law\\",
+    r"ADK, Eq.~\eqref{eq:adk} & $f_K(\gamma\!\to\!0)=\tfrac23\gamma$ "
+    r"& $F^{-(2n^*-|m|-1)}$, fixed power\\",
+    r"PPT, Eq.~\eqref{eq:ppt} & $f_K(\gamma)$ "
+    r"& $(F\sqrt{1+\gamma^2})^{-2n^*}$\\",
+    r"Tong--Lin, Eq.~\eqref{eq:tl} & ADK $-\,\alpha Z^2F/(I_p\kappa^3)$ "
+    r"& as ADK\\",
+    r"\bottomrule\end{tabular}",
+    r"\caption{What is being compared. GASFIR matches the Keldysh/PPT exponent "
+    r"exactly at $\beta=0$ and the ADK exponent in the tunnelling limit; its "
+    r"$O(\beta^2)$ term has the Tong--Lin form. No Coulomb prefactor is "
+    r"reproduced.}",
+    r"\label{tab:cmp}",
+    r"\end{table}",
+    r"""\paragraph{The bottom line.} GASFIR contains the Keldysh exponent
+exactly and generalises it with one parameter. It does \emph{not} contain a
+Coulomb tail: the pre-exponential has the wrong functional form, not merely
+the wrong constant, so this is not something $a_4$ can be fitted to fix. If a
+Coulomb correction is wanted, it has to be added --- as ADK and PPT both do
+--- as a separate algebraic factor.""",
 )
 
 # ===========================================================================
 print("[11] numerics")
 
-rows_sfa, rows_full, rows_pert, rows_beta, rows_a4 = [], [], [], [], []
+rows_sfa, rows_full, rows_pert, rows_beta, rows_pow = [], [], [], [], []
 numerics_ok = True
 try:
     sys.path.insert(0, str(HERE.parent / "src"))
@@ -568,6 +728,30 @@ try:
         ex = float(gasfir_f_closed(1.0, b))
         pe = float(keldysh_f(1.0)) - b + b**2 * _np.sqrt(2.0)
         rows_pert.append((b, ex, pe, abs(ex - pe)))
+    # measured effective prefactor power: d ln P / d ln E0
+    from gasfir_jax.keldysh import instantaneous_rate
+    hh = 1e-4
+
+    def _logpre(lnE):
+        E = _np.exp(lnE)
+        r = float(instantaneous_rate(E, w_ar, _np.array([0.0]), Ar)[0])
+        return _np.log(abs(r)) + (2 * Ip_ar / w_ar) * float(
+            gasfir_f_closed(w_ar * k_ar / E, b_ar)
+        )
+
+    adk_pow = -(2.0 / k_ar - 1.0)
+    for g in (0.2, 0.5, 1.0, 2.0, 5.0, 10.0):
+        E = w_ar * k_ar / g
+        sg = float(_np.arcsinh(g))
+        rows_pow.append(
+            (
+                g,
+                sg / w_ar / (sg / w_ar + Ar.a1),
+                (_logpre(_np.log(E) + hh) - _logpre(_np.log(E) - hh)) / (2 * hh),
+                adk_pow,
+            )
+        )
+
     for nm, ipv, a1v, a2v, tl in (
         ("Ar", 0.5791543, 4.4, 2.8, 9.0),
         ("H", 0.5, 3.5, 2.0357894, 6.0),
@@ -575,7 +759,6 @@ try:
     ):
         kv = _np.sqrt(2 * ipv)
         rows_beta.append((nm, a1v * a2v * w_ar, 0.5 * (a1v * a2v) ** 2 * kv**6, tl))
-        rows_a4.append((nm, ipv, 1.0 / kv, -2.0 / kv - 2.5))
 except Exception as exc:  # pragma: no cover
     numerics_ok = False
     print(f"   numerics skipped: {type(exc).__name__}: {exc}")
@@ -609,7 +792,7 @@ checks that code and algebra agree.""",
         "tab:sfa",
     )
     table(
-        [r"$\gamma$", r"Eq.~\eqref{eq:f}", "numerical saddle", "rel.", r"$f_K$"],
+        [r"$\gamma$", r"Eq.~\eqref{eq:f}", "numerical saddle point", "rel.", r"$f_K$"],
         rows_full,
         lambda r: f"{r[0]:.2f} & {r[1]:.8f} & {r[2]:.8f} & {r[3]:.1e} & {r[4]:.6f}",
         r"Fitted Argon ($\beta = %.4f$). Columns 2--3 validate "
@@ -635,12 +818,17 @@ checks that code and algebra agree.""",
         "tab:tl",
     )
     table(
-        ["", r"$I_p$ (a.u.)", r"$n^*$", r"$a_4^{\mathrm{ADK}}$"],
-        rows_a4,
-        lambda r: f"{r[0]} & {r[1]:.6f} & {r[2]:.4f} & {r[3]:+.4f}",
-        r"The $a_4$ that would give ADK's field scaling ($Z=1$, $m=0$). "
-        r"Fitted values are $0$ or $-1/2$.",
-        "tab:a4",
+        [r"$\gamma$", r"$\tau/(\tau+a_1)$", r"$d\ln P/d\ln E_0$",
+         r"ADK power"],
+        rows_pow,
+        lambda r: f"{r[0]:.2f} & {r[1]:.4f} & {r[2]:+.4f} & {r[3]:+.4f}",
+        r"Measured effective field power of the GASFIR pre-exponential "
+        r"(fitted Argon, 800\,nm), against ADK's fixed power. Column 2 is "
+        r"Eq.~\eqref{eq:theta-slope}, the leverage $a_4$ has at that $\gamma$: "
+        r"it is not constant. Column 3 varies by a factor of three and is "
+        r"positive throughout, while ADK's is negative --- so no constant "
+        r"$a_4$ can match it.",
+        "tab:power",
     )
 else:
     tex(r"\emph{Skipped: \texttt{gasfir\_jax} not importable.}")
@@ -676,8 +864,8 @@ PREAMBLE = r"""\documentclass[11pt,a4paper]{article}
 \begin{abstract}
 \noindent
 Starting from the GASFIR rate integral, we insert a monochromatic field,
-evaluate every field moment in closed form, specialise to the field crest, and
-reduce the $T$-integral by saddle point. The saddle condition turns out to be
+evaluate every field moment in closed form, specialise to the field peak field, and
+reduce the $T$-integral by saddle point. The saddle-point condition turns out to be
 Keldysh's $\sinh s=\gamma$ plus exactly one extra term, governed by a single
 new dimensionless parameter $\beta=a_1a_2\omega$; at $\beta=0$ the exponent is
 Keldysh's identically. The additional terms are then classified: to first order
