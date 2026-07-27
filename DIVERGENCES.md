@@ -113,12 +113,15 @@ against the 2-D and 3-D paths carrying a linear pulse).
 Two discrepancies **between the two legacy files** had to be adjudicated to
 write a single implementation. Neither affects `n_pol = 1`:
 
-- **`a5`/`a6` on the off-diagonal — still open.** `kernels_circ.py` applies
-  `a5`/`a6` (`internal_param_xi1`) to the diagonal `ZZ`/`XX` terms but *not* to
-  the off-diagonal `ZX`/`XZ` terms, which hardcode coefficient 1. This port
-  follows legacy `kernels_circ` for the antisymmetric term. If `a5`/`a6` are
-  meant to weight it too, `gasfir_M` in `kernel.py` needs one line changed.
-  Only matters for `n_pol >= 2`, so nothing currently exercises it.
+- **`a5`/`a6` on the off-diagonal — resolved.** `kernels_circ.py` applies
+  `a5`/`a6` to the diagonal `ZZ`/`XX` terms but hardcodes 1 on the off-diagonal
+  `ZX`/`XZ`. That is inconsistent, and the factored form fixes the coefficient:
+  writing legacy's cross term with the weights where they belong,
+  `-(√a6·u_i − c√a5·v_i)(√a6·u_j + c√a5·v_j)` with `c = i·term0·T`, reproduces
+  the diagonal exactly at `i = j` and leaves `√(a5·a6)` on the antisymmetric
+  part. This port applies that. It reduces to 1 at `a5 = a6 = 1`, which is
+  where these are almost always held. Only affects `n_pol >= 2`.
+  Pinned by `test_polarization.py::test_helicity_weight_is_consistent_with_the_diagonal`.
 - **`E2diff` differs by a factor `2T` — resolved, see section 5.** The port
   follows `kernels_circ.py` and legacy's quasi-static function, *not*
   `kernels.py:339`.

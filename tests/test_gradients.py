@@ -180,3 +180,36 @@ def test_gradient_wrt_cep_matches_finite_difference():
     h = 1e-6
     fd = float((P_of_cep(0.3 + h) - P_of_cep(0.3 - h)) / (2 * h))
     assert abs(ad - fd) <= 1e-5 * abs(fd), f"AD={ad:.6e} FD={fd:.6e}"
+
+
+# ---------------------------------------------------------------------------
+# Medium parameters are fitted parameters
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("name", ["m_eff", "alpha_pol"])
+def test_medium_parameters_are_differentiable(name, small_case):
+    """``m_eff`` and ``alpha_pol`` must be reachable by ``jax.grad``.
+
+    They were briefly not: an earlier design contracted them into the field
+    arrays inside ``prepare()``, i.e. *outside* the traced region, which baked
+    them in and silently made them unfittable.  Every solid-state parameter set
+    varies ``m_eff``, so that mattered.  The contraction now happens inside
+    ``kernel_matrices`` -- ~3% of an evaluation -- while the expensive tensor
+    integrals stay cached.
+    """
+    _, grid, fields, params = small_case
+    params = params._replace(m_eff=0.6, alpha_pol=0.4)
+    fn = lambda p: ionization_probability(fields, grid, p)
+
+    ad = float(getattr(jax.grad(fn)(params), name))
+    assert np.isfinite(ad)
+
+    base = float(getattr(params, name))
+    h = 1e-6 * max(abs(base), 1.0)
+    fd = float(
+        (fn(params._replace(**{name: base + h}))
+         - fn(params._replace(**{name: base - h}))) / (2 * h)
+    )
+    assert abs(fd) > 0.0, f"{name} has no effect on the observable"
+    assert abs(ad - fd) <= 1e-4 * abs(fd), f"d/d{name}: AD={ad:.6e} FD={fd:.6e}"

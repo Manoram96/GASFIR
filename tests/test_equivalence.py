@@ -125,8 +125,8 @@ def test_quadrature_converges_at_fourth_order(label, golden_fields):
 def test_kernel_matrices(label, pname, golden_kernels):
     skip_if_divergent(pname)
     pulse, grid = build_case(label)
-    pdict, m_eff, alpha_pol = GOLDEN_PARAMS[pname]
-    fields = prepare(pulse, grid, m_eff=m_eff, alpha_pol=alpha_pol)
+    pdict, _, _ = GOLDEN_PARAMS[pname]
+    fields = prepare(pulse, grid)
     f0, phase0 = kernel_matrices(fields, grid, kernel_params(pdict))
 
     key = f"{label}/{pname}"
@@ -171,8 +171,8 @@ def test_ionization_rate(label, pname, golden_rates):
     if (label, pname) in ILL_CONDITIONED:
         pytest.skip("ill-conditioned: ~14 orders of cancellation, both sides noise")
     pulse, grid = build_case(label)
-    pdict, m_eff, alpha_pol = GOLDEN_PARAMS[pname]
-    fields = prepare(pulse, grid, m_eff=m_eff, alpha_pol=alpha_pol)
+    pdict, _, _ = GOLDEN_PARAMS[pname]
+    fields = prepare(pulse, grid)
     params = kernel_params(pdict)
     rate = ionization_rate(fields, grid, params)
     assert relerr(rate, golden_rates[f"{label}/{pname}"]) < equivalence_tol(
@@ -186,8 +186,8 @@ def test_ionization_probability(label, pname, golden_probabilities):
     if (label, pname) in ILL_CONDITIONED:
         pytest.skip("ill-conditioned: ~14 orders of cancellation, both sides noise")
     pulse, grid = build_case(label)
-    pdict, m_eff, alpha_pol = GOLDEN_PARAMS[pname]
-    fields = prepare(pulse, grid, m_eff=m_eff, alpha_pol=alpha_pol)
+    pdict, _, _ = GOLDEN_PARAMS[pname]
+    fields = prepare(pulse, grid)
     params = kernel_params(pdict)
     got = float(ionization_probability(fields, grid, params))
     want = float(golden_probabilities[f"{label}/{pname}"])
@@ -243,8 +243,8 @@ def test_ill_conditioned_case_is_genuinely_ill_conditioned():
     """
     label, pname = next(iter(ILL_CONDITIONED))
     pulse, grid = build_case(label)
-    pdict, m_eff, alpha_pol = GOLDEN_PARAMS[pname]
-    fields = prepare(pulse, grid, m_eff=m_eff, alpha_pol=alpha_pol)
+    pdict, _, _ = GOLDEN_PARAMS[pname]
+    fields = prepare(pulse, grid)
     f0, phase0 = kernel_matrices(fields, grid, kernel_params(pdict))
     rate = np.asarray(ionization_rate(fields, grid, kernel_params(pdict)))
 

@@ -18,26 +18,27 @@ import pytest
 
 from gasfir_jax.grids import Grid
 from gasfir_jax.kernel import KernelParams, kernel_matrices
-from gasfir_jax.pulses import ContractedFields
+from gasfir_jax.pulses import PulseFields
 from gasfir_jax.quasistatic import phase_from_moments, static_moments
 
 PARAMS = KernelParams(a0=1.0, a1=3.5, a2=2.0, E_g=0.5, a3=0.0, a4=0.0)
 
 
-def constant_field_fields(E, grid, m_eff=1.0, alpha_pol=0.0):
-    """``ContractedFields`` for a constant field, built from exact integrals.
+def constant_field_fields(E, grid):
+    """``PulseFields`` for a constant field, built from exact integrals.
 
     With ``A(t) = -E t`` every moment is elementary, so this isolates the
-    kernel's *conventions* from any quadrature error.
+    kernel's *conventions* from any quadrature error.  Left uncontracted, so
+    the kernel applies ``m_eff``/``alpha_pol`` from the params -- which is the
+    path that has to be right.
     """
     t = np.asarray(grid.t_dense)
-    return ContractedFields(
+    return PulseFields(
         A=jnp.asarray((-E * t)[:, None]),
         E=jnp.full((t.size, 1), E, dtype=jnp.float64),
         intA=jnp.asarray((-E * t**2 / 2.0)[:, None]),
-        intA2_eff=jnp.asarray(E**2 * t**3 / 3.0 / m_eff),
-        intE2_eff=jnp.asarray(E**2 * t * alpha_pol / m_eff),
-        inv_mass=jnp.eye(1, dtype=jnp.float64) / m_eff,
+        intAA=jnp.asarray((E**2 * t**3 / 3.0)[:, None, None]),
+        intEE=jnp.asarray((E**2 * t)[:, None, None]),
     )
 
 
@@ -53,9 +54,10 @@ def test_kernel_phase_matches_quasistatic_moments(alpha_pol, m_eff):
     """
     E = 0.06
     grid = Grid(t_min=-60.0, t_max=60.0, dt=2.0, dT=0.25, n_pol=1)
-    fields = constant_field_fields(E, grid, m_eff, alpha_pol)
+    fields = constant_field_fields(E, grid)
+    params = PARAMS._replace(m_eff=m_eff, alpha_pol=alpha_pol)
 
-    _, phase = kernel_matrices(fields, grid, PARAMS)
+    _, phase = kernel_matrices(fields, grid, params)
     phase = np.asarray(phase)
 
     # column at t = 0, where static_moments is defined (A(0) = 0)
@@ -65,7 +67,7 @@ def test_kernel_phase_matches_quasistatic_moments(alpha_pol, m_eff):
     for i in range(1, grid.n_T, 17):
         T = float(grid.T_grid[i])
         want = complex(
-            phase_from_moments(static_moments(E, T, m_eff, alpha_pol), T, PARAMS)
+            phase_from_moments(static_moments(E, T, m_eff, alpha_pol), T, params)
         )
         got = complex(phase[i, j0])
         assert abs(got - want) <= 1e-12 * max(abs(want), 1.0), (
@@ -86,8 +88,9 @@ def test_stark_term_scales_linearly_with_T():
     grid = Grid(t_min=-60.0, t_max=60.0, dt=2.0, dT=0.25, n_pol=1)
     j0 = int(np.argmin(np.abs(np.asarray(grid.t_grid))))
 
-    _, p_off = kernel_matrices(constant_field_fields(E, grid, 1.0, 0.0), grid, PARAMS)
-    _, p_on = kernel_matrices(constant_field_fields(E, grid, 1.0, 0.7), grid, PARAMS)
+    fields = constant_field_fields(E, grid)
+    _, p_off = kernel_matrices(fields, grid, PARAMS._replace(alpha_pol=0.0))
+    _, p_on = kernel_matrices(fields, grid, PARAMS._replace(alpha_pol=0.7))
     stark = np.asarray(p_on - p_off)[:, j0]
 
     T = np.asarray(grid.T_grid)
@@ -99,6 +102,7 @@ def test_alpha_pol_actually_changes_the_answer():
     """Guard against the term being silently dropped."""
     E = 0.06
     grid = Grid(t_min=-60.0, t_max=60.0, dt=2.0, dT=0.25, n_pol=1)
-    _, p_off = kernel_matrices(constant_field_fields(E, grid, 1.0, 0.0), grid, PARAMS)
-    _, p_on = kernel_matrices(constant_field_fields(E, grid, 1.0, 0.7), grid, PARAMS)
+    fields = constant_field_fields(E, grid)
+    _, p_off = kernel_matrices(fields, grid, PARAMS._replace(alpha_pol=0.0))
+    _, p_on = kernel_matrices(fields, grid, PARAMS._replace(alpha_pol=0.7))
     assert np.max(np.abs(np.asarray(p_on - p_off))) > 1e-6

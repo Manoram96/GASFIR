@@ -23,7 +23,7 @@ def test_x64_is_enabled():
 
 def test_field_arrays_are_float64(small_case):
     _, _, fields, _ = small_case
-    for name in ("A", "E", "intA", "intA2_eff", "intE2_eff"):
+    for name in ("A", "E", "intA", "intAA", "intEE"):
         arr = getattr(fields, name)
         assert arr.dtype == jnp.float64, f"{name} is {arr.dtype}, not float64"
 

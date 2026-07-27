@@ -81,41 +81,50 @@ def ionization_probability(
 def prepare(
     pulse,
     grid: Grid,
-    m_eff=1.0,
-    alpha_pol=0.0,
     inv_mass=None,
     alpha=None,
     refine: int = DEFAULT_REFINE,
 ):
-    """Run Layers 1 and 2 once for a single pulse.
+    """Run the once-only field precompute for a single pulse.
+
+    Returns the **uncontracted** :class:`~gasfir_jax.pulses.PulseFields`, whose
+    integrals are stored as tensors.  ``m_eff`` and ``alpha_pol`` are fitted
+    parameters and live in :class:`~gasfir_jax.kernel.KernelParams`; the kernel
+    contracts them in on every evaluation so ``jax.grad`` reaches them.
 
     Args:
         pulse: Any pulse spec.
         grid: Static grid.
-        m_eff: Isotropic effective mass (ignored if ``inv_mass`` is given).
-        alpha_pol: Isotropic Stark polarisability (ignored if ``alpha`` given).
-        inv_mass: Explicit ``(n_pol, n_pol)`` inverse-mass tensor.
-        alpha: Explicit ``(n_pol, n_pol)`` polarisability tensor.
+        inv_mass: Optional explicit ``(n_pol, n_pol)`` inverse-mass tensor.
+            Supplying this (with ``alpha``) pre-contracts for a **fixed**
+            medium, which is ~3% faster per evaluation but makes ``m_eff`` and
+            ``alpha_pol`` non-fittable.  Use it only for anisotropic media,
+            which the scalar ``KernelParams`` fields cannot express, or when
+            the medium is genuinely fixed.
+        alpha: Optional explicit ``(n_pol, n_pol)`` polarisability tensor.
         refine: Quadrature refinement, see
             :func:`~gasfir_jax.pulses.precompute_fields`.
 
     Returns:
-        :class:`~gasfir_jax.pulses.ContractedFields`.
+        :class:`~gasfir_jax.pulses.PulseFields`, or
+        :class:`~gasfir_jax.pulses.ContractedFields` if tensors were supplied.
     """
     fields = precompute_fields(pulse, grid, refine=refine)
-    if inv_mass is None or alpha is None:
-        iso_m, iso_a = isotropic_tensors(grid.n_pol, m_eff, alpha_pol)
-        inv_mass = iso_m if inv_mass is None else inv_mass
-        alpha = iso_a if alpha is None else alpha
-    return contract_medium(fields, inv_mass, alpha)
+    if inv_mass is None and alpha is None:
+        return fields
+    n = grid.n_pol
+    iso_m, iso_a = isotropic_tensors(n, 1.0, 0.0)
+    return contract_medium(
+        fields,
+        iso_m if inv_mass is None else inv_mass,
+        iso_a if alpha is None else alpha,
+    )
 
 
 def probability_from_pulse(
     pulse,
     grid: Grid,
     params: KernelParams,
-    m_eff=1.0,
-    alpha_pol=0.0,
     return_electron_density: bool = False,
 ):
     """Mode B: probability straight from pulse parameters.
@@ -125,7 +134,7 @@ def probability_from_pulse(
     delay).  Costs roughly 2-3x Mode A per evaluation; use
     :func:`ionization_probability` when the pulse is fixed.
     """
-    fields = prepare(pulse, grid, m_eff=m_eff, alpha_pol=alpha_pol)
+    fields = prepare(pulse, grid)
     return ionization_probability(fields, grid, params, return_electron_density)
 
 

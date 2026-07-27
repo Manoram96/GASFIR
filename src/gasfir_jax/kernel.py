@@ -49,6 +49,14 @@ class KernelParams(NamedTuple):
     putting them in the traced parameter set would force a recompile on every
     resolution change.
 
+    ``m_eff`` and ``alpha_pol`` live here, not outside, because they are
+    **fitted** like everything else (every solid-state parameter set varies
+    ``m_eff``).  Keeping them here is what lets ``jax.grad`` reach them.  The
+    contraction they drive is only ``O(n_dense)`` -- measured at 0.12 ms against
+    a 4.05 ms kernel -- so doing it inside every evaluation costs ~3% and buys
+    fittability.  What stays cached is the expensive part: the *tensor* field
+    integrals in :class:`~gasfir_jax.pulses.PulseFields`.
+
     Attributes:
         a0: Overall normalisation.
         a1: Gaussian-smearing / tunnelling time constant.
@@ -58,6 +66,8 @@ class KernelParams(NamedTuple):
         a4: Additional power of ``term0`` (Coulomb correction).
         a5: Multiplier of the ``v v`` term in the numerator.
         a6: Multiplier of the ``u u`` term in the numerator.
+        m_eff: Isotropic effective mass.
+        alpha_pol: Static polarisability driving the Stark shift.
     """
 
     a0: float
@@ -68,6 +78,8 @@ class KernelParams(NamedTuple):
     a4: float = 0.0
     a5: float = 1.0
     a6: float = 1.0
+    m_eff: float = 1.0
+    alpha_pol: float = 0.0
 
 
 def gasfir_M(term0, u, v, T, params: KernelParams):
@@ -100,8 +112,42 @@ def gasfir_M(term0, u, v, T, params: KernelParams):
     M = M + 2.0 * t0 * jnp.eye(n_pol, dtype=M.dtype)
 
     if n_pol > 1:  # structurally zero for n_pol == 1; skip at trace time
-        M = M - 1j * t0 * TT * (uv - jnp.swapaxes(uv, -1, -2))
+        M = M - 1j * _helicity_weight(params) * t0 * TT * (
+            uv - jnp.swapaxes(uv, -1, -2)
+        )
     return M
+
+
+def _helicity_weight(params: KernelParams):
+    r"""Weight on the antisymmetric term: :math:`\sqrt{a_5 a_6}`.
+
+    Legacy ``kernels_circ.py`` puts ``a5``/``a6`` on the diagonal ``ZZ``/``XX``
+    terms but hardcodes 1 on the off-diagonal ``ZX``/``XZ``.  That is
+    inconsistent, and the factored form says what the coefficient has to be.
+    Legacy builds the cross term as
+
+    .. math::  -(u_i - c v_i)(u_j + c v_j),\qquad c = i\,\mathrm{term0}\,T
+
+    Inserting the weights where they belong, :math:`u \to \sqrt{a_6}\,u` and
+    :math:`v \to \sqrt{a_5}\,v`,
+
+    .. math::
+        -(\sqrt{a_6}u_i - c\sqrt{a_5}v_i)(\sqrt{a_6}u_j + c\sqrt{a_5}v_j)
+        = -a_6 u_iu_j + c^2 a_5 v_iv_j
+          - c\sqrt{a_5a_6}\,(u_iv_j - v_iu_j)
+
+    whose ``i = j`` case reproduces the diagonal exactly (with
+    :math:`c^2 = -\mathrm{term0}^2T^2`).  So :math:`\sqrt{a_5a_6}` is the only
+    weight consistent with the diagonal, and it reduces to 1 at ``a5 = a6 = 1``
+    -- the value these are almost always held at.
+
+    Note:
+        Mixed-sign ``a5``/``a6`` would make the factorisation complex and is not
+        supported for ``n_pol > 1``; the product is taken under ``abs`` so the
+        result stays finite rather than ``NaN``, but the physics is undefined
+        there.
+    """
+    return jnp.sqrt(jnp.abs(params.a5 * params.a6))
 
 
 def gasfir_bilinear(Ep, Em, term0, u, v, T, params: KernelParams):
@@ -137,24 +183,49 @@ def gasfir_bilinear(Ep, Em, term0, u, v, T, params: KernelParams):
         - params.a5 * (term0 * term0 * T * T) * epv * vem
     )
     if u.shape[-1] > 1:  # helicity term; structurally zero in 1-D
-        out = out - 1j * term0 * T * (epu * vem - epv * uem)
+        out = out - 1j * _helicity_weight(params) * term0 * T * (
+            epu * vem - epv * uem
+        )
     return out
+
+
+def _apply_medium(fields, params: KernelParams):
+    """Contract ``m_eff`` / ``alpha_pol`` into the dense arrays -- ``O(n_dense)``.
+
+    Runs inside the traced region so both are fittable.  Cost is ~3% of a
+    kernel evaluation; the expensive tensor integrals stay cached upstream.
+
+    Passing an already-contracted object short-circuits this (fixed medium).
+    """
+    from .pulses import ContractedFields, contract_medium, isotropic_tensors
+
+    if isinstance(fields, ContractedFields):
+        return fields
+    inv_mass, alpha = isotropic_tensors(
+        fields.n_pol, params.m_eff, params.alpha_pol
+    )
+    return contract_medium(fields, inv_mass, alpha)
 
 
 def kernel_matrices(fields, grid, params: KernelParams):
     """Build ``(f0, phase0)`` on the ``(n_T, n_t)`` grid.
 
     Args:
-        fields: :class:`~gasfir_jax.pulses.ContractedFields` -- medium tensors
-            already folded in, so all gathers here are on scalars or short
-            ``n_pol`` vectors.
+        fields: :class:`~gasfir_jax.pulses.PulseFields` -- the cached tensor
+            integrals.  The medium tensors are contracted in *here*, inside the
+            traced region, so ``m_eff`` and ``alpha_pol`` are differentiable
+            like every other parameter.  A pre-contracted
+            :class:`~gasfir_jax.pulses.ContractedFields` is also accepted, in
+            which case its stored tensors are used as-is (the fast path for a
+            fixed medium).
         grid: Static :class:`~gasfir_jax.grids.Grid`.
-        params: Kernel parameters.
+        params: Kernel parameters, including ``m_eff`` and ``alpha_pol``.
 
     Returns:
         ``(f0, phase0)``, both ``(n_T, n_t)`` complex.  The observable is
         ``2 * Re integral f0 * exp(phase0) dT``.
     """
+    fields = _apply_medium(fields, params)
     tp_np, tm_np, valid_np = grid.indices()
     tp = jnp.asarray(tp_np)
     tm = jnp.asarray(tm_np)

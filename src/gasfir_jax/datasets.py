@@ -114,8 +114,6 @@ def build_dataset(
     dt: float = 2.0,
     dT: float = 0.5,
     n_pol: int = 1,
-    m_eff: float = 1.0,
-    alpha_pol: float = 0.0,
     relative_sigma: float = 1e-2,
     refine: int = 4,
     envelope_N: int = 8,
@@ -130,8 +128,6 @@ def build_dataset(
         dt: Ionization-moment spacing (a.u.).
         dT: Excursion-time spacing (a.u.).
         n_pol: Polarization components.
-        m_eff: Isotropic effective mass.
-        alpha_pol: Isotropic Stark polarisability.
         relative_sigma: Uncertainty as a fraction of each target value.
         refine: Quadrature refinement for the field integrals.
         envelope_N: Envelope power.
@@ -148,7 +144,7 @@ def build_dataset(
     per_pulse = []
     for i, p in enumerate(pulses):
         per_pulse.append(
-            prepare(p, grid, m_eff=m_eff, alpha_pol=alpha_pol, refine=refine)
+            prepare(p, grid, refine=refine)
         )
         if progress and (i + 1) % 20 == 0:
             print(f"    precomputed {i+1}/{len(pulses)} pulses", flush=True)

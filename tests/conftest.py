@@ -51,13 +51,14 @@ GOLDEN_PARAMS = {
     ),
     # the only case exercising m_eff != 1
     "SiO2_like": (
-        dict(a0=0.0194, a1=1.5, a2=0.8, E_g=0.347, a3=-5.68, a4=0.0),
+        dict(a0=0.0194, a1=1.5, a2=0.8, E_g=0.347, a3=-5.68, a4=0.0,
+             m_eff=0.235),
         0.235, 0.0,
     ),
     # the only case exercising alpha_pol != 0
     "with_alphaPol": (
         dict(a0=3.376633520215513, a1=3.5, a2=2.035789354025642, E_g=0.5,
-             a3=0.27574597131861167, a4=0.0),
+             a3=0.27574597131861167, a4=0.0, alpha_pol=0.7),
         1.0, 0.7,
     ),
 }

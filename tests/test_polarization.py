@@ -215,3 +215,36 @@ def test_1d_runtime_overhead_is_small():
         f"1-D ({t1*1e3:.2f} ms) is not cheaper than 2-D ({t2*1e3:.2f} ms); "
         "the size-1 axis is no longer being folded away"
     )
+
+
+def test_helicity_weight_is_consistent_with_the_diagonal():
+    """``sqrt(a5*a6)`` on the antisymmetric term is forced by the diagonal.
+
+    Legacy ``kernels_circ.py`` weights the diagonal ``ZZ``/``XX`` terms with
+    ``a5``/``a6`` but hardcodes 1 off-diagonal.  Writing the cross term in its
+    factored form ``-(sqrt(a6) u_i - c sqrt(a5) v_i)(sqrt(a6) u_j + c sqrt(a5) v_j)``
+    with ``c = i term0 T`` reproduces the diagonal at ``i == j`` and fixes the
+    antisymmetric weight at ``sqrt(a5 a6)``.  This test pins that.
+    """
+    rng = np.random.default_rng(3)
+    term0 = jnp.asarray(rng.normal(size=(1, 1)) + 1j * rng.normal(size=(1, 1)))
+    T = jnp.asarray(np.abs(rng.normal(size=(1, 1))))
+    u = jnp.asarray(rng.normal(size=(1, 1, 2)))
+    v = jnp.asarray(rng.normal(size=(1, 1, 2)))
+
+    for a5, a6 in [(1.0, 1.0), (2.0, 2.0), (0.5, 3.0)]:
+        p = PARAMS._replace(a5=a5, a6=a6)
+        M = np.asarray(gasfir_M(term0, u, v, T, p))[0, 0]
+
+        c = 1j * complex(term0[0, 0]) * float(T[0, 0])
+        su, sv = np.sqrt(a6), np.sqrt(a5)
+        uu = su * np.asarray(u)[0, 0]
+        vv = sv * np.asarray(v)[0, 0]
+        for i in (0, 1):
+            for j in (0, 1):
+                want = -(uu[i] - c * vv[i]) * (uu[j] + c * vv[j])
+                if i == j:
+                    want += 2.0 * complex(term0[0, 0])
+                assert abs(M[i, j] - want) < 1e-12 * max(abs(want), 1.0), (
+                    f"a5={a5} a6={a6} M[{i},{j}]: {M[i,j]} vs {want}"
+                )
