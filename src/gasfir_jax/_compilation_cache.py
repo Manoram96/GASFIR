@@ -1,29 +1,47 @@
-"""Persistent XLA compilation cache.
+"""Node-local compilation cache, preferring RAM over disk.
 
-The numba build gets this free from ``@njit(cache=True)``: compile once, reuse
-across processes.  JAX does not do it by default, so every fresh interpreter
-re-pays the full XLA compile -- measured at ~520 ms for a single-pulse kernel
-and ~10 s for the batched Argon step-1 residual.  Switching the cache on cuts
-that by roughly 6x.
+Why a cache is needed at all
+----------------------------
+``jax.jit`` already caches compiled executables **in RAM**, but that cache is
+per-process and only covers signatures it has itself compiled.  Measured:
 
-Enabled automatically on import.  Control it with environment variables:
+    same grid, 2nd call in the same process   444 ms -> 11.7 ms   (RAM hit)
+    different grid, 1st call                  243 ms              (compiles)
 
-``GASFIR_JAX_CACHE_DIR``
-    Where to keep the cache.  Defaults to ``$XDG_CACHE_HOME/gasfir_jax/xla``
-    (``~/.cache/gasfir_jax/xla`` on Linux, ``~/Library/Caches/...`` on macOS).
+So the RAM cache eliminates *repeat* compiles, never *first* ones.  This test
+suite hits **1005 distinct** ``(function, shapes, static args)`` signatures --
+many grids, times ``n_pol``, times ``grad``/``jacfwd`` variants -- and pays
+~16 s compiling them.  Only a cache that outlives the process can remove that,
+because the work was already done by an earlier run.
 
-``GASFIR_JAX_NO_CACHE``
-    Set to ``1``/``true`` to disable entirely.
+Why not the default JAX location
+--------------------------------
+Pointing ``jax_compilation_cache_dir`` at ``$HOME`` is the obvious thing and the
+wrong thing on a cluster: N ranks race to write identical entries onto a shared
+parallel filesystem (GPFS/Lustre) at job start, which is the storage you least
+want to hammer.
 
-Two things to know before relying on it:
+The fix is *where*, not *whether*.  This module only ever uses storage that is
+**node-local**, preferring RAM:
 
-* **The key includes the jaxlib version and the backend.**  Upgrading JAX or
-  moving CPU -> GPU invalidates every entry; nothing breaks, you just pay the
-  compiles again.
-* **Every distinct array shape is its own entry.**  Grid shape, batch size and
-  chunk size all participate, so a run that buckets pulses into 4 grids
-  compiles 4 times.  That is a one-off cost with the cache on, but it does mean
-  the directory grows -- a single benchmark script produced 167 entries.
+1. ``GASFIR_JAX_CACHE_DIR``   -- explicit override, used as given.
+2. ``/dev/shm``               -- tmpfs on Linux, i.e. actual RAM.  Node-local,
+   shared between ranks on that node, never touches a disk, evaporates on
+   reboot.  This is the preferred location.
+3. ``SLURM_TMPDIR`` / ``TMPDIR`` -- node-local scratch, usually a local SSD.
+4. Nothing suitable -> caching stays **off**.
+
+``$HOME`` is never used as a fallback, so a cluster job cannot accidentally end
+up writing to the shared filesystem.
+
+Caveats
+-------
+* On ``/dev/shm`` the cache counts against the node's memory.  It was 166 MB
+  after a full benchmark; budget accordingly, or set ``GASFIR_JAX_CACHE_DIR``.
+* The key includes the jaxlib version and backend, so an upgrade or a CPU->GPU
+  move silently invalidates everything.  Nothing breaks; you re-pay the compiles.
+* macOS has no ``/dev/shm``; it falls through to ``$TMPDIR`` (node-local disk),
+  which is fine for laptop work.
 """
 
 from __future__ import annotations
@@ -32,80 +50,96 @@ import os
 from pathlib import Path
 
 _CONFIGURED: str | None = None
-
-
-def default_cache_dir() -> Path:
-    """Platform-appropriate cache location."""
-    env = os.environ.get("XDG_CACHE_HOME")
-    if env:
-        base = Path(env)
-    elif os.uname().sysname == "Darwin":
-        base = Path.home() / "Library" / "Caches"
-    else:
-        base = Path.home() / ".cache"
-    return base / "gasfir_jax" / "xla"
+_KIND: str | None = None
 
 
 def _truthy(value: str | None) -> bool:
     return (value or "").strip().lower() in {"1", "true", "yes", "on"}
 
 
-def configure_compilation_cache(
-    cache_dir: str | Path | None = None,
-    *,
-    force: bool = False,
-) -> str | None:
-    """Point JAX at a persistent compilation cache.
+def _candidates():
+    """Node-local cache locations, best first.  Yields ``(kind, path)``."""
+    override = os.environ.get("GASFIR_JAX_CACHE_DIR")
+    if override:
+        yield "explicit", Path(override).expanduser()
+        return  # an explicit request is honoured verbatim, no fallbacks
 
-    Called automatically on import.  Must run before anything is compiled,
-    which is why it lives next to the x64 switch in ``__init__``.
+    tag = f"gasfir_jax-{os.getuid()}"
+
+    shm = Path("/dev/shm")
+    if shm.is_dir():  # Linux tmpfs -- RAM, node-local
+        yield "ram (/dev/shm)", shm / tag
+
+    for var in ("SLURM_TMPDIR", "JOB_SCRATCH_DIR", "TMPDIR"):
+        base = os.environ.get(var)
+        if base:
+            yield f"node-local ({var})", Path(base) / tag
+
+
+def configure_compilation_cache(
+    cache_dir: str | Path | None = None, *, force: bool = False
+) -> str | None:
+    """Enable a node-local persistent compilation cache.
+
+    Called automatically on import; must run before anything compiles.
 
     Args:
-        cache_dir: Override the location.  ``None`` reads
-            ``GASFIR_JAX_CACHE_DIR`` and falls back to
-            :func:`default_cache_dir`.
+        cache_dir: Explicit location, bypassing the search.
         force: Re-apply even if already configured this process.
 
     Returns:
         The directory in use, or ``None`` if caching is off.
     """
-    global _CONFIGURED
+    global _CONFIGURED, _KIND
     if _CONFIGURED is not None and not force:
         return _CONFIGURED
+    if force:
+        _CONFIGURED = _KIND = None
 
     if _truthy(os.environ.get("GASFIR_JAX_NO_CACHE")):
         return None
 
-    if cache_dir is None:
-        cache_dir = os.environ.get("GASFIR_JAX_CACHE_DIR") or default_cache_dir()
-    path = Path(cache_dir).expanduser()
+    options = (
+        [("explicit", Path(cache_dir).expanduser())]
+        if cache_dir is not None
+        else list(_candidates())
+    )
 
-    try:
-        path.mkdir(parents=True, exist_ok=True)
-    except OSError:
-        # read-only home, container without a writable mount, ... -- caching is
-        # an optimisation, never a requirement, so fall back silently to off.
-        return None
+    for kind, path in options:
+        try:
+            path.mkdir(parents=True, exist_ok=True)
+            probe = path / ".writable"
+            probe.touch()
+            probe.unlink()
+        except OSError:
+            continue  # caching is an optimisation, never a requirement
 
-    import jax
+        import jax
 
-    jax.config.update("jax_compilation_cache_dir", str(path))
-    # Defaults skip anything compiling in under 1 s, which drops most of our
-    # per-shape kernels; they are individually cheap but numerous.
-    jax.config.update("jax_persistent_cache_min_compile_time_secs", 0.0)
-    jax.config.update("jax_persistent_cache_min_entry_size_bytes", 0)
+        jax.config.update("jax_compilation_cache_dir", str(path))
+        # The 1.0 s default skips almost everything here: our kernels are
+        # individually sub-second but there are ~1000 of them.
+        jax.config.update("jax_persistent_cache_min_compile_time_secs", 0.0)
+        jax.config.update("jax_persistent_cache_min_entry_size_bytes", 0)
 
-    _CONFIGURED = str(path)
-    return _CONFIGURED
+        _CONFIGURED, _KIND = str(path), kind
+        return _CONFIGURED
+
+    return None
 
 
 def cache_dir_in_use() -> str | None:
-    """The active cache directory, or ``None`` if caching is off."""
+    """Active cache directory, or ``None`` if caching is off."""
     return _CONFIGURED
 
 
+def cache_kind() -> str | None:
+    """Which candidate was chosen -- ``'ram (/dev/shm)'``, ``'node-local (TMPDIR)'``..."""
+    return _KIND
+
+
 def cache_stats() -> dict:
-    """Entry count and total size of the cache, for diagnostics."""
+    """Entry count and size, for diagnostics."""
     if _CONFIGURED is None:
         return {"enabled": False, "entries": 0, "bytes": 0}
     n = total = 0
@@ -116,4 +150,10 @@ def cache_stats() -> dict:
                 total += (Path(root) / name).stat().st_size
             except OSError:
                 pass
-    return {"enabled": True, "dir": _CONFIGURED, "entries": n, "bytes": total}
+    return {
+        "enabled": True,
+        "dir": _CONFIGURED,
+        "kind": _KIND,
+        "entries": n,
+        "bytes": total,
+    }

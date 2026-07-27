@@ -21,6 +21,12 @@ import jax as _jax
 
 _jax.config.update("jax_enable_x64", True)
 
+# Persistent compilation cache, on NODE-LOCAL storage only -- /dev/shm (RAM)
+# where available, else $SLURM_TMPDIR/$TMPDIR.  Never $HOME, so a cluster job
+# cannot end up hammering a shared parallel filesystem.  See
+# _compilation_cache.py for why jit's own in-RAM cache is not sufficient
+# (it cannot survive process exit, and this suite hits ~1005 distinct
+# compilation signatures).  GASFIR_JAX_NO_CACHE=1 disables it.
 from ._compilation_cache import configure_compilation_cache  # noqa: E402
 
 configure_compilation_cache()
