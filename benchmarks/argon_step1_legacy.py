@@ -1,74 +1,91 @@
 """Step-1 (global search) timing for legacy GASFIR on the Argon dataset.
 
-Run under the *legacy* environment:
+Runs the *real* legacy pipeline: ``gasfir.fitting.ret_residual_function`` for
+the residual and ``gasfir.retrieval.run_global_search(method="cma")`` for the
+search.  Nothing about the optimiser is reimplemented here.
 
-    conda activate gasfir
-    PYTHONPATH=/Users/manor/VSCode/gasfir/src python benchmarks/argon_step1_legacy.py
+Deliberately measures only phase 1 -- no least-squares polish, no emcee.
 
-Deliberately measures only phase 1 of the retrieval pipeline -- no
-least-squares polish, no emcee.  Writes ``benchmarks/results_legacy.json`` so
-the JAX run can compare against identical pulses and an identical budget.
+    PYTHONPATH=/Users/manor/VSCode/gasfir/src \
+      /opt/homebrew/Caskroom/miniconda/base/envs/gasfir/bin/python \
+      benchmarks/argon_step1_legacy.py
+
+Writes ``benchmarks/results_legacy.json``.
 """
 
 from __future__ import annotations
 
 import json
+import sys
 import time
 from pathlib import Path
 
 import numpy as np
-import pandas as pd
-from scipy.optimize import differential_evolution
 
-from gasfir.fitting import ret_residual_function
-from gasfir.pulse import ret_pulse_from_pandas_table
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
 
-HERE = Path(__file__).parent
-ROOT = HERE.parent
+import argon_config as cfg  # noqa: E402
 
-N_POINTS = 100
-SEED = 42
-DE_MAXITER = 3  # small, fixed budget -- we extrapolate from cost/evaluation
-DE_POPSIZE = 15
+import lmfit  # noqa: E402
+from gasfir.fitting import ret_residual_function  # noqa: E402
+from gasfir.pulse import ret_pulse_from_pandas_table  # noqa: E402
+from gasfir.retrieval import run_global_search  # noqa: E402
 
-# Varied parameters and bounds, matching the legacy Argon retrieval setup.
-# E_g and a1 are held fixed there, so they are not searched here either.
-VARY = {
-    "a0": (1.0, 40.0),
-    "a2": (0.0, 5.0),
-    "a3": (0.0, 5.0),
-}
-FIXED = {"E_g": 0.5791543, "a1": 4.4, "a4": 0.0, "a5": 1.0, "a6": 1.0, "αPol": 0.0}
-START = {"a0": 16.4, "a2": 2.8, "a3": 2.6}
+
+def pin_cma_seed(seed: int) -> None:
+    """Force a reproducible CMA-ES seed inside legacy ``run_global_search``.
+
+    Legacy never sets ``opts['seed']``, so ``cma`` falls back to ``'time'`` and
+    the run is irreproducible.  ``run_global_search`` exposes no seed argument,
+    so the only way to pin it without editing the untouched legacy repo is to
+    wrap the constructor.  This changes *which* points CMA-ES visits, not how
+    many or how expensive they are, so the timing is unaffected.
+    """
+    import cma
+
+    original = cma.CMAEvolutionStrategy
+
+    class SeededCMA(original):  # type: ignore[misc, valid-type]
+        def __init__(self, x0, sigma0, inopts=None, **kw):
+            if inopts is not None:
+                inopts["seed"] = seed
+            super().__init__(x0, sigma0, inopts, **kw)
+
+    cma.CMAEvolutionStrategy = SeededCMA
 
 
 def main() -> None:
-    df = pd.read_csv(ROOT / "Data/Unprocessed/Ar_SAE.csv")
-    df = df.drop_duplicates(subset=["intens", "wavel", "cep", "FWHM_OC"])
-    df = df.dropna(subset=["Y"]).reset_index(drop=True)
-    sub = df.sample(n=N_POINTS, random_state=SEED).reset_index(drop=True)
-    print(f"Argon: {len(df)} rows -> {len(sub)} sampled (seed {SEED})")
+    pin_cma_seed(cfg.SEED)
+
+    sub = cfg.load_sample()
+    print(f"Argon: {len(sub)} pulses  [{cfg.FILTER}]  seed {cfg.SEED}")
     print(f"  wavel  {sub.wavel.min():.0f}-{sub.wavel.max():.0f} nm")
-    print(f"  intens {sub.intens.min():.1e}-{sub.intens.max():.1e} W/cm2")
+    print(f"  intens {sub.intens.min():.2e}-{sub.intens.max():.2e} W/cm2")
     print(f"  FWHM   {sorted(sub.FWHM_OC.unique())} OC")
 
     sub["pulses"] = ret_pulse_from_pandas_table(sub)
 
     # ---- Layer-1 equivalent: legacy's one-off pulse precomputation ----
     t0 = time.perf_counter()
-    residual_fn = ret_residual_function(sub, uncertainty_Nadiabatic=1e-2 * sub.Y.values)
+    residual_fn = ret_residual_function(
+        sub,
+        uncertainty_Nadiabatic=cfg.RELATIVE_SIGMA * sub.Y.values,
+        dt=cfg.DT,
+        dT=cfg.DTT,
+    )
     t_precompute = time.perf_counter() - t0
     print(f"\nprecompute (ret_residual_function): {t_precompute:.2f} s")
 
-    import lmfit
-
     params = lmfit.Parameters()
-    for k, v in FIXED.items():
+    for k, v in cfg.FIXED.items():
         params.add(k, value=v, vary=False)
-    for k, (lo, hi) in VARY.items():
-        params.add(k, value=START[k], min=lo, max=hi, vary=True)
+    params.add("αPol", value=0.0, vary=False)
+    for k in cfg.VARY:
+        lo, hi = cfg.BOUNDS[k]
+        params.add(k, value=cfg.START[k], min=lo, max=hi, vary=True)
 
-    # ---- warm up the JIT so the timing is steady-state, like the JAX side ----
+    # ---- warm up numba so the timing is steady-state, like the JAX side ----
     t0 = time.perf_counter()
     r0 = residual_fn(params)
     t_first = time.perf_counter() - t0
@@ -79,52 +96,71 @@ def main() -> None:
     for _ in range(n_rep):
         r = residual_fn(params)
     t_resid = (time.perf_counter() - t0) / n_rep
+    n_data = max(len(r) - len(cfg.VARY), 1)
     print(f"residual, warm:                     {t_resid*1e3:.1f} ms "
           f"({len(r)} residuals)")
-    print(f"chi2 at start: {float(np.sum(r**2)):.6e}")
+    chi2_0 = float(np.sum(r**2))
+    print(f"chi2 at start: {chi2_0:.6e}  (red {chi2_0/n_data:.4g})")
 
-    # ---- step 1: differential evolution, fixed budget ----
-    var_names = list(VARY)
-    bounds = [VARY[n] for n in var_names]
+    # ---- step 1: the actual legacy global search, CMA-ES ----
+    print(f"\nCMA-ES via gasfir.retrieval.run_global_search "
+          f"(maxfevals={cfg.CMA_MAXFEVALS}, sigma0={cfg.CMA_SIGMA0})")
+
     n_eval = [0]
+    trace: list[tuple[int, float, float]] = []
+    t_start = [0.0]
+    best = [np.inf]
 
-    def objective(theta):
+    def counting_residual(p):
         n_eval[0] += 1
-        p = params.copy()
-        for name, val in zip(var_names, theta):
-            p[name].value = float(val)
-        return float(np.sum(residual_fn(p) ** 2))
+        rr = residual_fn(p)
+        c = float(np.sum(rr**2))
+        if c < best[0]:
+            best[0] = c
+            trace.append((n_eval[0], time.perf_counter() - t_start[0], c))
+        return rr
 
-    print(f"\nDE: maxiter={DE_MAXITER}, popsize={DE_POPSIZE}, "
-          f"{len(var_names)} params")
-    t0 = time.perf_counter()
-    res = differential_evolution(
-        objective, bounds=bounds, maxiter=DE_MAXITER, popsize=DE_POPSIZE,
-        tol=1e-7, workers=1, seed=SEED, polish=False, init="sobol",
+    t_start[0] = time.perf_counter()
+    params_out, es_result = run_global_search(
+        counting_residual,
+        params,
+        method="cma",
+        cma_sigma0=cfg.CMA_SIGMA0,
+        cma_maxiter=cfg.CMA_MAXFEVALS,
     )
-    t_de = time.perf_counter() - t0
-    print(f"DE wall clock: {t_de:.1f} s over {n_eval[0]} evaluations "
-          f"({t_de/max(n_eval[0],1)*1e3:.0f} ms/eval)")
-    print(f"best chi2: {res.fun:.6e}  at {dict(zip(var_names, res.x))}")
+    t_cma = time.perf_counter() - t_start[0]
+
+    best_x = {k: float(params_out[k].value) for k in cfg.VARY}
+    chi2_best = float(es_result.fbest)
+    print(f"CMA wall clock: {t_cma:.1f} s over {n_eval[0]} evaluations "
+          f"({t_cma/max(n_eval[0],1)*1e3:.0f} ms/eval)")
+    print(f"best chi2: {chi2_best:.6e}  (red {chi2_best/n_data:.4g})  at {best_x}")
 
     out = {
         "implementation": "legacy-numba",
+        "optimiser": "cma",
+        "driver": "gasfir.retrieval.run_global_search",
         "n_points": int(len(sub)),
-        "seed": SEED,
+        "seed": cfg.SEED,
+        "filter": cfg.FILTER,
         "n_residuals": int(len(r)),
+        "n_data": int(n_data),
+        "dt": cfg.DT, "dT": cfg.DTT,
         "t_precompute_s": t_precompute,
         "t_first_residual_s": t_first,
         "t_residual_warm_s": t_resid,
-        "de_maxiter": DE_MAXITER,
-        "de_popsize": DE_POPSIZE,
-        "de_n_eval": n_eval[0],
-        "t_de_s": t_de,
-        "t_per_eval_s": t_de / max(n_eval[0], 1),
-        "chi2_best": float(res.fun),
-        "best": {k: float(v) for k, v in zip(var_names, res.x)},
-        "vary": {k: list(v) for k, v in VARY.items()},
-        "fixed": FIXED,
-        "start": START,
+        "chi2_start": chi2_0,
+        "cma_maxfevals": cfg.CMA_MAXFEVALS,
+        "cma_sigma0": cfg.CMA_SIGMA0,
+        "cma_n_eval": n_eval[0],
+        "t_cma_s": t_cma,
+        "t_per_eval_s": t_cma / max(n_eval[0], 1),
+        "chi2_best_cma": chi2_best,
+        "best_cma": best_x,
+        "trace_cma": [[int(e), float(t), float(c)] for e, t, c in trace],
+        "bounds": {k: list(v) for k, v in cfg.BOUNDS.items()},
+        "fixed": cfg.FIXED,
+        "start": cfg.START,
     }
     (HERE / "results_legacy.json").write_text(json.dumps(out, indent=2))
     print(f"\nwrote {HERE/'results_legacy.json'}")
