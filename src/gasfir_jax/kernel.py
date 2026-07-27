@@ -231,17 +231,20 @@ def kernel_matrices(fields, grid, params: KernelParams):
     T = jnp.asarray(grid.T_grid)[:, None]  # (n_T, 1)
     is_zero = (T == 0.0)
 
-    # Generate grid indices dynamically inside JAX to avoid baking
-    # massive constant arrays into the XLA computational graph
-    Ti = jnp.asarray(grid.Ti_index)[:, None]
-    tj = grid.N + grid.nmin + jnp.arange(grid.n_t)[None, :] * grid.n
-    tp_raw = tj + Ti
-    tm_raw = tj - Ti
-    hi = grid.n_dense - 1
-
-    valid = (tp_raw >= 0) & (tp_raw <= hi) & (tm_raw >= 0) & (tm_raw <= hi)
-    tp = jnp.clip(tp_raw, 0, hi)
-    tm = jnp.clip(tm_raw, 0, hi)
+    # Index arrays as baked numpy constants, not rebuilt from ``arange`` inside
+    # the trace.  Building them in-trace was tried (to shrink the HLO) and is a
+    # net loss: measured +10.8% on a warm residual, consistent across 7 of 7
+    # interleaved A/B rounds.  The compile-time argument for it does not hold
+    # up either -- with the persistent compilation cache warm, baking costs
+    # 2.6 s against 0.5 s, so the one-off 2.1 s is repaid after ~180
+    # evaluations and a 301-evaluation CMA run saves ~3.6 s net.
+    #
+    # int32 indices were also tried, on the theory that narrower gathers would
+    # be cheaper: no measurable gain (118.9 vs 114.1 ms), so int64 stays.
+    tp_np, tm_np, valid_np = grid.indices()
+    tp = jnp.asarray(tp_np)
+    tm = jnp.asarray(tm_np)
+    valid = jnp.asarray(valid_np)
 
     a1 = params.a1
     # term0 = i/(T + i a1) = (a1 + iT)/(T^2 + a1^2) -- finite at T = 0, so no

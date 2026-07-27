@@ -77,9 +77,16 @@ def integrate_oscillating(
     # --- double-where: never let dphi==0 reach the 1/dphi**2 expression ---
     safe_dphi = jnp.where(is_small, jnp.ones_like(dphi), dphi)
 
+    # ``exp(1j*phi1)`` and ``exp(1j*phi2)`` are ``exp(phi[1:])`` and
+    # ``exp(phi[:-1])`` -- overlapping slices of one array.  Evaluating them
+    # separately costs 2(n-1) complex exponentials where n suffice; the
+    # exponentials dominate this routine, which in turn dominates a residual
+    # evaluation.  Compute once, slice twice.
+    e_all = jnp.exp(phi)
+    e2_, e1_ = e_all[:-1], e_all[1:]
+
     exact = (1.0 / (safe_dphi * safe_dphi)) * (
-        jnp.exp(1j * phi1) * (df - 1j * f2 * safe_dphi)
-        - (df - 1j * f1 * safe_dphi) * jnp.exp(1j * phi2)
+        e1_ * (df - 1j * f2 * safe_dphi) - (df - 1j * f1 * safe_dphi) * e2_
     )
     # Coefficient is 1/12, NOT legacy's 0.125.  Expanding the exact branch
     # about dphi = 0 gives
