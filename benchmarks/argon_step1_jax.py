@@ -68,8 +68,6 @@ def build_buckets(table, n_buckets: int, dt, dT, refine, progress=False):
         ds = build_dataset(
             sub, dt=dt, dT=dT, refine=refine,
             relative_sigma=cfg.RELATIVE_SIGMA, progress=False,
-            dT_sparse=cfg.DTT_SPARSE, T_sparse_threshold=cfg.T_SPARSE_THRESHOLD,
-            sparse_schedule=getattr(cfg, "SPARSE_SCHEDULE", None)
         )
         row_order.extend(int(i) for i in idx)
         if progress:
@@ -131,18 +129,12 @@ def main() -> None:
     work = sum(len(b) * b.grid.n_T * b.grid.n_t for b in buckets) / 1e6
 
     # What one shared grid would have cost, for the bucketing write-up.
-    single = build_dataset(sub.iloc[:1], dt=cfg.DT, dT=cfg.DTT, refine=cfg.REFINE,
-                           dT_sparse=cfg.DTT_SPARSE, T_sparse_threshold=cfg.T_SPARSE_THRESHOLD,
-                           sparse_schedule=getattr(cfg, "SPARSE_SCHEDULE", None))
     from gasfir_jax.grids import Grid
     from gasfir_jax.datasets import pulses_from_table
     all_grid = Grid.covering(
-        [p.time_interval() for p in pulses_from_table(sub)], dt=cfg.DT, dT=cfg.DTT,
-        dT_sparse=cfg.DTT_SPARSE, T_sparse_threshold=cfg.T_SPARSE_THRESHOLD,
-        sparse_schedule=getattr(cfg, "SPARSE_SCHEDULE", None)
+        [p.time_interval() for p in pulses_from_table(sub)], dt=cfg.DT, dT=cfg.DTT
     )
     work_shared = len(sub) * all_grid.n_T * all_grid.n_t / 1e6
-    del single
 
     print(f"precompute: {t_precompute:.2f} s   kernel work {work:.0f}M elements "
           f"(one shared grid would be {work_shared:.0f}M, "

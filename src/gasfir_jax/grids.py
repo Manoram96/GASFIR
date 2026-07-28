@@ -46,17 +46,7 @@ class Grid:
     dt: float = 2.0
     dT: float = 0.25
     n_pol: int = 1
-    dT_sparse: float | None = None
-    T_sparse_threshold: float = 50.0
-    sparse_schedule: tuple[tuple[float, float], ...] | None = None
     exact_window: bool = False
-    #: Fraction of ``a1_injection`` the excursion-time grid extends to.  The
-    #: integrand is 99.99%% converged by 0.5 (measured: rel. err <= 1e-4 at
-    #: 200-990 nm, vs 1e-3 targets), so half the T points are pure waste.
-    #: Default 1.0 preserves legacy T_grid for the golden tests; set 0.5 for a
-    #: ~2x speedup.  Legacy has the same idea as ``T_thresh`` but the branch
-    #: using it is commented out (kernels.py:313).
-    T_fraction: float = 1.0
 
     def __post_init__(self) -> None:
         ratio = self.dt / self.dT
@@ -69,19 +59,6 @@ class Grid:
             raise ValueError(f"n_pol must be 1, 2 or 3; got {self.n_pol}")
         if self.t_max <= self.t_min:
             raise ValueError(f"need t_max > t_min; got {self.t_min}, {self.t_max}")
-        if self.dT_sparse is not None:
-            ratio_sparse = self.dT_sparse / self.dT
-            if abs(ratio_sparse - round(ratio_sparse)) > 1e-8:
-                raise ValueError(
-                    f"dT_sparse must be an integer multiple of dT; got {self.dT_sparse} and {self.dT}"
-                )
-        if self.sparse_schedule is not None:
-            for _, dt_val in self.sparse_schedule:
-                ratio_sparse = dt_val / self.dT
-                if abs(ratio_sparse - round(ratio_sparse)) > 1e-8:
-                    raise ValueError(
-                        f"sparse_schedule step must be an integer multiple of dT; got {dt_val} and {self.dT}"
-                    )
 
     # ------------------------------------------------------------------
     # derived integers (all static)
@@ -142,38 +119,13 @@ class Grid:
     @property
     def T_grid(self) -> np.ndarray:
         """Excursion half-times T >= 0 (a.u.), shape ``(n_T,)``."""
-        # In exact mode pin T_max to the lattice point N*dT, so the largest
-        # Ti_index is exactly N and the dense grid is never over-run.
-        T_max = self.N * self.dT if self.exact_window else float(self.a1_injection)
-        T_max *= self.T_fraction
-        if self.sparse_schedule is not None:
-            pieces = []
-            T_prev = 0.0
-            dt_curr = self.dT
-            for T_thresh, dt_next in self.sparse_schedule:
-                if T_prev >= T_max:
-                    break
-                T_end = min(T_max, T_thresh)
-                pieces.append(np.arange(T_prev, T_end + dt_curr, dt_curr, dtype=np.float64))
-                T_prev = T_thresh
-                dt_curr = dt_next
-            if T_prev < T_max:
-                pieces.append(np.arange(T_prev, T_max + dt_curr, dt_curr, dtype=np.float64))
-            return np.unique(np.concatenate(pieces))
-
-        if self.dT_sparse is not None and self.T_sparse_threshold < T_max:
-            t1 = np.arange(0.0, self.T_sparse_threshold, self.dT, dtype=np.float64)
-            t2 = np.arange(self.T_sparse_threshold, T_max + self.dT_sparse, self.dT_sparse, dtype=np.float64)
-            return np.unique(np.concatenate([t1, t2]))
-        
         if self.exact_window:
-            # From the integer lattice, not arange(0, T_max+dT, dT): the latter
-            # admits an extra point whenever T_max+dT rounds up, which makes
-            # n_T wavelength-dependent by one and breaks shape sharing.
-            n_keep = int(round(T_max / self.dT)) + 1
-            return np.arange(n_keep, dtype=np.int64) * self.dT
+            # Straight off the integer lattice.  ``arange(0, T_max+dT, dT)``
+            # admits an extra point whenever ``T_max + dT`` rounds up, which
+            # would make ``n_T`` depend on floating-point luck.
+            return np.arange(self.N + 1, dtype=np.int64) * self.dT
         return np.arange(
-            0.0, T_max + self.dT, self.dT, dtype=np.float64
+            0.0, float(self.a1_injection) + self.dT, self.dT, dtype=np.float64
         )
 
     @property
@@ -234,11 +186,7 @@ class Grid:
         dt: float = 2.0,
         dT: float = 0.25,
         n_pol: int = 1,
-        dT_sparse: float | None = None,
-        T_sparse_threshold: float = 50.0,
-        sparse_schedule: tuple[tuple[float, float], ...] | None = None,
         exact_window: bool = False,
-        T_fraction: float = 1.0,
     ) -> "Grid":
         """Build the smallest grid containing every ``(t_min, t_max)`` given.
 
@@ -252,14 +200,10 @@ class Grid:
         t_max = max(float(b) for _, b in intervals)
         return cls(
             t_min=t_min, t_max=t_max, dt=dt, dT=dT, n_pol=n_pol,
-            dT_sparse=dT_sparse, T_sparse_threshold=T_sparse_threshold,
-            sparse_schedule=sparse_schedule, exact_window=exact_window,
-            T_fraction=T_fraction,
+            exact_window=exact_window,
         )
 
     def with_n_pol(self, n_pol: int) -> "Grid":
         return Grid(
-            self.t_min, self.t_max, self.dt, self.dT, n_pol,
-            self.dT_sparse, self.T_sparse_threshold, self.sparse_schedule,
-            self.exact_window, self.T_fraction,
+            self.t_min, self.t_max, self.dt, self.dT, n_pol, self.exact_window
         )

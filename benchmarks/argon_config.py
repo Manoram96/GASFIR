@@ -37,7 +37,6 @@ def results_path(name: str) -> Path:
     tag = f"n{N_POINTS}"
     if os.environ.get("GASFIR_BENCH_DTT"):
         tag += f"_dT{DTT:g}"
-        tag += "_sparse" if SPARSE_SCHEDULE else "_uniform"
     return Path(__file__).resolve().parent / f"results_{name}_{tag}.json"
 
 #: All 2-cycle pulses below 1000 nm.
@@ -64,26 +63,12 @@ DE_POPSIZE = 15
 # on exactly these for a 200-990 nm set, so pinning them here keeps the two
 # sides evaluating the same discretised model.  See HANDOFF.md
 DT = 2.0
-#: Excursion-time step.  ``GASFIR_BENCH_DTT`` overrides it, and setting
-#: ``GASFIR_BENCH_SPARSE=0`` forces a uniform grid -- together these let a
-#: convergence study drive the same scripts without editing this file.
-DTT = float(os.environ.get("GASFIR_BENCH_DTT", "0.0625"))
+#: Excursion-time step.  0.125 is the validated value: at dt=2 it holds the
+#: probability error near 1e-4 across 200-990 nm.  ``GASFIR_BENCH_DTT``
+#: overrides it for convergence studies.
+DTT = float(os.environ.get("GASFIR_BENCH_DTT", "0.125"))
 REFINE = 2
-DTT_SPARSE = None
-T_SPARSE_THRESHOLD = 50.0
 
-# 0.125/2 = 0.0625 till 5, then 0.125 till 10, 0.25 till 20, 0.5 till 40, and so on.
-SPARSE_SCHEDULE = (
-    (5.0, 0.125),
-    (10.0, 0.25),
-    (20.0, 0.5),
-    (40.0, 1.0),
-    (80.0, 2.0),
-    (160.0, 4.0),
-    (320.0, 8.0),
-)
-if os.environ.get("GASFIR_BENCH_SPARSE", "1") == "0":
-    SPARSE_SCHEDULE = None
 
 RELATIVE_SIGMA = 1e-2
 

@@ -111,10 +111,6 @@ class CosNPulse:
     def time_interval(self):
         return (float(self.t0 - self.tau), float(self.t0 + self.tau))
 
-    @property
-    def w0_dominant(self):
-        return self.w0
-
 
 @register_pytree_node_class
 class SumOfPulses:
@@ -147,10 +143,6 @@ class SumOfPulses:
         hi = max(p.time_interval()[1] for p in self.pulses)
         return (lo, hi)
 
-    @property
-    def w0_dominant(self):
-        return min(float(p.w0_dominant) for p in self.pulses)
-
 
 @register_pytree_node_class
 class DelayedPulse:
@@ -180,10 +172,6 @@ class DelayedPulse:
         lo, hi = self.pulse.time_interval()
         d = float(self.delay)
         return (lo + d, hi + d)
-
-    @property
-    def w0_dominant(self):
-        return self.pulse.w0_dominant
 
 
 @register_pytree_node_class

@@ -118,11 +118,7 @@ def build_dataset(
     refine: int = 4,
     envelope_N: int = 8,
     progress: bool = False,
-    dT_sparse: float | None = None,
-    T_sparse_threshold: float = 50.0,
-    sparse_schedule: tuple[tuple[float, float], ...] | None = None,
     exact_window: bool = False,
-    T_fraction: float = 1.0,
 ) -> Dataset:
     """Precompute Layers 1 and 2 for every row -- the once-only cost.
 
@@ -144,9 +140,7 @@ def build_dataset(
     pulses = pulses_from_table(table, n_pol=n_pol, envelope_N=envelope_N)
     grid = Grid.covering(
         [p.time_interval() for p in pulses], dt=dt, dT=dT, n_pol=n_pol,
-        dT_sparse=dT_sparse, T_sparse_threshold=T_sparse_threshold,
-        sparse_schedule=sparse_schedule, exact_window=exact_window,
-        T_fraction=T_fraction,
+        exact_window=exact_window,
     )
 
     per_pulse = []
