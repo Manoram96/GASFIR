@@ -1,0 +1,1567 @@
+"""Three-phase parameter retrieval, JAX-native.
+
+Mirrors the structure of legacy ``gasfir.retrieval`` -- global search, local
+polish, uncertainty quantification -- with the same ``RetrievalConfig`` /
+``RetrievalResult`` shape, but none of ``lmfit``, ``emcee``,
+``scipy.optimize`` or ``cma``.
+
+Why this differs from a naive JAX port
+--------------------------------------
+The obvious translation is BFGS on ``jax.grad`` plus NUTS.  Measured on the
+20-pulse Argon set (``benchmarks/profile_hotpath.py``), that is the wrong
+architecture for *this* objective:
+
+============================  =========  ==============
+operation                     time       x residual
+============================  =========  ==============
+residual                      229 ms     1.0
+``jacfwd(residual)``          1137 ms    5.0
+``jax.grad(chi2)`` (reverse)  7279 ms    31.8
+``jax.hessian(chi2)``         168 s      735
+============================  =========  ==============
+
+Reverse mode is 6x *worse* than forward here because it tapes the whole
+``(n_T, n_t)`` kernel, and the parameter vector is only 3-7 long.  Three
+consequences shape this module:
+
+1. **Everything derivative-based uses forward mode.**  ``jacfwd`` of the
+   residual vector, never ``grad`` of the scalar chi2.
+2. **The Hessian is never formed.**  Least squares gives it for free as
+   ``J^T J``, at 1.14 s against 168 s -- and with the right normalisation:
+   since ``chi2 = sum r^2`` and ``-log L = chi2 / 2``, the Hessian of the
+   negative log-likelihood is ``J^T J``, so ``Cov = (J^T J)^-1`` directly, with
+   no factor of two.
+3. **Sampling is gradient-free.**  A gradient costs 31.8 residuals, so NUTS
+   would spend ~2 h per sample at ``tree_depth=10``.  The affine-invariant
+   ensemble sampler below is emcee's algorithm written in JAX: no gradients,
+   and ``vmap`` over walkers is exactly the axis an accelerator wants.
+
+On penalties
+------------
+Legacy wrapped the residual to replace NaN with a large finite value.  That is
+not reproduced.  The local solver stays inside the box by *projection*, not by
+penalty, so no discontinuity ever reaches a derivative; the sampler uses a hard
+``-inf`` outside the box, which is correct for a Metropolis accept/reject step
+and never differentiated.
+"""
+
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass, field, replace
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+
+#: Plateau rule from legacy ``retrieval.py:818-859``.
+PLATEAU_THR = 0.005
+
+__all__ = [
+    "Parameter",
+    "Parameters",
+    "RetrievalConfig",
+    "RetrievalResult",
+    "run_global_search",
+    "run_local_polish",
+    "laplace_covariance",
+    "run_mcmc",
+    "validation_metrics",
+    "cleanest_value",
+    "clean_report",
+    "setup_parameters",
+    "cold_start_params",
+    "compare_to_stored",
+    "autocorr_time",
+    "ChainWriter",
+    "save_chain",
+    "load_chain",
+    "save_result",
+    "load_result",
+    "post_process_mcmc",
+    "generate_latex_summary",
+    "generate_corner_plot",
+    "generate_trace_plot",
+    "retrieve",
+]
+
+
+# ---------------------------------------------------------------------------
+# Parameter container -- replaces lmfit.Parameters
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class Parameter:
+    """One fit parameter.
+
+    Attributes:
+        value: Current value.
+        vary: Whether the parameter is searched.  Fixed parameters are passed
+            through to the model untouched.
+        min: Lower bound (``-inf`` for unbounded).
+        max: Upper bound.
+        stderr: 1-sigma uncertainty, filled in by the Laplace step or by MCMC.
+    """
+
+    value: float
+    vary: bool = True
+    min: float = -np.inf
+    max: float = np.inf
+    stderr: Optional[float] = None
+
+    def clipped(self, v: float) -> float:
+        return float(np.clip(v, self.min, self.max))
+
+
+class Parameters(dict):
+    """Ordered ``name -> Parameter`` map with vector round-tripping.
+
+    Deliberately a plain ``dict`` subclass rather than a pytree: the *free
+    parameter vector* is what crosses into JAX, and it is a dense array.
+    Keeping the bookkeeping on the host avoids making every traced function
+    depend on a structure whose ``vary`` flags are static anyway.
+    """
+
+    def add(self, name: str, value: float, vary: bool = True,
+            min: float = -np.inf, max: float = np.inf) -> None:
+        self[name] = Parameter(float(value), bool(vary), float(min), float(max))
+
+    # -- free-parameter views -------------------------------------------
+    @property
+    def free_names(self) -> List[str]:
+        return [k for k, p in self.items() if p.vary]
+
+    @property
+    def values_dict(self) -> Dict[str, float]:
+        return {k: p.value for k, p in self.items()}
+
+    def to_vector(self) -> np.ndarray:
+        return np.array([self[k].value for k in self.free_names], dtype=float)
+
+    def bounds(self) -> Tuple[np.ndarray, np.ndarray]:
+        lo = np.array([self[k].min for k in self.free_names], dtype=float)
+        hi = np.array([self[k].max for k in self.free_names], dtype=float)
+        return lo, hi
+
+    def updated(self, x: Sequence[float]) -> "Parameters":
+        """Copy with the free parameters set from ``x`` (bounds respected)."""
+        out = Parameters({k: replace(p) for k, p in self.items()})
+        for k, v in zip(self.free_names, np.asarray(x, dtype=float)):
+            out[k].value = out[k].clipped(v)
+        return out
+
+    def set_stderr(self, errs: Sequence[float]) -> None:
+        for k, e in zip(self.free_names, errs):
+            self[k].stderr = None if e is None or not np.isfinite(e) else float(e)
+
+
+# ---------------------------------------------------------------------------
+# Configuration and result
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class RetrievalConfig:
+    """Settings for the three phases.
+
+    ``emcee_pool``, ``de_workers`` and ``ls_method`` are gone: there is no
+    process pool (walkers are vectorised), no scipy DE, and one local method.
+    """
+
+    medium_name: str = "unknown"
+    output_dir: Optional[str] = None
+
+    # --- phase 1: global search ---
+    global_method: str = "cma"
+    cma_sigma0: float = 0.3
+    cma_maxfevals: int = 3000
+    cma_seed: int = 42
+    #: Optional evosax strategy *class*.  When given, phase 1 uses it and
+    #: evaluates the whole population under one ``vmap``.  Left ``None`` the
+    #: built-in driver runs, which is verified bit-identical to legacy CMA-ES
+    #: (``benchmarks/check_cma_parity.py``).  Population vectorisation only
+    #: pays on an accelerator; the pulse axis already saturates a CPU.
+    evosax_strategy: Optional[object] = field(default=None, repr=False)
+
+    # --- phase 2: local polish (Levenberg-Marquardt, forward-mode Jacobian) ---
+    lm_max_iter: int = 60
+    lm_lambda0: float = 1e-3
+    lm_tol: float = 1e-10
+    #: Convergence on the *projected* gradient, relative to ||r||.  Needed
+    #: because with an active bound the full gradient never goes to zero.
+    lm_gtol: float = 1e-8
+    #: How to evaluate the Jacobian.
+    #:
+    #: ``"batched"``     -- ``jacfwd``: all tangents at once, peak memory
+    #:                     ``(1 + n_free)`` x the primal working set.
+    #: ``"columnwise"``  -- one ``jvp`` per parameter: identical FLOP count,
+    #:                     peak ``2`` x the primal, ``n_free`` sequential passes.
+    #: ``"auto"``        -- ask :func:`gasfir_jax.resources.jacobian_mode`,
+    #:                     which compares the batched footprint against the
+    #:                     machine's budget.  Requires
+    #:                     :attr:`max_grid_elements`; without it, falls back to
+    #:                     the conservative columnwise path.
+    #:
+    #: This is not a micro-optimisation.  On a 6.34M-element grid with 5 free
+    #: parameters the batched form wants ~19 GB; on a 16 GB machine that meant
+    #: 7.5 GB of swap and a run that never finished.
+    lm_jacobian_mode: str = "auto"
+    #: Largest ``n_T * n_t`` in the dataset.  The retrieval module cannot see
+    #: inside an opaque ``residual_fn``, so the caller -- which built the
+    #: buckets -- has to supply it for ``"auto"`` to make a memory-based
+    #: decision instead of a conservative guess.
+    max_grid_elements: Optional[int] = None
+    #: Scale the covariance by reduced chi2, as lmfit and ``curve_fit``
+    #: (``absolute_sigma=False``) do.  Appropriate when ``sigma`` is a relative
+    #: guess rather than a calibrated uncertainty, which it is here.
+    scale_covar: bool = True
+
+    # --- phase 3: affine-invariant ensemble sampler ---
+    mcmc_nwalkers: Optional[int] = None
+    mcmc_nsteps: int = 3000
+    mcmc_burn_fraction: float = 0.3
+    mcmc_thin: int = 10
+    mcmc_seed: int = 0
+    #: Stretch-move scale ``a``; 2.0 is the Goodman & Weare / emcee default.
+    mcmc_stretch_a: float = 2.0
+    #: Walkers evaluated per ``lax.map`` chunk.  ``"auto"`` asks
+    #: :mod:`gasfir_jax.resources`, which returns 1 on a CPU -- one grid already
+    #: saturates every core, so batching walkers there costs memory and buys
+    #: nothing -- and widens it on an accelerator, where the outer axis is also
+    #: what gets sharded across devices.
+    mcmc_walker_chunk: object = "auto"
+    #: Initial ball around the phase-2 optimum, as a fraction of each bound
+    #: width.  Used only if no Laplace covariance is available.
+    mcmc_init_scatter: float = 1e-3
+
+    #: Replace each fitted value with the tidiest number inside its 1-sigma
+    #: interval (:func:`cleanest_value`).  This is how the stored constants
+    #: came to be -- ``a1 = 4.4``, ``a5 = a6 = 1`` were never measured to those
+    #: digits, they are the simplest values the error bars could not exclude.
+    #: Off by default: it must be a deliberate act, because it moves the
+    #: reported optimum away from the chi2 minimum.
+    snap_values: bool = False
+    #: Published values snapping should prefer if they survive the interval.
+    snap_reference: Optional[Dict[str, float]] = field(default=None, repr=False)
+    #: Report every non-finite objective evaluation with the parameters that
+    #: produced it.  Worth turning on whenever ``a4`` is free: it enters as
+    #: ``term0**(1.5 + a4)`` and ``term0 ~ i/T``, so ``a4 < -1.5`` makes the
+    #: pre-exponential grow with T and the large-T tail can overflow.
+    verbose: bool = False
+    trial_run: bool = False
+    latex_mapping: Optional[Dict[str, str]] = field(default=None, repr=False)
+
+
+@dataclass
+class RetrievalResult:
+    """Outcome of a retrieval run.  Same fields as legacy, minus lmfit."""
+
+    params: Parameters
+    var_names: List[str]
+    chisqr: float = 0.0
+    redchi: float = 0.0
+    ndata: int = 0
+    nvarys: int = 0
+    covar: Optional[np.ndarray] = None
+    flat_samples: Optional[np.ndarray] = None
+    lnprob: Optional[np.ndarray] = None
+    acceptance_fraction: Optional[float] = None
+    val_stats: Dict = field(default_factory=dict)
+    global_result: object = field(default=None, repr=False)
+    local_result: object = field(default=None, repr=False)
+    method: str = ""
+    timings: Dict[str, float] = field(default_factory=dict)
+    #: Per-parameter fitted value, interval and tidiest value (see
+    #: :func:`clean_report`).  Populated whenever stderr is available.
+    snap: Dict[str, dict] = field(default_factory=dict)
+    #: chi2 at the snapped values, when snapping was applied.
+    chisqr_snapped: Optional[float] = None
+
+
+# ---------------------------------------------------------------------------
+# Objective plumbing
+# ---------------------------------------------------------------------------
+
+
+def _free_residual(residual_fn: Callable, params: Parameters) -> Callable:
+    """Wrap ``residual_fn(values_dict) -> (n,)`` as ``f(x_free) -> (n,)``."""
+    free = params.free_names
+    fixed = {k: p.value for k, p in params.items() if not p.vary}
+
+    def f(x):
+        d = dict(fixed)
+        d.update({k: x[i] for i, k in enumerate(free)})
+        return residual_fn(d)
+
+    return f
+
+
+def _normalise_maps(params: Parameters):
+    """Physical <-> unit-box maps.
+
+    CMA-ES starts isotropic, so bounds differing by orders of magnitude would
+    leave the wide directions unexplored.  Legacy normalises for the same
+    reason (``retrieval.py:725``).
+    """
+    lo, hi = params.bounds()
+    if not np.all(np.isfinite(lo)) or not np.all(np.isfinite(hi)):
+        raise ValueError("global search needs finite bounds on every free "
+                         "parameter")
+    width = hi - lo
+    return (lambda t: (np.asarray(t) - lo) / width,
+            lambda u: lo + np.asarray(u) * width)
+
+
+# ---------------------------------------------------------------------------
+# Phase 1 -- global search
+# ---------------------------------------------------------------------------
+
+
+def run_global_search(residual_fn: Callable, params: Parameters,
+                      config: RetrievalConfig):
+    """CMA-ES over the unit box.
+
+    Args:
+        residual_fn: ``f(values_dict) -> residual vector``.
+        params: Starting values and bounds.
+        config: See :class:`RetrievalConfig`.
+
+    Returns:
+        ``(params, info)`` with ``params`` at the best point found.
+    """
+    import cma  # host-side optimiser; only the objective touches the device
+
+    free = params.free_names
+    to_u, to_x = _normalise_maps(params)
+    f = _free_residual(residual_fn, params)
+    chi2 = jax.jit(lambda x: jnp.sum(f(x) ** 2))
+
+    n_eval = [0]
+    trace: List[Tuple[int, float, float]] = []
+    best = [np.inf]
+
+    n_bad = [0]
+
+    def obj(u):
+        n_eval[0] += 1
+        theta = to_x(np.clip(u, 0.0, 1.0))
+        v = float(chi2(jnp.asarray(theta)))
+        if not np.isfinite(v):
+            n_bad[0] += 1
+            if config.verbose and n_bad[0] <= 20:
+                vals = "  ".join(f"{k}={t:+.4g}" for k, t in zip(free, theta))
+                print(f"    [non-finite chi2 #{n_bad[0]} at eval "
+                      f"{n_eval[0]}]  {vals}", flush=True)
+            # CMA-ES is derivative-free, so a hard reject here is safe -- it is
+            # not the smooth-barrier situation that ruled out NaN penalties in
+            # the differentiated path.  inf, not nan: cma treats nan as
+            # "unevaluated" and can stall on it.
+            return float(np.inf)
+        if v < best[0]:
+            best[0] = v
+            trace.append((n_eval[0], time.perf_counter(), v))
+        return v
+
+    if config.evosax_strategy is not None:
+        return _global_search_evosax(chi2, params, config, to_u, to_x)
+
+    budget = 100 if config.trial_run else config.cma_maxfevals
+    opts = cma.CMAOptions()
+    opts["bounds"] = [[0.0] * len(free), [1.0] * len(free)]
+    opts["maxfevals"] = budget
+    opts["verbose"] = -9
+    opts["verb_log"] = 0
+    opts["seed"] = config.cma_seed
+    # Legacy disables every early-stopping heuristic so the run reaches the
+    # requested budget; convergence is judged from the trace instead.
+    opts["popsize"] = 4 + int(3 * np.log(len(free)))
+    for k, v in (("CMA_diagonal", 0), ("tolx", 0), ("tolfun", 0),
+                 ("tolstagnation", int(1e9)), ("tolconditioncov", 1e30),
+                 ("tolflatfitness", int(1e9)), ("maxiter", int(1e9))):
+        opts[k] = v
+
+    t0 = time.perf_counter()
+    es = cma.CMAEvolutionStrategy(to_u(params.to_vector()).tolist(),
+                                  config.cma_sigma0, opts)
+    # Explicit ask/tell, matching legacy ``retrieval.py:877-880`` exactly.
+    # ``es.optimize()`` is NOT equivalent: it goes through ``ask_and_eval``,
+    # which resamples infeasible or non-finite candidates, so the trajectory
+    # diverges from legacy's and the evaluation count stops matching what the
+    # objective actually saw.  Measured: same seed and budget gave chi2 2.15e4
+    # here against legacy's 9.57e3 until this was made a plain loop.
+    plateau_win = max(20, budget // 100)
+    history: List[float] = []
+    while not es.stop():
+        X = es.ask()
+        fit = [obj(x) for x in X]
+        es.tell(X, fit)
+        history.append(float(es.result.fbest))
+        if len(history) >= plateau_win:
+            oldest = history[-plateau_win]
+            if (oldest - history[-1]) / max(abs(oldest), 1e-12) < PLATEAU_THR:
+                break
+    elapsed = time.perf_counter() - t0
+
+    out = params.updated(to_x(es.result.xbest))
+    if n_bad[0]:
+        print(f"  [global] {n_bad[0]}/{n_eval[0]} evaluations were non-finite "
+              f"({100*n_bad[0]/max(n_eval[0],1):.1f}%)", flush=True)
+    info = dict(method="cma", n_eval=n_eval[0], chi2=float(es.result.fbest),
+                n_nonfinite=n_bad[0], seconds=elapsed,
+                trace=[(n, t - t0, c) for n, t, c in trace])
+    return out, info
+
+
+def _global_search_evosax(chi2, params, config, to_u, to_x):
+    """Population-vectorised CMA-ES via an evosax strategy class.
+
+    Kept behind ``config.evosax_strategy`` because the win is accelerator-only:
+    the residual already ``vmap``s over pulses, so on a CPU a vectorised
+    population multiplies peak memory without adding usable parallelism.
+    """
+    import evosax  # noqa: F401  (imported for the error message if missing)
+
+    free = params.free_names
+    rng = jax.random.PRNGKey(config.cma_seed)
+    strategy = config.evosax_strategy(popsize=4 + int(3 * np.log(len(free))),
+                                      num_dims=len(free))
+    state = strategy.initialize(rng, strategy.default_params)
+    batched = jax.jit(jax.vmap(lambda u: chi2(
+        jnp.asarray(to_x(jnp.clip(u, 0.0, 1.0))))))
+
+    t0 = time.perf_counter()
+    n_eval = 0
+    budget = 100 if config.trial_run else config.cma_maxfevals
+    while n_eval < budget:
+        rng, sub = jax.random.split(rng)
+        u, state = strategy.ask(sub, state, strategy.default_params)
+        fitness = batched(u)
+        state = strategy.tell(u, fitness, state, strategy.default_params)
+        n_eval += u.shape[0]
+
+    out = params.updated(to_x(np.asarray(state.best_member)))
+    return out, dict(method="evosax", n_eval=n_eval,
+                     chi2=float(state.best_fitness),
+                     seconds=time.perf_counter() - t0, trace=[])
+
+
+# ---------------------------------------------------------------------------
+# Phase 2 -- local polish and the Laplace approximation
+# ---------------------------------------------------------------------------
+
+
+def run_local_polish(residual_fn: Callable, params: Parameters,
+                     config: RetrievalConfig):
+    """Levenberg-Marquardt with an exact forward-mode Jacobian.
+
+    Gauss-Newton rather than BFGS on the scalar chi2, for two reasons that are
+    measured rather than assumed: ``jacfwd`` of the residual costs 5.0
+    residuals against 31.8 for a reverse-mode scalar gradient, and the same
+    Jacobian yields ``J^T J`` -- the covariance -- at no extra cost.
+
+    Bounds are honoured by projecting each trial step into the box.  No penalty
+    term is added, so nothing discontinuous ever reaches the Jacobian.
+    """
+    # Declare the derivative width *before* anything is traced: chunk sizes
+    # inside the residual are chosen at trace time, and a batched Jacobian
+    # holds 1 + n_free copies of the kernel working set.
+    from .resources import set_tangent_width
+
+    n_free = len(params.free_names)
+    mode = config.lm_jacobian_mode
+    if mode == "auto":
+        if config.max_grid_elements:
+            from .resources import jacobian_mode
+
+            mode, why = jacobian_mode(config.max_grid_elements, n_free)
+        else:
+            mode, why = "columnwise", ("no max_grid_elements given; taking the "
+                                       "memory-safe path")
+        if config.verbose:
+            print(f"    [LM] jacobian {mode}: {why}", flush=True)
+    set_tangent_width(1 if mode == "columnwise" else n_free)
+
+    f = _free_residual(residual_fn, params)
+    res = jax.jit(f)
+    if mode == "columnwise":
+        # n sequential JVPs.  Same total arithmetic as jacfwd -- forward mode
+        # costs one pass per parameter either way -- but only ever one tangent
+        # is live, so the peak is 2x the primal instead of (1 + n)x.
+        _jvp = jax.jit(lambda x, v: jax.jvp(f, (x,), (v,))[1])
+        _basis = np.eye(n_free)
+
+        def jac(x):
+            return np.stack(
+                [np.asarray(_jvp(jnp.asarray(x), jnp.asarray(e)))
+                 for e in _basis], axis=1)
+    else:
+        _jacfwd = jax.jit(jax.jacfwd(f))
+
+        def jac(x):
+            return np.asarray(_jacfwd(jnp.asarray(x)))
+    if config.verbose:
+        print(f"    [LM] jacobian mode: {mode} ({n_free} free params)",
+              flush=True)
+    lo, hi = params.bounds()
+
+    x = params.to_vector()
+    r = np.asarray(res(jnp.asarray(x)))
+    cost = float(r @ r)
+    lam = config.lm_lambda0
+    n_res = n_jac = 0
+    t0 = time.perf_counter()
+
+    n_bad = 0
+    n_bad = 0
+    bound_tol = 1e-12
+    n_iter = 0
+    reason = "max_iter"
+    for _ in range(config.lm_max_iter):
+        n_iter += 1
+        J = jac(x)
+        n_jac += 1
+        if not np.all(np.isfinite(J)):
+            n_bad += 1
+            reason = "non-finite Jacobian"
+            if config.verbose:
+                print(f"    [LM] non-finite Jacobian at "
+                      f"{dict(zip(params.free_names, np.round(x, 6)))}; stopping",
+                      flush=True)
+            break
+        JTJ = J.T @ J
+        g = J.T @ r
+
+        # --- active set -------------------------------------------------
+        # A parameter sitting on a bound whose step would push it further out
+        # is *constrained*: leaving it in the linear system means solving for a
+        # move that clipping then throws away, and the tiny leftover progress
+        # never trips lm_tol.  That is what made this loop run its full
+        # iteration cap.  Freeze those directions and re-solve in the free
+        # subspace, repeating until the set stops changing.
+        free = np.ones_like(x, dtype=bool)
+        dx = np.zeros_like(x)
+        for _ in range(len(x) + 1):
+            idx = np.flatnonzero(free)
+            if idx.size == 0:
+                break
+            A = JTJ[np.ix_(idx, idx)]
+            A = A + lam * np.diag(np.maximum(np.diag(A), 1e-12))
+            try:
+                step = np.linalg.solve(A, -g[idx])
+            except np.linalg.LinAlgError:
+                step = np.zeros(idx.size)
+            dx[:] = 0.0
+            dx[idx] = step
+            newly = (((x <= lo + bound_tol) & (dx < 0))
+                     | ((x >= hi - bound_tol) & (dx > 0))) & free
+            if not newly.any():
+                break
+            free &= ~newly
+
+        # Converged when the projected gradient is flat: the correct test under
+        # constraints, since ||g|| itself stays large at an active bound.
+        if free.any() and np.linalg.norm(g[free]) <= config.lm_gtol * max(
+                1.0, np.linalg.norm(r)):
+            reason = "projected gradient"
+            break
+        if not free.any():
+            reason = "all parameters at bounds"
+            break
+
+        improved = False
+        rel = np.inf
+        for _ in range(12):
+            if not np.all(np.isfinite(dx)):
+                lam *= 10.0
+                break
+            xn = np.clip(x + dx, lo, hi)
+            rn = np.asarray(res(jnp.asarray(xn)))
+            n_res += 1
+            cn = float(rn @ rn)
+            if not np.isfinite(cn):
+                n_bad += 1
+                if config.verbose:
+                    vals = "  ".join(f"{k}={v:+.4g}" for k, v in
+                                     zip(params.free_names, xn))
+                    print(f"    [LM] non-finite chi2 at  {vals}", flush=True)
+                lam *= 10.0
+                dx *= 0.5
+                continue
+            if cn < cost:
+                rel = (cost - cn) / max(cost, 1e-300)
+                x, r, cost = xn, rn, cn
+                lam = max(lam * 0.3, 1e-12)
+                improved = True
+                break
+            lam *= 10.0
+            dx *= 0.5
+        if not improved:
+            reason = "no improving step"
+            break
+        if rel < config.lm_tol:
+            reason = "relative cost"
+            break
+
+    J = jac(x)
+    n_jac += 1
+    out = params.updated(x)
+    info = dict(method="levenberg-marquardt", n_residual=n_res, n_jacobian=n_jac,
+                n_nonfinite=n_bad, n_iter=n_iter, stop_reason=reason,
+                jacobian_mode=mode, chi2=cost,
+                seconds=time.perf_counter() - t0, jacobian=J)
+    return out, info
+
+
+def laplace_covariance(J: np.ndarray, chi2: float, n_data: int, n_vary: int,
+                       scale_covar: bool = True) -> Optional[np.ndarray]:
+    r"""Covariance from the Gauss-Newton Hessian, ``(J^T J)^{-1}``.
+
+    The residuals are already divided by ``sigma``, so ``chi2 = sum r^2`` and
+    ``-\log L = chi2/2``.  The Hessian of the negative log-likelihood is then
+    ``J^T J`` (dropping the second-derivative term, which vanishes at a good
+    fit), giving ``Cov = (J^T J)^{-1}`` -- no factor of two.  Taking
+    ``jax.hessian`` of chi2 and inverting it would need that factor, and costs
+    168 s against 1.14 s here.
+
+    Args:
+        J: Jacobian of the residual vector, ``(n_data, n_vary)``.
+        chi2: Sum of squared residuals at the optimum.
+        n_data: Number of residuals.
+        n_vary: Number of free parameters.
+        scale_covar: Multiply by reduced chi2, as lmfit does by default.  Right
+            when ``sigma`` encodes relative weights rather than absolute
+            uncertainties.
+
+    Returns:
+        ``(n_vary, n_vary)`` covariance, or ``None`` if ``J^T J`` is singular.
+    """
+    JTJ = J.T @ J
+    try:
+        cov = np.linalg.inv(JTJ)
+    except np.linalg.LinAlgError:
+        return None
+    if not np.all(np.isfinite(cov)):
+        return None
+    if scale_covar:
+        dof = max(n_data - n_vary, 1)
+        cov = cov * (chi2 / dof)
+    return cov
+
+
+# ---------------------------------------------------------------------------
+# Phase 3 -- affine-invariant ensemble sampler
+# ---------------------------------------------------------------------------
+
+
+def _stretch_step(log_prob_batch, x, lp, key, a, lo, hi):
+    """One Goodman & Weare stretch sweep, both halves.
+
+    The ensemble is split in two; each half is proposed against the *other*
+    half only.  That is what keeps the moves valid when a whole half is updated
+    simultaneously, and it is what makes the update vectorisable.
+    """
+    n, d = x.shape
+    half = n // 2
+    n_acc = 0
+
+    for first in (True, False):
+        # `first` is a Python bool, so these slices are static and only the
+        # active half is ever handed to the model.  Masking a full-ensemble
+        # evaluation instead would double the cost of the whole sampler, which
+        # is the dominant term here.
+        sl = slice(0, half) if first else slice(half, n)
+        comp_lo = half if first else 0
+        x_act, lp_act = x[sl], lp[sl]
+
+        key, k_partner, k_z, k_acc = jax.random.split(key, 4)
+        partner = comp_lo + jax.random.randint(k_partner, (half,), 0, half)
+        xj = x[partner]
+
+        # z ~ g(z) = 1/sqrt(z) on [1/a, a]
+        u = jax.random.uniform(k_z, (half,))
+        z = ((a - 1.0) * u + 1.0) ** 2 / a
+
+        y = xj + z[:, None] * (x_act - xj)
+        inside = jnp.all((y >= lo) & (y <= hi), axis=-1)
+        # Out-of-box proposals are rejected outright.  That is a hard cut, but
+        # it is a Metropolis accept/reject on a prior, never differentiated --
+        # unlike the legacy NaN penalty this replaces, which sat inside the
+        # objective a derivative had to pass through.
+        lp_y = jnp.where(inside, log_prob_batch(y), -jnp.inf)
+
+        log_acc = (d - 1.0) * jnp.log(z) + lp_y - lp_act
+        accept = jnp.log(jax.random.uniform(k_acc, (half,))) < log_acc
+        x = x.at[sl].set(jnp.where(accept[:, None], y, x_act))
+        lp = lp.at[sl].set(jnp.where(accept, lp_y, lp_act))
+        n_acc = n_acc + jnp.sum(accept)
+
+    return x, lp, key, n_acc
+
+
+def run_mcmc(residual_fn: Callable, params: Parameters,
+             config: RetrievalConfig, cov: Optional[np.ndarray] = None,
+             sigma_scale: float = 1.0):
+    """Affine-invariant ensemble sampling -- emcee's algorithm, in JAX.
+
+    Gradient-free by design: a reverse-mode gradient of this objective costs
+    31.8 residuals, so a NUTS trajectory of even 32 leapfrog steps would be
+    1000x the cost of one ensemble sweep per walker.  Walkers are the natural
+    parallel axis and ``vmap`` takes them directly.
+
+    Args:
+        residual_fn: ``f(values_dict) -> residual vector``.
+        params: Starting point; usually the phase-2 optimum.
+        config: See :class:`RetrievalConfig`.
+        cov: Laplace covariance used to seed the walker ball.  Falling back to
+            ``mcmc_init_scatter`` when ``None``.
+        sigma_scale: Multiplies the assumed ``sigma``, i.e. divides chi2 by
+            ``sigma_scale**2``.  This is what keeps phases 2 and 3 describing
+            the *same* posterior.  With ``scale_covar=True`` the Laplace
+            covariance is inflated by reduced chi2; unless the likelihood here
+            is widened to match, the two phases report error bars differing by
+            ``sqrt(redchi)`` -- a factor of 24 on the Argon set, which looks
+            like a bug in one of them and is really a mismatch of assumptions.
+
+    Returns:
+        ``(params, info)`` with ``stderr`` set from the posterior.
+    """
+    free = params.free_names
+    d = len(free)
+    lo, hi = params.bounds()
+    f = _free_residual(residual_fn, params)
+
+    inv_var = 1.0 / (sigma_scale ** 2)
+
+    def log_prob_one(x):
+        r = f(x)
+        return -0.5 * inv_var * jnp.sum(r ** 2)
+
+    n_walk = config.mcmc_nwalkers or max(32, 4 * d)
+    if n_walk % 2:
+        n_walk += 1
+    chunk = config.mcmc_walker_chunk
+    if chunk == "auto":
+        from .resources import detect, plan_kernel
+
+        prof = detect()
+        # grid_elements is unknown here (residual_fn is opaque), so plan on the
+        # outer axis alone: on CPU this is 1, on an accelerator it follows the
+        # device count.  A caller that knows its grid can pass an integer.
+        chunk = plan_kernel(1, 1, n_outer=n_walk, profile=prof).outer_chunk
+    chunk = max(1, int(chunk))
+    log_prob_batch = jax.jit(
+        lambda X: jax.lax.map(log_prob_one, X, batch_size=chunk)
+    )
+
+    n_steps = 50 if config.trial_run else config.mcmc_nsteps
+
+    # --- initial ball: Laplace covariance if we have it -----------------
+    rng = np.random.default_rng(config.mcmc_seed)
+    x0 = params.to_vector()
+    if cov is not None and np.all(np.isfinite(cov)):
+        try:
+            start = rng.multivariate_normal(x0, cov, size=n_walk)
+        except np.linalg.LinAlgError:
+            start = x0 + rng.normal(size=(n_walk, d)) * config.mcmc_init_scatter
+    else:
+        scale = config.mcmc_init_scatter * np.where(
+            np.isfinite(hi - lo), hi - lo, 1.0)
+        start = x0 + rng.normal(size=(n_walk, d)) * scale
+    start = np.clip(start, lo, hi)
+
+    x = jnp.asarray(start)
+    lp = log_prob_batch(x)
+    key = jax.random.PRNGKey(config.mcmc_seed)
+    lo_j, hi_j = jnp.asarray(lo), jnp.asarray(hi)
+
+    chain = np.empty((n_steps, n_walk, d))
+    lnp = np.empty((n_steps, n_walk))
+    n_acc = 0
+    t0 = time.perf_counter()
+    for i in range(n_steps):
+        x, lp, key, acc = _stretch_step(
+            log_prob_batch, x, lp, key, config.mcmc_stretch_a, lo_j, hi_j)
+        chain[i] = np.asarray(x)
+        lnp[i] = np.asarray(lp)
+        n_acc += int(acc)
+
+    burn = int(config.mcmc_burn_fraction * n_steps)
+    thin = max(1, config.mcmc_thin)
+    flat = chain[burn::thin].reshape(-1, d)
+    flat_lnp = lnp[burn::thin].reshape(-1)
+
+    out = params.updated(np.median(flat, axis=0))
+    out.set_stderr(np.std(flat, axis=0))
+    info = dict(method="ensemble-mcmc", n_walkers=n_walk, n_steps=n_steps,
+                sigma_scale=sigma_scale,
+                acceptance_fraction=n_acc / (n_steps * n_walk),
+                seconds=time.perf_counter() - t0,
+                flat_samples=flat, lnprob=flat_lnp,
+                covar=np.cov(flat, rowvar=False))
+    return out, info
+
+
+def validation_metrics(residual_fn: Callable, params: Parameters,
+                       sigma: np.ndarray) -> Dict[str, float]:
+    """Out-of-sample statistics on a held-out set.
+
+    Same keys as legacy ``compute_validation_metrics`` so the reporting code
+    downstream is unchanged: ``N``, ``chisqr``, ``redchi``, ``rmse``.  Note
+    legacy divides by ``N`` rather than by the degrees of freedom -- correct
+    here, since no parameter was fitted to these points.
+
+    Args:
+        residual_fn: ``f(values_dict) -> (model - data) / sigma`` on the
+            held-out set.
+        params: Best-fit parameters.
+        sigma: The per-point sigma used inside ``residual_fn``; needed to undo
+            the weighting for ``rmse``, which legacy reports in data units.
+    """
+    r = np.asarray(residual_fn(params.values_dict))
+    chisqr = float(r @ r)
+    n = int(r.size)
+    return {"N": n, "chisqr": chisqr, "redchi": chisqr / max(n, 1),
+            "rmse": float(np.sqrt(np.mean((r * np.asarray(sigma)) ** 2)))}
+
+
+# ---------------------------------------------------------------------------
+# "Simplest number consistent with the error bar"
+# ---------------------------------------------------------------------------
+
+
+def cleanest_value(value: float, stderr: float,
+                   initial: Optional[float] = None) -> float:
+    """The tidiest number inside ``value +- stderr``.
+
+    Port of legacy ``get_cleanest_value``.  This is what justifies the
+    hard-coded constants in the stored parameter sets: ``a1 = 4.4``,
+    ``a5 = a6 = 1``, ``a4 = 0`` were not measured to those digits, they are the
+    simplest values the error bars could not exclude.  Re-deriving them is
+    therefore a *test* of those constants, not a replacement for them.
+
+    Priority, unchanged from legacy:
+
+    1. ``initial`` if the interval contains it -- keeps a previously published
+       constant rather than churning it for a fit-noise-level change.
+    2. ``0.0`` if the interval contains zero.
+    3. The fewest-significant-figure rounding of the value or either endpoint
+       that still lands inside.
+    4. ``value`` itself.
+
+    Args:
+        value: Best-fit value (or posterior median).
+        stderr: 1-sigma uncertainty.
+        initial: Prior/published value, if any.
+    """
+    if stderr is None or not np.isfinite(stderr):
+        return float(value)
+    low, high = value - stderr, value + stderr
+    if initial is not None and low <= initial <= high:
+        return float(initial)
+    if low <= 0.0 <= high:
+        return 0.0
+    for sig in range(1, 15):
+        fmt = "{:." + str(sig) + "g}"
+        for cand in (float(fmt.format(value)), float(fmt.format(low)),
+                     float(fmt.format(high))):
+            if low <= cand <= high:
+                return float(cand)
+    return float(value)
+
+
+def clean_report(params: Parameters,
+                 initial: Optional[Dict[str, float]] = None) -> Dict[str, dict]:
+    """Per-parameter fitted value, 1-sigma interval, and the tidiest value in it.
+
+    Returns a dict keyed by parameter name with ``value``, ``stderr``, ``low``,
+    ``high``, ``clean`` and ``initial_ok`` -- the last saying whether a
+    published constant survives the interval.
+    """
+    initial = initial or {}
+    out: Dict[str, dict] = {}
+    for k in params.free_names:
+        p = params[k]
+        e = p.stderr
+        lo = None if e is None else p.value - e
+        hi = None if e is None else p.value + e
+        init = initial.get(k)
+        out[k] = {
+            "value": p.value, "stderr": e, "low": lo, "high": hi,
+            "clean": cleanest_value(p.value, e, init),
+            "initial": init,
+            "initial_ok": (init is not None and lo is not None
+                           and lo <= init <= hi),
+        }
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Orchestration
+# ---------------------------------------------------------------------------
+
+
+def retrieve(residual_fn: Callable, params: Parameters,
+             config: Optional[RetrievalConfig] = None,
+             phases: str = "global,local,mcmc") -> RetrievalResult:
+    """Run the pipeline and collect a :class:`RetrievalResult`.
+
+    Args:
+        residual_fn: ``f(values_dict) -> residual vector``, already normalised
+            by ``sigma``.  Build one with
+            :func:`gasfir_jax.datasets.build_dataset` plus
+            :func:`gasfir_jax.observables.residuals`.
+        params: Initial values and bounds.
+        config: Settings; defaults are fine for a first pass.
+        phases: Comma-separated subset of ``global``, ``local``, ``mcmc``.
+
+    Returns:
+        A :class:`RetrievalResult`.
+    """
+    config = config or RetrievalConfig()
+    want = {p.strip() for p in phases.split(",") if p.strip()}
+    timings: Dict[str, float] = {}
+    g_info = l_info = None
+    cov = None
+    ran: List[str] = []
+
+    if "global" in want:
+        params, g_info = run_global_search(residual_fn, params, config)
+        timings["global"] = g_info["seconds"]
+        ran.append("global")
+
+    n_data = int(np.asarray(_free_residual(residual_fn, params)(
+        params.to_vector())).size)
+
+    if "local" in want:
+        params, l_info = run_local_polish(residual_fn, params, config)
+        timings["local"] = l_info["seconds"]
+        ran.append("local")
+        cov = laplace_covariance(l_info["jacobian"], l_info["chi2"], n_data,
+                                 len(params.free_names), config.scale_covar)
+        if cov is not None:
+            params.set_stderr(np.sqrt(np.diag(cov)))
+
+    m_info = None
+    if "mcmc" in want:
+        # Same widening the Laplace step applied, so both phases describe one
+        # posterior.  redchi >> 1 means the stated sigma is optimistic; the
+        # honest reading is that the true uncertainty is sqrt(redchi) larger.
+        sigma_scale = 1.0
+        if config.scale_covar and l_info is not None:
+            dof = max(n_data - len(params.free_names), 1)
+            sigma_scale = float(np.sqrt(l_info["chi2"] / dof))
+        params, m_info = run_mcmc(residual_fn, params, config, cov,
+                                  sigma_scale=sigma_scale)
+        timings["mcmc"] = m_info["seconds"]
+        ran.append("mcmc")
+        cov = m_info["covar"]
+
+    r = np.asarray(_free_residual(residual_fn, params)(params.to_vector()))
+    chisqr = float(r @ r)
+    nvarys = len(params.free_names)
+
+    # Snapping is reported unconditionally and *applied* only on request: the
+    # report is information, the substitution is a decision.
+    snap = clean_report(params, config.snap_reference)
+    chisqr_snapped = None
+    if config.snap_values and snap:
+        snapped = params.updated([snap[k]["clean"] for k in params.free_names])
+        rs = np.asarray(_free_residual(residual_fn, snapped)(
+            snapped.to_vector()))
+        chisqr_snapped = float(rs @ rs)
+        for k in params.free_names:          # keep the fitted error bars
+            snapped[k].stderr = params[k].stderr
+        params = snapped
+        if config.verbose:
+            print(f"  [snap] chi2 {chisqr:.6e} -> {chisqr_snapped:.6e} "
+                  f"({100*(chisqr_snapped-chisqr)/max(chisqr,1e-300):+.2f}%)",
+                  flush=True)
+        chisqr = chisqr_snapped
+
+    return RetrievalResult(
+        params=params,
+        var_names=params.free_names,
+        chisqr=chisqr,
+        redchi=chisqr / max(n_data - nvarys, 1),
+        ndata=n_data,
+        nvarys=nvarys,
+        covar=cov,
+        flat_samples=None if m_info is None else m_info["flat_samples"],
+        lnprob=None if m_info is None else m_info["lnprob"],
+        acceptance_fraction=(None if m_info is None
+                             else m_info["acceptance_fraction"]),
+        global_result=g_info,
+        local_result=l_info,
+        method=",".join(ran),
+        timings=timings,
+        snap=snap,
+        chisqr_snapped=chisqr_snapped,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Building parameters from a stored set
+# ---------------------------------------------------------------------------
+
+
+def setup_parameters(params_dict: Dict[str, float], relative_bound: float = 5.0,
+                     fixed_params: Optional[Sequence[str]] = None,
+                     is_crystal: bool = False,
+                     param_bounds: Optional[Dict[str, tuple]] = None,
+                     lattice_constant_au: Optional[float] = None) -> Parameters:
+    """Bounded :class:`Parameters` from a stored parameter dict.
+
+    Port of legacy ``setup_parameters``, including its special cases, because
+    this is the normal entry point: you start from a published set and let the
+    fit move it.  Bounds are ``value +- relative_bound * |value|`` unless
+    overridden.
+
+    Args:
+        params_dict: Stored values, e.g. from the legacy parameter store.
+        relative_bound: Half-width as a multiple of ``|value|``.
+        fixed_params: Names held fixed.  Defaults to ``("E_g", "m_eff")`` for
+            atomic media -- ``E_g`` is a measured ionization potential, not a
+            fitted convenience -- and to nothing for crystals.
+        is_crystal: Fit ``m_eff``, and convert ``a0_per_au3`` to ``a0``.
+        param_bounds: Explicit ``{name: (min, max)}`` overrides.
+        lattice_constant_au: Needed only for the ``a0_per_au3`` conversion.
+    """
+    param_bounds = dict(param_bounds or {})
+    if fixed_params is None:
+        fixed_params = () if is_crystal else ("E_g", "m_eff")
+    fixed_params = set(fixed_params)
+    positive = {"E_g", "a0", "a1"}
+
+    out = Parameters()
+    for name, val in params_dict.items():
+        if name == "lattice_constant_au":
+            continue
+        if name in fixed_params:
+            out.add(name, val, vary=False)
+            continue
+
+        if name == "a0_per_au3" and is_crystal:
+            lat = (lattice_constant_au
+                   if lattice_constant_au is not None
+                   else params_dict.get("lattice_constant_au", 1.0))
+            a0 = val * lat ** 3
+            off = relative_bound * abs(a0)
+            out.add("a0", a0, vary=True, min=max(1e-8, a0 - off), max=a0 + off)
+            continue
+
+        if name in param_bounds:
+            lo, hi = param_bounds[name]
+            out.add(name, val, vary=True, min=lo, max=hi)
+            continue
+
+        off = relative_bound * abs(val)
+        if off == 0.0:
+            # A stored zero carries no scale, so a relative bound is undefined.
+            val, off = 1e-6, 4.0
+
+        if name == "a4":
+            if float(params_dict[name]) == 0.0:
+                # Legacy holds a4 at a stored zero rather than searching it.
+                out.add(name, params_dict[name], vary=False)
+            else:
+                lo = max(-1.0 if is_crystal else -5.0, val - off)
+                out.add(name, val, vary=True, min=lo, max=min(5.0, val + off))
+        elif name in positive:
+            out.add(name, val, vary=True, min=max(1e-8, val - off), max=val + off)
+        else:
+            out.add(name, val, vary=True, min=val - off, max=val + off)
+    return out
+
+
+def cold_start_params(medium_params: Dict[str, float]
+                      ) -> tuple[Dict[str, float], Dict[str, tuple]]:
+    """``(initial, absolute_bounds)`` for a run with no trustworthy prior.
+
+    Physical boxes rather than bounds relative to a stored guess -- the point of
+    a cold start is not to trust that guess.
+    """
+    initial = {"E_g": medium_params.get("E_g", 0.5), "a0": 10.0, "a1": 4.0,
+               "a2": 2.0, "a3": 0.0, "a4": 0.0}
+    initial.update({k: v for k, v in medium_params.items() if k == "E_g"})
+    bounds = {"a0": (1e-3, 1e3), "a1": (0.5, 20.0), "a2": (0.0, 10.0),
+              "a3": (-5.0, 5.0), "a4": (-5.0, 5.0)}
+    return initial, bounds
+
+
+# ---------------------------------------------------------------------------
+# Comparison against a stored set
+# ---------------------------------------------------------------------------
+
+
+def compare_to_stored(result: "RetrievalResult", stored: Dict[str, float],
+                      sigma: float = 2.0, verbose: bool = True
+                      ) -> Dict[str, dict]:
+    """Is each stored value consistent with the fit, within ``sigma`` sigma?
+
+    Port of legacy ``compare_to_stored``.  Answers the question the stored
+    constants exist to settle: does a new fit actually disagree with the
+    published number, or is it the same value with a wider error bar?
+    """
+    rows: Dict[str, dict] = {}
+    for k in result.var_names:
+        p = result.params[k]
+        s = stored.get(k)
+        e = p.stderr
+        if s is None or e is None or not np.isfinite(e) or e == 0:
+            n_sig = float("nan")
+        else:
+            n_sig = abs(p.value - s) / e
+        rows[k] = {"fit": p.value, "stderr": e, "stored": s,
+                   "n_sigma": n_sig,
+                   "consistent": bool(np.isfinite(n_sig) and n_sig <= sigma)}
+    if verbose:
+        print(f"  {'param':6s} {'fit':>12s} {'stderr':>10s} {'stored':>12s} "
+              f"{'n_sigma':>8s}  verdict")
+        for k, r in rows.items():
+            st = "n/a" if r["stored"] is None else f"{r['stored']:12.5g}"
+            er = "n/a" if r["stderr"] is None else f"{r['stderr']:10.4g}"
+            ns = "n/a" if not np.isfinite(r["n_sigma"]) else f"{r['n_sigma']:8.2f}"
+            verdict = ("consistent" if r["consistent"]
+                       else "DIFFERS" if np.isfinite(r["n_sigma"]) else "-")
+            print(f"  {k:6s} {r['fit']:12.5g} {er} {st} {ns}  {verdict}")
+    return rows
+
+
+# ---------------------------------------------------------------------------
+# Chain diagnostics and persistence
+# ---------------------------------------------------------------------------
+
+
+def autocorr_time(chain: np.ndarray, c: float = 5.0) -> np.ndarray:
+    """Integrated autocorrelation time per parameter, Sokal-windowed.
+
+    Standard estimator (the one ``emcee`` uses), reimplemented so the chain
+    diagnostics do not need ``emcee`` installed: FFT autocorrelation averaged
+    over walkers, then ``tau = 1 + 2*sum(rho)`` truncated at the first window
+    ``M`` satisfying ``M >= c*tau``.
+
+    Args:
+        chain: ``(n_steps, n_walkers, n_dim)``.
+        c: Sokal window constant.
+
+    Returns:
+        ``(n_dim,)`` estimates.  Trust them only if ``n_steps > ~50*tau``.
+    """
+    chain = np.asarray(chain)
+    n_steps, _n_walk, n_dim = chain.shape
+    taus = np.empty(n_dim)
+    for j in range(n_dim):
+        x = chain[:, :, j] - chain[:, :, j].mean()
+        n = 1 << (2 * n_steps - 1).bit_length()
+        f = np.fft.fft(x, n=n, axis=0)
+        acf = np.fft.ifft(f * np.conjugate(f), axis=0).real[:n_steps]
+        acf = acf.mean(axis=1)
+        if acf[0] == 0:
+            taus[j] = np.nan
+            continue
+        acf /= acf[0]
+        sums = 2.0 * np.cumsum(acf) - 1.0
+        window = np.arange(len(sums))
+        ok = np.nonzero(window >= c * sums)[0]
+        taus[j] = sums[ok[0]] if ok.size else sums[-1]
+    return taus
+
+
+class ChainWriter:
+    """Incremental chain store, HDF5 when available and ``.npz`` otherwise.
+
+    Why incremental matters more than format: a chain is small (3.8 MB for
+    3000 x 32 x 5), so no format is needed for *size*.  What a whole-array
+    write cannot do is survive a crash -- a ten-hour sampling run that dies at
+    hour nine leaves nothing.  HDF5 grows a resizable dataset and flushes as it
+    goes; the npz fallback rewrites a checkpoint every ``flush_every`` steps,
+    which costs a little I/O and buys the same resilience.
+
+    Use as a context manager::
+
+        with ChainWriter(path, n_walkers, n_dim) as w:
+            for ... : w.append(x, lp)
+    """
+
+    def __init__(self, path, n_walkers: int, n_dim: int,
+                 flush_every: int = 50):
+        from pathlib import Path
+
+        self.path = Path(path)
+        self.n_walkers, self.n_dim = int(n_walkers), int(n_dim)
+        self.flush_every = int(flush_every)
+        self._buf_x: List[np.ndarray] = []
+        self._buf_l: List[np.ndarray] = []
+        self._n = 0
+        self._h5 = None
+        try:
+            import h5py
+
+            self._h5 = h5py.File(self.path.with_suffix(".h5"), "w")
+            self._dx = self._h5.create_dataset(
+                "chain", shape=(0, n_walkers, n_dim),
+                maxshape=(None, n_walkers, n_dim), dtype="f8",
+                chunks=(min(64, max(1, flush_every)), n_walkers, n_dim),
+                compression="gzip")
+            self._dl = self._h5.create_dataset(
+                "lnprob", shape=(0, n_walkers), maxshape=(None, n_walkers),
+                dtype="f8", chunks=(min(64, max(1, flush_every)), n_walkers),
+                compression="gzip")
+        except Exception:
+            self._h5 = None  # fall back to npz checkpoints
+
+    @property
+    def backend(self) -> str:
+        return "hdf5" if self._h5 is not None else "npz"
+
+    def append(self, x: np.ndarray, lnprob: np.ndarray) -> None:
+        self._buf_x.append(np.asarray(x, dtype=float))
+        self._buf_l.append(np.asarray(lnprob, dtype=float))
+        self._n += 1
+        if len(self._buf_x) >= self.flush_every:
+            self.flush()
+
+    def flush(self) -> None:
+        if not self._buf_x and self._h5 is not None:
+            return
+        if self._h5 is not None:
+            k = len(self._buf_x)
+            if k:
+                self._dx.resize(self._dx.shape[0] + k, axis=0)
+                self._dl.resize(self._dl.shape[0] + k, axis=0)
+                self._dx[-k:] = np.stack(self._buf_x)
+                self._dl[-k:] = np.stack(self._buf_l)
+                self._buf_x.clear()
+                self._buf_l.clear()
+            self._h5.flush()
+        else:
+            # Rewrite the whole checkpoint; cheap at these sizes and it means
+            # the file on disk is always a complete, loadable chain.
+            np.savez_compressed(str(self.path.with_suffix(".npz")),
+                                chain=np.stack(self._buf_x),
+                                lnprob=np.stack(self._buf_l))
+
+    def close(self) -> None:
+        self.flush()
+        if self._h5 is not None:
+            self._h5.close()
+            self._h5 = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+        return False
+
+
+def save_chain(path, chain: np.ndarray, lnprob: np.ndarray) -> None:
+    """Write a complete chain in one call (HDF5 if available, else npz)."""
+    chain = np.asarray(chain)
+    with ChainWriter(path, chain.shape[1], chain.shape[2],
+                     flush_every=max(1, len(chain))) as w:
+        for i in range(len(chain)):
+            w.append(chain[i], np.asarray(lnprob)[i])
+
+
+def load_chain(path):
+    """Read a chain written by :class:`ChainWriter`, either backend."""
+    from pathlib import Path
+
+    path = Path(path)
+    h5 = path.with_suffix(".h5")
+    if h5.exists():
+        import h5py
+
+        with h5py.File(h5, "r") as f:
+            return f["chain"][:], f["lnprob"][:]
+    d = np.load(str(path.with_suffix(".npz")))
+    return d["chain"], d["lnprob"]
+
+
+def save_result(result: "RetrievalResult", path) -> None:
+    """Serialise to JSON.  Samples go to a sibling ``.npz`` if present."""
+    import json
+    from pathlib import Path
+
+    path = Path(path)
+    payload = {
+        "params": {k: {"value": p.value, "stderr": p.stderr, "vary": p.vary,
+                       "min": None if not np.isfinite(p.min) else p.min,
+                       "max": None if not np.isfinite(p.max) else p.max}
+                   for k, p in result.params.items()},
+        "var_names": list(result.var_names),
+        "chisqr": result.chisqr, "redchi": result.redchi,
+        "ndata": result.ndata, "nvarys": result.nvarys,
+        "covar": None if result.covar is None else np.asarray(result.covar).tolist(),
+        "acceptance_fraction": result.acceptance_fraction,
+        "val_stats": result.val_stats, "method": result.method,
+        "timings": result.timings,
+    }
+    if result.flat_samples is not None:
+        samples = path.with_suffix(".samples.npz")
+        np.savez_compressed(str(samples), flat_samples=result.flat_samples,
+                            lnprob=(np.asarray([]) if result.lnprob is None
+                                    else result.lnprob))
+        payload["samples_path"] = samples.name
+    path.write_text(json.dumps(payload, indent=2))
+
+
+def load_result(path) -> "RetrievalResult":
+    """Inverse of :func:`save_result`."""
+    import json
+    from pathlib import Path
+
+    path = Path(path)
+    d = json.loads(path.read_text())
+    params = Parameters()
+    for k, p in d["params"].items():
+        params.add(k, p["value"], vary=p["vary"],
+                   min=-np.inf if p["min"] is None else p["min"],
+                   max=np.inf if p["max"] is None else p["max"])
+        params[k].stderr = p["stderr"]
+    flat = lnp = None
+    if d.get("samples_path"):
+        s = np.load(str(path.parent / d["samples_path"]))
+        flat = s["flat_samples"]
+        lnp = s["lnprob"] if s["lnprob"].size else None
+    return RetrievalResult(
+        params=params, var_names=d["var_names"], chisqr=d["chisqr"],
+        redchi=d["redchi"], ndata=d["ndata"], nvarys=d["nvarys"],
+        covar=None if d["covar"] is None else np.array(d["covar"]),
+        flat_samples=flat, lnprob=lnp,
+        acceptance_fraction=d.get("acceptance_fraction"),
+        val_stats=d.get("val_stats", {}), method=d.get("method", ""),
+        timings=d.get("timings", {}))
+
+
+# ---------------------------------------------------------------------------
+# Post-processing an existing chain
+# ---------------------------------------------------------------------------
+
+
+def post_process_mcmc(result: "RetrievalResult",
+                      residual_fn: Optional[Callable] = None,
+                      drop: Optional[Sequence[str]] = None,
+                      snap: bool = True,
+                      snap_reference: Optional[Dict[str, float]] = None,
+                      burn_fraction: Optional[float] = None,
+                      thin: Optional[int] = None,
+                      verbose: bool = True) -> "RetrievalResult":
+    """Re-analyse a stored chain without resampling.
+
+    Port of legacy ``post_process_mcmc``.  Sampling is the expensive step, so
+    every decision that only touches *interpretation* -- how much to discard as
+    burn-in, whether to hold a parameter fixed, whether to snap to tidy values
+    -- should be revisable from the saved chain rather than by running again.
+
+    Args:
+        result: A result carrying ``flat_samples``.
+        residual_fn: Needed to recompute chi2 after any change of values.
+        drop: Parameters to freeze at their posterior median and stop treating
+            as free (they keep their value, lose their error bar).
+        snap: Replace values with the tidiest number in the 1-sigma interval.
+        snap_reference: Published values snapping should prefer.
+        burn_fraction: Re-apply burn-in.  Requires the *unflattened* chain, so
+            it is only honoured when ``result.chain`` exists; with flat samples
+            alone the original burn-in cannot be undone.
+        thin: Re-thin the flat samples by this stride.
+        verbose: Print the before/after table.
+
+    Returns:
+        A new :class:`RetrievalResult`; the input is left untouched.
+    """
+    if result.flat_samples is None:
+        raise ValueError("post_process_mcmc needs flat_samples")
+    flat = np.asarray(result.flat_samples)
+    lnp = None if result.lnprob is None else np.asarray(result.lnprob)
+
+    if burn_fraction is not None and verbose:
+        print("  [post] burn_fraction ignored: flat samples have already had "
+              "burn-in removed; re-run from the full chain to change it")
+    if thin is not None and thin > 1:
+        flat = flat[::thin]
+        lnp = None if lnp is None else lnp[::thin]
+
+    params = Parameters({k: replace(v) for k, v in result.params.items()})
+    names = list(result.var_names)
+    med = np.median(flat, axis=0)
+    sd = np.std(flat, axis=0)
+    for k, m, e in zip(names, med, sd):
+        params[k].value = params[k].clipped(float(m))
+        params[k].stderr = float(e)
+
+    rep = clean_report(params, snap_reference)
+    if snap:
+        for k in names:
+            params[k].value = params[k].clipped(rep[k]["clean"])
+
+    for k in (drop or ()):
+        if k in params:
+            params[k].vary = False
+            params[k].stderr = None
+
+    chisqr = result.chisqr
+    ndata = result.ndata
+    if residual_fn is not None:
+        r = np.asarray(residual_fn(params.values_dict))
+        chisqr = float(r @ r)
+        ndata = int(r.size)
+
+    var_names = params.free_names
+    nvarys = len(var_names)
+    keep = [i for i, k in enumerate(names) if k in var_names]
+    out = RetrievalResult(
+        params=params, var_names=var_names, chisqr=chisqr,
+        redchi=chisqr / max(ndata - nvarys, 1), ndata=ndata, nvarys=nvarys,
+        covar=(np.cov(flat[:, keep], rowvar=False) if len(keep) > 1 else None),
+        flat_samples=flat[:, keep] if keep else None, lnprob=lnp,
+        acceptance_fraction=result.acceptance_fraction,
+        val_stats=dict(result.val_stats),
+        method=(result.method + ",post") if result.method else "post",
+        timings=dict(result.timings), snap=rep,
+    )
+    if verbose:
+        print(f"  {'param':6s} {'posterior':>12s} {'stderr':>10s} "
+              f"{'snapped':>12s}  status")
+        for k in names:
+            r_ = rep[k]
+            status = "fixed" if k not in var_names else (
+                "snapped" if snap and r_["clean"] != r_["value"] else "kept")
+            print(f"  {k:6s} {r_['value']:12.5g} "
+                  f"{(r_['stderr'] or float('nan')):10.4g} "
+                  f"{r_['clean']:12.5g}  {status}")
+        print(f"  chi2 {result.chisqr:.6e} -> {chisqr:.6e}   "
+              f"red-chi2 {out.redchi:.4f}")
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Reporting
+# ---------------------------------------------------------------------------
+
+
+def _latex_label(name: str, mapping: Optional[Dict[str, str]] = None) -> str:
+    """LaTeX label for a parameter, escaping the underscore if unmapped."""
+    if mapping and name in mapping:
+        return mapping[name]
+    if "_" in name:
+        head, tail = name.split("_", 1)
+        return rf"${head}_{{\mathrm{{{tail}}}}}$"
+    if len(name) > 1 and name[0].isalpha() and name[1:].isdigit():
+        return rf"${name[0]}_{{{name[1:]}}}$"
+    return rf"${name}$"
+
+
+def generate_latex_summary(result: "RetrievalResult", path,
+                           medium_name: str = "",
+                           latex_mapping: Optional[Dict[str, str]] = None,
+                           stored: Optional[Dict[str, float]] = None) -> None:
+    """Write a self-contained LaTeX section summarising the fit.
+
+    Pure text, so unlike the plot helpers it has no optional dependency and is
+    exercised by the tests.
+    """
+    from pathlib import Path
+
+    lines = [
+        rf"\section{{Retrieved parameters{': ' + medium_name if medium_name else ''}}}",
+        "",
+        rf"Fit to {result.ndata} points with {result.nvarys} free parameters, "
+        rf"$\chi^2 = {result.chisqr:.4g}$, "
+        rf"$\chi^2_\nu = {result.redchi:.4g}$.",
+        "",
+        r"\begin{tabular}{lrrr" + ("r" if stored else "") + "}",
+        r"\hline",
+        (r"Parameter & Value & $\sigma$ & Tidy"
+         + (r" & Stored" if stored else "") + r" \\"),
+        r"\hline",
+    ]
+    for k in result.var_names:
+        p = result.params[k]
+        e = "--" if p.stderr is None else f"{p.stderr:.3g}"
+        clean = result.snap.get(k, {}).get("clean", p.value)
+        row = (f"{_latex_label(k, latex_mapping)} & {p.value:.5g} & {e} "
+               f"& {clean:.5g}")
+        if stored:
+            sv = stored.get(k)
+            row += f" & {'--' if sv is None else f'{sv:.5g}'}"
+        lines.append(row + r" \\")
+    lines += [r"\hline", r"\end{tabular}", ""]
+
+    for name, st in (result.val_stats or {}).items():
+        lines += [
+            rf"Out-of-sample validation (\texttt{{{name.replace('_', '-')}}}): "
+            rf"$N = {st.get('N')}$, $\chi^2_\nu = {st.get('redchi', 0):.4g}$, "
+            rf"RMSE $= {st.get('rmse', 0):.3g}$.",
+            "",
+        ]
+    Path(path).write_text("\n".join(lines))
+
+
+def generate_corner_plot(result: "RetrievalResult", path,
+                         latex_mapping: Optional[Dict[str, str]] = None,
+                         truths: Optional[Dict[str, float]] = None) -> None:
+    """Corner plot of the posterior.
+
+    Needs ``corner`` and ``matplotlib``, which are *not* dependencies here --
+    they buy no performance and the pipeline runs headless.  Raises a pointed
+    ImportError rather than failing obscurely.
+
+    Note:
+        Untested in this environment for exactly that reason.
+    """
+    if result.flat_samples is None:
+        raise ValueError("no samples to plot")
+    try:
+        import corner
+        import matplotlib
+
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+    except ImportError as e:  # pragma: no cover - optional extra
+        raise ImportError(
+            "generate_corner_plot needs `corner` and `matplotlib`: "
+            "pip install corner matplotlib"
+        ) from e
+
+    labels = [_latex_label(k, latex_mapping) for k in result.var_names]
+    tr = None if truths is None else [truths.get(k) for k in result.var_names]
+    fig = corner.corner(np.asarray(result.flat_samples), labels=labels,
+                        truths=tr, quantiles=[0.16, 0.5, 0.84],
+                        show_titles=True)
+    fig.savefig(str(path), bbox_inches="tight")
+    plt.close(fig)
+
+
+def generate_trace_plot(chain: np.ndarray, var_names: Sequence[str], path,
+                        latex_mapping: Optional[Dict[str, str]] = None) -> None:
+    """Walker trajectories per parameter, for judging mixing by eye.
+
+    Takes the *unflattened* ``(n_steps, n_walkers, n_dim)`` chain -- a trace
+    plot of flattened samples would be meaningless.  Same optional-dependency
+    caveat as :func:`generate_corner_plot`.
+    """
+    try:
+        import matplotlib
+
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+    except ImportError as e:  # pragma: no cover - optional extra
+        raise ImportError(
+            "generate_trace_plot needs `matplotlib`: pip install matplotlib"
+        ) from e
+
+    chain = np.asarray(chain)
+    n_dim = chain.shape[2]
+    fig, axes = plt.subplots(n_dim, 1, figsize=(9, 2.0 * n_dim), sharex=True)
+    axes = np.atleast_1d(axes)
+    for j in range(n_dim):
+        axes[j].plot(chain[:, :, j], alpha=0.25, lw=0.5)
+        axes[j].set_ylabel(_latex_label(var_names[j], latex_mapping))
+    axes[-1].set_xlabel("step")
+    fig.tight_layout()
+    fig.savefig(str(path), bbox_inches="tight")
+    plt.close(fig)

@@ -207,3 +207,86 @@ class Grid:
         return Grid(
             self.t_min, self.t_max, self.dt, self.dT, n_pol, self.exact_window
         )
+
+
+# ---------------------------------------------------------------------------
+# Choosing dT from the pulse itself
+# ---------------------------------------------------------------------------
+
+#: ``dT_required = DT_LAW_A * lambda_eff**DT_LAW_B`` for 1e-3 relative accuracy,
+#: fitted to a measured convergence ladder (six wavelengths over 200-1200 nm,
+#: clean second-order convergence with p = 2.13 at every one).  See
+#: ``benchmarks/probe_dT_wavelength_scaling.py``.
+DT_LAW_A, DT_LAW_B = 0.0164, 0.409
+
+#: Spectral-power percentile used as "the" wavelength.  Not the peak, not the
+#: centroid, and not the spectral edge:
+#:
+#: * peak/centroid/p50 track the *red* component of a two-colour field and
+#:   under-resolve the blue one by 1.2-1.4x (measured on 800 + 400 nm);
+#: * the edge (~p99) over-corrects, mispredicting by 14% on narrowband pulses
+#:   because it moves with cycle count while the requirement does not.
+#:
+#: p90 lands within 2% on a bimodal spectrum and is 3-8% *conservative* on
+#: narrowband ones -- the safe direction, since under-resolving is a silent
+#: correctness failure while over-resolving only costs time.
+DT_SPECTRAL_PERCENTILE = 90.0
+
+
+def spectral_wavelength_nm(pulse, percentile: float = DT_SPECTRAL_PERCENTILE,
+                           n_fft: int = 8192) -> float:
+    r"""Effective wavelength from the pulse's own spectrum, in nm.
+
+    Computed from ``E(t) = -dA/dt`` by FFT, so it is defined for *any* pulse --
+    measured data, a chirped waveform, a two-colour sum -- not only for a closed
+    form with a nominal carrier.  That generality is the point: ``FWHM_OC`` and
+    "the" wavelength do not exist for an arbitrary field.
+    """
+    import jax
+    import jax.numpy as jnp
+
+    from .units import AtomicUnits
+
+    lo, hi = pulse.time_interval()
+    t = np.linspace(float(lo), float(hi), int(n_fft))
+    dt = t[1] - t[0]
+    A = np.asarray(jax.vmap(pulse.vector_potential)(jnp.asarray(t)))
+    A = A[:, 0] if A.ndim > 1 else A
+    w = 2.0 * np.pi * np.fft.rfftfreq(int(n_fft), d=dt)
+    power = np.abs(w * np.fft.rfft(A)) ** 2       # |E(w)|^2, since E = -dA/dt
+    c = np.cumsum(power)
+    if c[-1] <= 0:
+        raise ValueError("pulse has no spectral power")
+    w_p = float(np.interp(percentile / 100.0, c / c[-1], w))
+    return float(AtomicUnits.wavelength_nm_to_omega_au(1.0) / w_p)
+
+
+def dT_for_pulses(pulses, dt: float, target: float = 1e-3,
+                  percentile: float = DT_SPECTRAL_PERCENTILE) -> float:
+    r"""Largest ``dT`` meeting ``target`` for every pulse, given ``dt``.
+
+    Keyed to the shortest effective wavelength in the batch, because that pulse
+    sets the requirement.  Snapped down to ``dt / m`` for integer ``m`` -- the
+    only hard constraint on ``dT`` -- so it can be handed straight to
+    :class:`Grid`.
+
+    This is what legacy structurally cannot do: its ``dT_val = min(cap,
+    dT_val)`` only ever *decreases* through the pulse loop, so one batch gets
+    the finest value any pulse needs.  Per-bucket ``dT`` was measured at 40%
+    less work for *better* accuracy on a 200-1200 nm scan.
+
+    Note:
+        Pair this with ``exact_window=True``.  In the legacy integer-snapped
+        mode only ``dT = dt/m`` with *even* ``m`` is safe: odd ``m`` leaves the
+        integer-truncated ``t_min`` on a half-lattice point, ``nmin`` rounds,
+        and every gathered field lands up to ``dT/2`` from where ``t_grid`` says
+        the ionization moment is.  ``exact_window=True`` derives ``t_grid``
+        *from* the lattice and is safe for any ``m``.
+    """
+    pulses = list(pulses)
+    if not pulses:
+        raise ValueError("need at least one pulse")
+    lam = min(spectral_wavelength_nm(p, percentile) for p in pulses)
+    want = DT_LAW_A * lam ** DT_LAW_B * np.sqrt(target / 1e-3)
+    m = max(1, int(np.floor(dt / want)))
+    return dt / m

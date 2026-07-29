@@ -48,11 +48,27 @@ from .pulses import (  # noqa: E402
     precompute_fields,
 )
 from .quadrature import cumulative_simpson, integrate_oscillating, simpson  # noqa: E402
+from .resources import ExecutionPlan, SystemProfile, detect, plan_kernel  # noqa: E402
+from .retrieval import (  # noqa: E402
+    Parameter,
+    Parameters,
+    RetrievalConfig,
+    RetrievalResult,
+    retrieve,
+)
 from .units import AtomicUnits  # noqa: E402
 
 __version__ = "0.0.1.dev0"
 
 __all__ = [
+    "ExecutionPlan",
+    "Parameter",
+    "Parameters",
+    "RetrievalConfig",
+    "RetrievalResult",
+    "SystemProfile",
+    "plan_kernel",
+    "retrieve",
     "AtomicUnits",
     "CosNPulse",
     "Grid",

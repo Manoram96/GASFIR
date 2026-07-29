@@ -163,6 +163,14 @@ def ionization_probability_batch(
     Returns:
         Shape ``(n_pulses,)``.
     """
+    if chunk_size == "auto":
+        # Sized from the machine, not a constant: peak memory goes as
+        # chunk * n_T * n_t, so the right chunk depends on the memory this
+        # process actually has.  See :mod:`gasfir_jax.resources`.
+        from .resources import plan_kernel
+
+        n = int(jax.tree.leaves(fields_batch)[0].shape[0])
+        chunk_size = plan_kernel(grid.n_T * grid.n_t, n).pulse_chunk
     fn = functools.partial(
         ionization_probability,
         grid=grid,

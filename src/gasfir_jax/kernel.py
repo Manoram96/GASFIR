@@ -36,9 +36,19 @@ absent, not numerically small.
 
 from __future__ import annotations
 
+import os as _os
 from typing import NamedTuple
 
 import jax.numpy as jnp
+
+#: Bake the index constants below this many kernel elements per pulse; above it
+#: XLA's constant folding of the ``(n_T, n_t)`` gather dominates compile time.
+#: Measured: at 0.93M elements/pulse baking is 10.8% faster at runtime (7/7
+#: interleaved A/B rounds) and compiles in 2.6 s; at 6.34M runtime is within
+#: noise but compile hits 45 s against 1.7 s.  The runtime edge is small and
+#: bounded, the compile blowup is not, so the threshold sits where baking stops
+#: paying rather than where it breaks.
+BAKE_INDEX_MAX_ELEMENTS = 2_000_000
 
 
 class KernelParams(NamedTuple):
@@ -241,10 +251,19 @@ def kernel_matrices(fields, grid, params: KernelParams):
     #
     # int32 indices were also tried, on the theory that narrower gathers would
     # be cheaper: no measurable gain (118.9 vs 114.1 ms), so int64 stays.
-    tp_np, tm_np, valid_np = grid.indices()
-    tp = jnp.asarray(tp_np)
-    tm = jnp.asarray(tm_np)
-    valid = jnp.asarray(valid_np)
+    hi = grid.n_dense - 1
+    mode = _os.environ.get("GASFIR_JAX_INDEX_MODE", "auto")
+    if mode == "baked" or (mode == "auto"
+                           and grid.n_T * grid.n_t <= BAKE_INDEX_MAX_ELEMENTS):
+        tp_np, tm_np, valid_np = grid.indices()
+        tp, tm = jnp.asarray(tp_np), jnp.asarray(tm_np)
+        valid = jnp.asarray(valid_np)
+    else:
+        Ti = jnp.asarray(grid.Ti_index)[:, None]
+        tj = grid.N + grid.nmin + jnp.arange(grid.n_t)[None, :] * grid.n
+        tp_raw, tm_raw = tj + Ti, tj - Ti
+        valid = (tp_raw >= 0) & (tp_raw <= hi) & (tm_raw >= 0) & (tm_raw <= hi)
+        tp, tm = jnp.clip(tp_raw, 0, hi), jnp.clip(tm_raw, 0, hi)
 
     a1 = params.a1
     # term0 = i/(T + i a1) = (a1 + iT)/(T^2 + a1^2) -- finite at T = 0, so no

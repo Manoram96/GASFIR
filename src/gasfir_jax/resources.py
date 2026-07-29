@@ -1,0 +1,359 @@
+"""System-aware execution planning: how wide to batch, and on which axis.
+
+The kernel has three independent parallel axes, and they do **not** compete for
+the same resource:
+
+===============  ==========================  ==============================
+axis             what it parallelises        the resource it consumes
+===============  ==========================  ==============================
+``t``/``T``      the ``(n_T, n_t)`` array    cores / SMs, inside one op
+pulses           ``vmap`` within a bucket    memory
+outer            CMA population, MCMC        memory, or whole devices
+                 walkers
+===============  ==========================  ==============================
+
+The distinction that matters: **cores are consumed by the innermost axis
+alone.**  A single pulse on a 1M-element grid already exposes ~10^6-way
+parallelism, which is orders of magnitude more than any CPU has cores, so XLA
+saturates the machine on the ``(n_T, n_t)`` array by itself.  Batching pulses
+or walkers on top of that does not add usable threads on a CPU -- it only
+multiplies the live footprint.  That is why the plan below drives the outer
+axes from *memory* and from *device count*, never from core count.
+
+On an accelerator the picture changes: a single grid may not fill the device,
+so widening the pulse axis does buy occupancy, and the outer axis becomes the
+natural thing to shard across devices because its items are fully independent
+(no communication between CMA candidates or between MCMC walkers within a
+half-sweep).
+
+So the allocation rule is:
+
+* **across devices** -- the outer axis.  Independent, zero communication.
+* **within a device** -- the pulse axis, up to the memory budget.  Pulses in a
+  bucket share one grid, one set of index arrays, and one compiled executable.
+* **cores** -- left to XLA on the innermost array.  Never explicitly divided.
+
+Everything is overridable: a planner that guesses wrong on an unfamiliar
+machine should be correctable without a code change.
+
+    GASFIR_JAX_MEM_BUDGET          bytes, overrides the detected budget
+    GASFIR_JAX_MEM_FRACTION        fraction of detected memory to use
+    GASFIR_JAX_BYTES_PER_ELEMENT   working bytes per kernel element
+    GASFIR_JAX_PULSE_CHUNK         force the pulse chunk
+    GASFIR_JAX_OUTER_CHUNK         force the outer chunk
+"""
+
+from __future__ import annotations
+
+import math
+import os
+from dataclasses import dataclass
+from typing import Optional
+
+__all__ = [
+    "SystemProfile",
+    "ExecutionPlan",
+    "detect",
+    "plan_kernel",
+    "set_tangent_width",
+    "get_tangent_width",
+    "jacobian_mode",
+    "BYTES_PER_KERNEL_ELEMENT",
+]
+
+#: Live bytes per kernel element at peak, counting the temporaries that
+#: ``kernel_matrices`` and ``integrate_oscillating`` hold simultaneously:
+#: roughly a dozen ``(n_T, n_t)`` float64 arrays and half a dozen complex128
+#: ones, minus what XLA manages to fuse.  Counted from the source rather than
+#: measured, so it is deliberately on the pessimistic side -- overestimating
+#: shrinks chunks and costs a little throughput, underestimating thrashes.
+#: ``benchmarks/calibrate_memory.py`` measures the real figure per machine.
+BYTES_PER_KERNEL_ELEMENT = 256
+
+#: Fraction of *total* memory to commit when only a total is known.  The rest
+#: covers cached field arrays, compiled executables, the framework, and
+#: whatever else shares the node.
+DEFAULT_MEMORY_FRACTION = 0.25
+
+#: Extra live copies of the kernel working set that forward-mode AD carries.
+#: ``jacfwd`` propagates one tangent per differentiated parameter *alongside*
+#: the primal, so a Jacobian evaluation holds ``1 + n_params`` copies.  Sizing
+#: chunks for the primal alone is what drove this machine into 7.5 GB of swap:
+#: a chunk of 2 on a 6.34M-element grid is 3.2 GB primal but 19.5 GB under a
+#: 5-parameter jacfwd, against 16 GB of RAM.
+#:
+#: Set once, before residuals are built -- ``jax.jit`` resolves ``chunk_size
+#: ="auto"`` at trace time, so changing it later has no effect on an already
+#: traced function.
+_TANGENT_WIDTH = 0
+
+
+def set_tangent_width(n: int) -> None:
+    """Declare that residuals will be differentiated w.r.t. ``n`` parameters.
+
+    Call before building the residual functions.  Costs almost nothing when
+    over-declared: chunk size barely affects throughput here (measured 951 /
+    1079 / 1014 ms for chunk 2 / 1 / 4 on the largest grid), so a conservative
+    chunk is nearly free while an optimistic one swaps.
+    """
+    global _TANGENT_WIDTH
+    _TANGENT_WIDTH = max(0, int(n))
+
+
+def get_tangent_width() -> int:
+    return _TANGENT_WIDTH
+
+
+#: Fraction of *available* memory to commit when psutil can report it.  Higher
+#: than the total-based figure because `available` already excludes memory in
+#: use, so the headroom does not need to be re-reserved.
+AVAILABLE_FRACTION = 0.6
+
+
+def _env_int(name: str) -> Optional[int]:
+    v = os.environ.get(name)
+    if not v:
+        return None
+    try:
+        return int(float(v))
+    except ValueError:
+        return None
+
+
+@dataclass(frozen=True)
+class SystemProfile:
+    """What the planner believes about the machine.
+
+    Attributes:
+        platform: ``"cpu"``, ``"gpu"`` or ``"tpu"``.
+        n_devices: Local devices visible to this process.
+        n_processes: JAX processes in the job (>1 on a multi-node cluster).
+        cores: Usable CPU cores, honouring a SLURM allocation if present.
+        memory_bytes: Memory available *to this process, per device*.
+        source: Where the memory figure came from, for the run log.
+    """
+
+    platform: str
+    n_devices: int
+    n_processes: int
+    cores: int
+    memory_bytes: int
+    source: str
+
+    @property
+    def total_devices(self) -> int:
+        return self.n_devices * self.n_processes
+
+    def describe(self) -> str:
+        gb = self.memory_bytes / 1e9
+        return (f"{self.platform}: {self.n_devices} device(s) x "
+                f"{self.n_processes} process(es), {self.cores} cores, "
+                f"{gb:.1f} GB budget ({self.source})")
+
+
+def _detect_cores() -> int:
+    # A SLURM allocation is authoritative: os.cpu_count() reports the whole
+    # node, which on a shared node is not what this job may use.
+    for var in ("SLURM_CPUS_PER_TASK", "SLURM_CPUS_ON_NODE"):
+        v = _env_int(var)
+        if v:
+            return v
+    if hasattr(os, "sched_getaffinity"):
+        try:
+            return len(os.sched_getaffinity(0))
+        except OSError:
+            pass
+    return os.cpu_count() or 1
+
+
+def _detect_memory(platform: str, devices, n_local: int) -> tuple[int, str]:
+    forced = _env_int("GASFIR_JAX_MEM_BUDGET")
+    if forced:
+        return forced, "GASFIR_JAX_MEM_BUDGET"
+
+    frac = float(os.environ.get("GASFIR_JAX_MEM_FRACTION",
+                                DEFAULT_MEMORY_FRACTION))
+
+    if platform in ("gpu", "tpu") and devices:
+        try:
+            stats = devices[0].memory_stats() or {}
+            limit = stats.get("bytes_limit")
+            if limit:
+                return int(limit * frac), "device memory_stats"
+        except Exception:
+            pass
+
+    # SLURM reports MB for the whole node; share it between the processes
+    # that this job places on that node.
+    mb = _env_int("SLURM_MEM_PER_NODE")
+    if mb:
+        per_node = mb * 1024 * 1024
+        tasks = _env_int("SLURM_NTASKS_PER_NODE") or 1
+        return int(per_node * frac / max(tasks, 1)), "SLURM_MEM_PER_NODE"
+    mb = _env_int("SLURM_MEM_PER_CPU")
+    if mb:
+        return int(mb * 1024 * 1024 * _detect_cores() * frac), "SLURM_MEM_PER_CPU"
+
+    # psutil reports memory that is actually free right now, which is the
+    # honest base: sysconf gives *total*, so budgeting a fraction of it
+    # over-promises on a loaded node (measured here: 7.1 GB available of 17.2
+    # GB total).  A larger fraction of `available` is therefore safer than a
+    # small fraction of `total`.
+    try:
+        import psutil
+
+        avail = psutil.virtual_memory().available
+        return (int(avail * AVAILABLE_FRACTION / max(n_local, 1)),
+                "psutil available memory")
+    except Exception:
+        pass
+
+    try:
+        total = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+        # Local devices share host RAM on CPU; do not promise it twice.
+        return int(total * frac / max(n_local, 1)), "sysconf total memory"
+    except (ValueError, OSError):
+        return int(2e9 * frac), "fallback 2 GB"
+
+
+def detect() -> SystemProfile:
+    """Inspect devices, cores and memory.  Cheap; safe to call per run."""
+    import jax
+
+    devices = jax.devices()
+    platform = jax.default_backend()
+    n_local = jax.local_device_count()
+    try:
+        n_proc = jax.process_count()
+    except Exception:
+        n_proc = 1
+    mem, source = _detect_memory(platform, devices, n_local)
+    return SystemProfile(platform=platform, n_devices=n_local,
+                         n_processes=n_proc, cores=_detect_cores(),
+                         memory_bytes=mem, source=source)
+
+
+@dataclass(frozen=True)
+class ExecutionPlan:
+    """How to lay a batched evaluation out on this machine.
+
+    Attributes:
+        pulse_chunk: Pulses per ``vmap`` within a device.
+        outer_chunk: Outer items (population members, walkers) per ``vmap``
+            within a device.  ``1`` on CPU by design -- see module docstring.
+        outer_devices: Devices to shard the outer axis across.
+        slots: Simultaneous pulse-evaluations the memory budget allows.
+        note: One-line explanation, worth printing in a run log.
+    """
+
+    pulse_chunk: int
+    outer_chunk: int
+    outer_devices: int
+    slots: int
+    note: str
+
+
+def plan_kernel(grid_elements: int, n_pulses: int, n_outer: int = 1,
+                profile: Optional[SystemProfile] = None,
+                n_tangents: Optional[int] = None) -> ExecutionPlan:
+    """Choose chunk widths for a bucket of ``n_pulses`` on a given grid.
+
+    Args:
+        grid_elements: ``n_T * n_t`` for the bucket -- the per-pulse kernel size.
+        n_pulses: Pulses in the bucket.
+        n_outer: Independent outer items (CMA population, MCMC walkers).  ``1``
+            for a plain residual evaluation.
+        profile: Override the detected machine.
+        n_tangents: Parameters the evaluation will be differentiated against.
+            Defaults to :func:`get_tangent_width`.  The budget is divided by
+            ``1 + n_tangents`` because that many copies of the working set are
+            live at once under ``jacfwd``.
+
+    Returns:
+        An :class:`ExecutionPlan`.
+    """
+    p = profile or detect()
+    bpe = _env_int("GASFIR_JAX_BYTES_PER_ELEMENT") or BYTES_PER_KERNEL_ELEMENT
+    tang = _TANGENT_WIDTH if n_tangents is None else max(0, int(n_tangents))
+    # 1 primal + one tangent per differentiated parameter, all live together.
+    per_item = max(1, grid_elements * bpe * (1 + tang))
+    slots = max(1, int(p.memory_bytes // per_item))
+
+    forced_pulse = _env_int("GASFIR_JAX_PULSE_CHUNK")
+    forced_outer = _env_int("GASFIR_JAX_OUTER_CHUNK")
+
+    # The outer axis is embarrassingly parallel, so it is what gets spread
+    # across devices; nothing has to be communicated between its items.
+    outer_devices = max(1, min(p.n_devices, n_outer))
+    outer_per_device = math.ceil(n_outer / outer_devices)
+
+    if p.platform == "cpu":
+        # One grid already over-subscribes every core, so an outer vmap here is
+        # pure memory cost with no throughput return.  Give the whole budget to
+        # the pulse axis, which at least shares the grid and the executable.
+        pulse_chunk = min(n_pulses, slots)
+        outer_chunk = 1
+        note = (f"cpu: {slots} slots (x{1+tang} for AD), all to pulses; "
+                f"outer axis serial (one grid saturates {p.cores} cores)")
+    else:
+        # Fill pulses first -- they share the grid, the index arrays and the
+        # compiled executable, so they are the cheaper way to spend a slot.
+        pulse_chunk = max(1, min(n_pulses, slots))
+        remaining = max(1, slots // pulse_chunk)
+        outer_chunk = max(1, min(outer_per_device, remaining))
+        note = (f"{p.platform}: {slots} slots -> {pulse_chunk} pulses x "
+                f"{outer_chunk} outer, sharded over {outer_devices} device(s)")
+
+    if forced_pulse:
+        pulse_chunk, note = forced_pulse, note + " [pulse chunk forced]"
+    if forced_outer:
+        outer_chunk, note = forced_outer, note + " [outer chunk forced]"
+
+    return ExecutionPlan(pulse_chunk=max(1, int(pulse_chunk)),
+                         outer_chunk=max(1, int(outer_chunk)),
+                         outer_devices=outer_devices, slots=slots, note=note)
+
+
+def jacobian_mode(grid_elements: int, n_free: int,
+                  profile: Optional[SystemProfile] = None) -> tuple[str, str]:
+    """Choose between a batched and a column-by-column Jacobian.
+
+    Forward mode costs one pass per parameter either way, so this is purely
+    about peak memory against what the machine has:
+
+    * ``jacfwd`` propagates all ``n_free`` tangents at once -- one pass, peak
+      ``(1 + n_free)`` x the primal working set.
+    * ``n_free`` separate ``jvp`` calls -- same arithmetic, ``n_free`` passes,
+      peak ``2`` x the primal.
+
+    Batched is preferred whenever it fits, because a single fused pass keeps
+    more of the machine busy; on an accelerator that difference is large.  It is
+    only abandoned when it would not fit, which is a property of the node, not
+    of the problem -- so this must be decided per machine rather than by a
+    parameter-count rule.  (A rule of ``n_free > 2`` was tried first and is
+    wrong: it forces sequential passes on a 512 GB node that could trivially
+    batch.)
+
+    Args:
+        grid_elements: Largest ``n_T * n_t`` in the dataset.
+        n_free: Parameters being differentiated.
+        profile: Override the detected machine.
+
+    Returns:
+        ``(mode, reason)`` with ``mode`` in ``{"batched", "columnwise"}``.
+    """
+    p = profile or detect()
+    bpe = _env_int("GASFIR_JAX_BYTES_PER_ELEMENT") or BYTES_PER_KERNEL_ELEMENT
+    # Cheapest possible batched evaluation is a single pulse at a time.
+    peak_batched = grid_elements * bpe * (1 + max(1, n_free))
+    peak_column = grid_elements * bpe * 2
+    fits = peak_batched <= p.memory_bytes
+    gb = 1e9
+    if fits:
+        return ("batched",
+                f"batched peak {peak_batched/gb:.1f} GB fits the "
+                f"{p.memory_bytes/gb:.1f} GB budget")
+    return ("columnwise",
+            f"batched peak {peak_batched/gb:.1f} GB exceeds the "
+            f"{p.memory_bytes/gb:.1f} GB budget; columnwise peaks at "
+            f"{peak_column/gb:.1f} GB over {n_free} passes")
