@@ -1,210 +1,301 @@
-# Argon step-1 retrieval benchmark — results
+# Argon step-1 retrieval: legacy GASFIR vs GASFIR-JAX
 
-Run 2026-07-27 on the machine described in `HANDOFF.md`. Reproduce with:
+Superseded numbers from earlier revisions of this file are listed in
+[Corrections](#corrections) rather than deleted, because two of them were quoted
+for a while and the reason they were wrong is the most useful thing here.
+
+Reproduce with:
 
 ```bash
 PYTHONPATH=/Users/manor/VSCode/gasfir/src /opt/homebrew/Caskroom/miniconda/base/envs/gasfir/bin/python benchmarks/argon_step1_legacy.py
+PYTHONPATH=src /opt/homebrew/Caskroom/miniconda/base/envs/gasfir_jax/bin/python benchmarks/scan_retrieval.py --medium Ar
 ```
 
-```bash
-PYTHONPATH=src /opt/homebrew/Caskroom/miniconda/base/envs/gasfir_jax/bin/python benchmarks/argon_step1_jax.py
-```
+---
 
-```bash
-/opt/homebrew/Caskroom/miniconda/base/envs/gasfir_jax/bin/python benchmarks/compare_argon_step1.py
-```
+## How to measure this at all
 
-Dataset: 20 Argon pulses, `FWHM_OC == 2 and wavel < 1000`, seed 42 → 220–920 nm,
-5.0e13–1.7e14 W/cm². Free: `a0, a2, a3`. `dt = 2`, `dT = 0.5` both sides.
+**Wall-clock ratios between two processes on this machine are not usable.** It
+drifts up to 2x, and a heavyweight run leaves the machine warmer for whatever
+follows. Three protocols were tried:
 
-Provenance: commit `4e6f15a` (kernel helicity weighting, fittable
-`m_eff`/`alpha_pol`) landed from another session while this benchmark was
-running. Re-checked at that commit: `chi2_start` is unchanged at
-`1.240554e+04` and the warm residual is 58.6 ms against the 57.3 ms recorded
-below, so the numbers here are valid at HEAD. Expected — the helicity term is
-structurally zero at `n_pol = 1`, and this run uses `m_eff = 1`,
-`alpha_pol = 0`.
+| protocol | verdict |
+|---|---|
+| legacy in one process, JAX in another | **useless** — produced both the most flattering and the harshest numbers in this file |
+| alternating processes (interleaved) | direction reliable, magnitude inflated ~1.4x by mutual heating |
+| in-process, per-evaluation, with before/after baselines | **the only stable one** |
 
-## Validity of the comparison
+Instrumented in-process, both implementations drift ~1.12x over 88 sustained
+evaluations, so the drift cancels in the ratio. Everything quoted below as a
+ratio uses that protocol; anything else is labelled.
 
-χ² at the common start point agrees to 5 significant figures — legacy
-`1.240565e+04`, JAX `1.240554e+04` (1e-5 relative, consistent with the
-fast-math floor documented in `test_equivalence.py`). The two sides are
-evaluating the same model, so the timings compare like with like.
+## Validity: the two sides compute the same model
 
-The two CMA-ES drivers are also verified identical, not merely similar:
-`check_cma_parity.py` runs legacy `gasfir.retrieval.run_global_search` and
-`argon_config.run_cma` on a synthetic objective and gets bit-identical results
-(301 evals, same `f`, same `x`). The legacy side drives the real
-`run_global_search`; only the JAX side uses the mirrored copy, because
-`gasfir.retrieval` needs `lmfit` and the numba kernels.
+chi2 at a common start point agrees to 5 significant figures — legacy
+`1.240565e+04`, JAX `1.240554e+04`, i.e. 1e-5 relative, consistent with the
+fast-math floor documented in `test_equivalence.py`.
+
+The CMA-ES drivers are verified identical, not merely similar:
+`check_cma_parity.py` runs legacy `run_global_search` against the port's driver
+on a synthetic objective and gets the same evaluation count and optimum. That
+check exists because it caught a real bug — see
+[CMA-ES parity](#cma-es-parity-bug-fixed).
 
 ## Headline
 
-| | legacy (numba) | gasfir-jax |
-|---|---|---|
-| precompute (Layers 1+2) | **0.5 s** | 7.95 s |
-| first residual (JIT/XLA) | **0.09 s** (cached) | 10.02 s |
-| residual, warm, median of 10 | 73.1 ms | **58.8 ms** (1.24×) |
-| CMA-ES, 301 evals | 21.7 s (72 ms/eval) | **19.5 s (65 ms/eval)** |
-| best red-χ² | 561 | 561 |
-| **end-to-end, per run** | **22.3 s** | 37.5 s |
+51 pulses, `I = 1e14 W/cm2`, 2-cycle, CEP 0, 200-1200 nm every 20 nm.
+88 CMA-ES evaluations, 4 free parameters, **matched accuracy**.
 
-**JAX wins per evaluation and loses the run, by more than first measured.** It
-is ~1.2× faster per residual but pays ~17 s more fixed cost *every run*, so
-break-even sits somewhere around **1200–2300 evaluations** depending on which
-per-eval estimator you use. A 300-eval step-1 on 20 pulses is nowhere near it.
+| | baseline before | per-evaluation | baseline after | drift |
+|---|---|---|---|---|
+| legacy, uniform dT=0.125 | 1382 ms | **1516 ms** | 1550 ms | 1.12x |
+| JAX, spectral dT + `exact_window` | 989 ms | **1055 ms** | 1089 ms | 1.13x |
+| ratio | 1.40x | **1.44x** | 1.42x | — |
 
-Two asymmetries drive this and both were missed in the first pass:
+JAX is **1.44x faster per evaluation**, at slightly *better* accuracy
+(8.26e-4 vs 8.95e-4 max relative error against a dT=0.03125 reference) on
+**40 % less work** (87.2M vs 146.2M kernel elements).
 
-- **Legacy's JIT is disk-cached.** `kernels.py` uses `@njit(..., cache=True)`
-  at 8 sites, so the 2.39 s first-residual cost is paid once *ever*, not once
-  per run; steady state is 0.09 s. JAX recompiles on every process start
-  because no persistent compilation cache is configured. Setting
-  `jax_compilation_cache_dir` would claw back most of the 10 s and is the
-  single cheapest win available.
-- **The per-eval gap is smaller than the run-to-run noise was.** See below.
+This is a reversal. At uniform dT, JAX is **slower**:
 
-### Timing noise — read this before quoting any speedup
+| configuration | JAX vs legacy |
+|---|---|
+| uniform dT, 20 pulses 200-390 nm | 2.4x slower |
+| uniform dT, 20 pulses 220-920 nm | 1.7x slower |
+| uniform dT, 51 pulses 200-1200 nm | 1.54x slower |
+| **spectral per-bucket dT, 51 pulses** | **1.44x faster** |
 
-The first legacy run measured 27.2 s / 90 ms per eval; an identical rerun
-measured 21.7 s / 72 ms, a 25 % swing on a bit-identical computation (same 301
-evaluations, same χ² to all digits). The effect being measured is comparable in
-size to the noise, so single-run wall clocks are not trustworthy here.
+## Why the reversal: dT is the one axis legacy cannot use
 
-Repeated warm-residual timing (n = 10 each, same machine, same session):
+Legacy computes `dT_val = min(cap, dT_val)` inside its pulse loop
+(`kernels.py:910`), so `dT` only ever *decreases*: one batch gets the finest
+value any pulse needs. On a 200-1200 nm scan the 200 nm pulse pins it at 0.125,
+which over-resolves the 1200 nm pulse by 2.3x — and 76 % of the work lives in
+the four longest-wavelength buckets.
 
-| | min | median | max |
-|---|---|---|---|
-| legacy | 69.7 ms | **73.1 ms** | 78.3 ms |
-| gasfir-jax | 54.6 ms | **58.8 ms** | 69.8 ms |
+JAX buckets have independent grids, so each takes its own `dT`
+(`grids.dT_for_pulses`): 0.118 for the short bucket, 0.25 for 1100-1200 nm.
 
-That gives **1.24×**, not the 1.37× quoted from the first run — which had
-compared legacy's slowest sample against a near-median JAX one. Per-evaluation
-inside the search the gap is narrower still (72 vs 65 ms, 1.11×), since JAX
-carries ~6 ms of Python/CMA bookkeeping per evaluation that legacy does not.
+`dT_required` scales as **lambda^0.409**, fitted to six wavelengths with clean
+second-order convergence (p = 2.13 at every one):
 
-Anything below ~1.3× on this machine needs repeated runs to claim at all.
+| lambda | dT for 1e-3 rel. error |
+|---|---|
+| 200 nm | 0.1386 |
+| 400 nm | 0.1974 |
+| 800 nm | 0.2560 |
+| 1200 nm | 0.2824 |
+
+The wavelength is taken as the **p90 cumulative-power percentile** of
+`|E(omega)|`, not the peak or the carrier, so it is defined for measured,
+chirped or multi-colour fields. Peak/centroid/p50 track the *red* component of
+a two-colour field and under-resolve the blue by 1.2-1.4x; the spectral edge
+over-corrects by 14 % on narrowband pulses. p90 lands within 2 % on 800+400 nm
+and is 3-8 % conservative on narrowband — the safe direction.
+
+Requires `exact_window=True`: the law freely picks `dT = dt/m` with odd `m`, and
+in legacy integer-snapped mode only even `m` is safe (odd `m` leaves the
+truncated `t_min` on a half-lattice point, `nmin` rounds, and every gathered
+field lands up to `dT/2` from where `t_grid` says the ionization moment is).
+
+## Where JAX still loses, and where the gap is not closable
+
+Two measured components, at uniform dT:
+
+- **Codegen.** 22.1 ns per *valid* kernel element (XLA) vs 15.9 ns (numba) —
+  **numba is 1.39x faster at the same arithmetic**. Legacy compiles with
+  aggressive fast-math (`reassoc`, `arcp`, `nsz`) that XLA does not reproduce;
+  that is the documented source of the 1e-8 agreement floor.
+- **Shared grid.** 4.53M valid elements vs legacy's 4.00M (1.13x), because
+  `vmap` needs one grid per bucket while legacy sizes `dt`/`dT` per pulse.
+
+1.39 x 1.13 = 1.57x, matching the large-set measurements. Neither is closable by
+restructuring *how much* is computed — only by fast-math flags (untried) or by
+giving up shared grids.
+
+### Cost tracks valid elements, not total
+
+Half of the `(n_T, n_t)` rectangle is masked: validity needs
+`Ti <= min(tj, 2N - tj)`, a tent in `t`. A `t`-blocking scheme was built to skip
+it, was bit-exact, cut element count 1.6x — and **produced no speedup at all**:
+
+| blocks | total elements | valid | time | ns/total | ns/valid |
+|---|---|---|---|---|---|
+| 1 | 9.05M | 4.53M | 102.7 ms | 11.4 | **22.7** |
+| 8 | 5.62M | 4.53M | 100.0 ms | 17.8 | **22.1** |
+
+Time per *valid* element is constant while time per *total* element jumps: the
+masked half was already nearly free, because its clipped indices all hit the
+same few cache lines. The refactor was reverted. Counting elements is not
+counting cost.
 
 ## Global search
 
-| run | evals | wall | ms/eval | red-χ² |
-|---|---|---|---|---|
-| legacy CMA-ES | 301 | 21.7 s | 72 | 561 |
-| jax CMA-ES | 301 | 19.5 s | 65 | 561 |
-| jax DE | 448 | 28.6 s | 64 | 607.7 |
-| jax multi-start GN | 305 | 63.8 s | 209 | 561 |
+| run | evals | red-chi2 | note |
+|---|---|---|---|
+| legacy CMA-ES | 301 | 561 | |
+| JAX CMA-ES | 301 | 561 | agrees with legacy |
+| JAX DE | 448 | 607.7 | **1.49x more budget, still worse** |
+| JAX multi-start GN | 305 | 561 | 8 Sobol starts |
 
-Budget-matched at 301 evaluations: legacy CMA 561, JAX CMA 561, JAX DE 608.2.
-
-Time to red-χ² ≤ 572.2 (2 % above best): legacy CMA **13.6 s**, JAX CMA
-**6.8 s**, JAX DE never. Within a common 20 s: legacy 561.3, JAX CMA 561,
-JAX DE 608.2.
-
-The CMA-ES trajectory is seeded and identical on both sides, so the χ² sequence
-is the same and only the time axis differs — the 2× on time-to-target is just
-the per-eval ratio compounded over the evaluations needed, and inherits the same
-noise caveat. Both framings still agree on ordering: JAX CMA-ES gets there
-first, legacy CMA-ES second, DE never.
-
-### DE got *more* budget and still lost
-
-`init="sobol"` makes scipy round the DE population up to the next power of two
-(`popsize * n = 45 → 64`), so `maxiter=6` costs 448 evaluations, not the 315
-`argon_config` targets — 1.49× CMA's budget. DE still finished at red-χ² 607.7
-against CMA's 561, and never reached the CMA optimum. On a 3-parameter problem
-with a boundary minimum, CMA-ES is simply the better tool; the handoff's
+`init="sobol"` makes scipy round the DE population to the next power of two
+(`popsize * n = 45 -> 64`), so `maxiter=6` costs 448 evaluations, not 315. DE
+still lost. On a 3-parameter problem CMA-ES is simply the better tool, so the
 decision to skip legacy DE costs nothing.
 
-### The minimum sits on a boundary
+### Exact Jacobian
 
-Both CMA runs and GN drive `a3` to its lower bound 0 (legacy 0.0054, JAX 4.6e-7,
-GN exactly 0.0) with `a0 ≈ 13.3–13.4`, `a2 ≈ 2.96`. DE's `a3 = 2.55` is just a
-worse point, not a second basin. Any polish step should either free the bound or
-drop `a3`.
+`jacfwd` over the residual: 292 ms for a (20, 3) Jacobian, 5.1x a residual,
+against 344 ms for the 6 evaluations a central difference needs. Cheaper than
+FD *and* exact. But multi-start GN still took 63.8 s for 8 starts to reach the
+same red-chi2 561 that CMA-ES found in 19.5 s — on 3 parameters the per-start
+overhead is not repaid. Its value should appear on the full `a0...a6` set.
+
+Reverse mode is the wrong tool here and by a wide margin:
+
+| operation | time | x residual |
+|---|---|---|
+| residual | 229 ms | 1.0 |
+| `jacfwd(residual)` | 1137 ms | 5.0 |
+| `jax.grad(chi2)` reverse | 7279 ms | **31.8** |
+| `jax.hessian(chi2)` | 168 s | **735** |
+
+Reverse mode tapes the whole `(n_T, n_t)` kernel while the parameter vector is
+3-7 long. This is why the port uses forward mode throughout, never forms the
+Hessian (`J^T J` gives the covariance at 1.14 s), and samples without gradients.
 
 ## Bucketing by pulse duration
 
-Rows sorted by FWHM (a.u.) and cut into 4 contiguous groups, one `Grid` each:
+Rows sorted by FWHM and cut into contiguous groups, one `Grid` each. On the
+20-pulse set: 10M kernel elements against 19M for a single shared grid — a
+**1.84x reduction**, and it removes the memory ceiling that OOM-killed an
+earlier 100-point run.
 
-| bucket | pulses | wavelength | grid | elems/pulse |
+It does not fully close the per-pulse-sizing gap: within a bucket the shorter
+pulses still ride the bucket's widest grid. More buckets recover more, at one
+XLA compilation each.
+
+## Best-fit parameters
+
+51-pulse 1e14 scan, `a0, a1, a2, a3` free, `a4 = 0`, `a5 = a6 = 1`, `E_g` fixed:
+
+| | value | 1-sigma | legacy stored |
+|---|---|---|---|
+| a0 | 16.508 | 5.14 | 16.4 |
+| a1 | **4.469** | 1.67 | **4.4** |
+| a2 | 2.754 | 1.13 | 2.8 |
+| a3 | **2.651** | 1.53 | 2.6 |
+
+**All four stored constants fall inside the fitted 1-sigma intervals.** An
+independent fit on a different dataset reproduces the published set — which is
+what `cleanest_value` formalises: those constants were never measured to those
+digits, they are the simplest values the error bars could not exclude.
+
+Out-of-sample validation on the interleaved 10 nm offsets (50 pulses, never
+fitted): red-chi2 **253.5** against in-sample **279.8**, ratio 0.91. Better out
+of sample than in — no overfitting, and the wavelength dependence genuinely
+interpolates.
+
+The absolute red-chi2 of ~280 is the model misfitting by ~17x the assumed 1 %
+sigma. That is a statement about GASFIR on Argon, not about the pipeline.
+
+## Two bugs found in legacy `retrieval.py`
+
+**DE branch searches the wrong box.** `_scalar_objective` denormalises its
+argument, but the DE call passes *physical* bounds, so `u in [1, 40]` for `a0`
+becomes `theta = 1 + 39u in [40, 1561]` — disjoint from the intended box except
+at one endpoint — and lmfit then silently clamps every sample to 40. Measured on
+a synthetic objective with a known minimum: all 315 evaluations sat at
+`a0 = 40.0` exactly (`unique = 1`), and the reported optimum `a0 = 38.88` was a
+value never evaluated. Nothing raised; the clamp that should have been the
+tripwire is what hid it.
+
+Fixed in `/Users/manor/VSCode/gasfir`: `_scalar_objective` is physical again and
+a `_scalar_objective_norm` wrapper applies the transform at the CMA-ES call site
+only. CMA-ES verified bit-identical before and after (301 evals,
+`f = 2.083618754e-05`, same `x` to 8 decimals); DE now recovers
+`[12.76, 1.71, 3.84]` against truth `[12.3, 1.7, 3.9]`, error 0.46 against 26.6.
+
+**Any historical legacy result using `method="differential_evolution"` is
+suspect, not merely slow.**
+
+**CMA-ES is unseeded.** `run_global_search` never sets `opts["seed"]`, so `cma`
+defaults to `'time'` and the run is irreproducible. The benchmark pins it with a
+documented constructor shim rather than editing the legacy repo.
+
+## CMA-ES parity bug (fixed)
+
+The port's `run_global_search` originally used `es.optimize(obj)`. That is *not*
+equivalent to legacy's explicit `ask`/`tell` loop: it goes through
+`ask_and_eval`, which resamples infeasible or non-finite candidates, so the
+trajectory diverges and the evaluation count stops matching what the objective
+saw. Same seed and budget gave chi2 **2.15e4** against legacy's **9.57e3** until
+this was made a plain loop.
+
+## Plateau rule truncates unconverged runs
+
+Inherited verbatim from legacy (`retrieval.py:844-859`). At dT=0.125 it fired at
+175/301 evaluations and returned `a3 = 0.559`, red-chi2 566.6 — worse than the
+560.8 reachable at `a3 = 0` on the same grid. It silently reports an
+unconverged point as final. Either loosen `PLATEAU_THR` or print
+"stopped on plateau" prominently.
+
+## a4 is numerically hazardous below -1.5
+
+`a4` enters as `term0**(1.5 + a4)`, and `term0 ~ i/T`, so the pre-exponential
+goes as `T^-(1.5+a4)`: below `a4 = -1.5` the exponent flips sign and the tail
+*grows* with T.
+
+| a4 | exponent | chi2 (200-260 nm) | chi2 (1140-1200 nm) | non-finite |
 |---|---|---|---|---|
-| 0 | 5 | 220–390 nm | 581 × 290 | 0.17 M |
-| 1 | 5 | 420–570 nm | 847 × 423 | 0.36 M |
-| 2 | 5 | 610–720 nm | 1069 × 534 | 0.57 M |
-| 3 | 5 | 780–920 nm | 1365 × 682 | 0.93 M |
+| 0 | 1.5 | 3.02e4 | 3.80e4 | 0 |
+| -1.5 | 0.0 | 4.38e6 | 3.41e4 | 0 |
+| -3.0 | -1.5 | 2.74e10 | 7.42e8 | 0 |
+| **-5.0** | **-3.5** | **inf** | **inf** | **1/4, 2/4 pulses** |
 
-Total kernel work 10 M elements against 19 M for a single shared grid — a
-**1.84× reduction**, and it removes the memory ceiling that OOM-killed the
-earlier 100-point run. With `chunk_size=4` the run never came close to trouble.
+A `[-5, 5]` box therefore contains unusable territory. The verbose mode reports
+every non-finite evaluation with the parameters that caused it, and the global
+search returns `inf` rather than `nan` (`cma` treats `nan` as "unevaluated" and
+can stall). That hard reject is safe only because CMA-ES is derivative-free.
 
-This is the structural point from `HANDOFF.md` §4.2: legacy sizes its grid per
-pulse for free, `vmap` needs one shared grid, and bucketing is how JAX buys most
-of that back. It does not fully close the gap — within a bucket, the shorter
-pulses still ride the bucket's widest grid — so more buckets would recover more,
-at the cost of one XLA compilation each.
+## a1 has a resolution floor, not a physical one
 
-## Exact Jacobian
+`term0 = (a1 + iT)/(T^2 + a1^2)` is `0/0 = NaN` at `a1 = 0, T = 0`, and its peak
+has half-width `a1`, so resolving it needs `dT <~ a1/4`. At dT=0.125 that is
+`a1 >~ 0.5`; at `a1 = 1.1, dT = 0.5` the measured relative error is **884**.
+So an `a1` lower bound is a statement about `dT`, not about physics — searching
+lower requires proportionally finer `dT`.
 
-`jacfwd` over the full residual: 292 ms for a (20, 3) Jacobian, 5.1× a residual
-evaluation, against 344 ms for the 6 evaluations a central difference would
-need. So it is *cheaper* than central FD and exact — but multi-start GN still
-took 63.8 s for 8 starts (305 residual evals plus 8 × ~12 Jacobians) to land on
-the same red-χ² 561 that CMA-ES found in 19.5 s. On 3 parameters GN's per-start
-overhead is not repaid. Its value should show up on the full parameter set
-(`a0…a6`), where CMA-ES scales badly and gradients do not.
+## Where the JAX fixed cost goes
 
-## Bug found in legacy `retrieval.py` — now fixed
+Two per-run costs, both addressable:
 
-`run_global_search`'s DE branch was broken. `_scalar_objective` denormalised its
-argument, but the DE call passed the **physical** bounds:
+1. **XLA compilation.** Paid every process start unless a persistent cache is
+   configured; `_compilation_cache.py` now does. Legacy's numba is disk-cached
+   (`cache=True` at 8 sites), so its 2.39 s JIT is paid once *ever* and steady
+   state is 0.09 s.
+2. **Precompute.** Layers 1+2, jitted; 1.9 s for 51 pulses.
 
-```python
-de_res = differential_evolution(_scalar_objective, bounds=bounds, ...)
-```
+Retrieval-loop overhead is *not* one of them: instrumented, the host side costs
+0.1 ms per evaluation (0.017 ms denormalise + 0.086 ms dispatch) against ~1055 ms
+of compute. An earlier "452 ms/eval of overhead" was an artifact of dividing a
+wall-clock total by evaluation count in a run whose neighbour process had heated
+the machine.
 
-so DE's `u ∈ [1, 40]` for `a0` became `theta = 1 + 39u ∈ [40, 1561]` — an
-interval *disjoint* from the intended `[1, 40]` except at the endpoint — and
-lmfit then silently clamped every sample back to 40. Measured on a synthetic
-objective with a known minimum: all 315 evaluations sat at `a0 = 40.0` exactly
-(`unique = 1`), and the reported optimum `a0 = 38.88` was a value never
-evaluated. `a2`/`a3` fared little better: 4/5 of their range clamped to the
-upper bound, the live fifth compressed 5×, and reported values off by a factor
-of `width`. Nothing raised — the clamp that should have been the tripwire is
-what hid it.
+## Corrections
 
-**Fixed** in `/Users/manor/VSCode/gasfir`: `_scalar_objective` is physical
-again, and a `_scalar_objective_norm` wrapper applies `_denormalise` at the
-CMA-ES call site only. Verified both ways —
+Claims from earlier revisions of this file, and why they were wrong:
 
-- CMA-ES bit-identical before and after (`check_cma_parity.py`: 301 evals,
-  `f = 2.083618754e-05`, same `x` to 8 decimals; and the real Argon run returns
-  χ² `9.537126e+03` with identical `a0/a2/a3` digits).
-- DE recovers the true minimum: `[12.76, 1.71, 3.84]` against truth
-  `[12.3, 1.7, 3.9]`, error 0.46, with `a0` now sampled at 261 distinct values
-  over `[1.32, 39.60]` — versus error 26.6 before.
+| retracted | actual | cause |
+|---|---|---|
+| "JAX 1.37x faster per residual" | at uniform dT, JAX is **slower** | compared legacy's slowest sample against a near-median JAX one |
+| "JAX 1.24x faster, median of 10" | not reproducible; the same commit measures 2x slower today, while legacy reproduces exactly | single non-interleaved measurement on a machine that drifts 2x |
+| "break-even at 583 evaluations" | meaningless — the premise was a per-evaluation JAX advantage that does not exist at uniform dT | built on the above |
+| "break-even at 1200-2300 evaluations" | same | same |
+| "`a3 -> 0` is robust to resolution" | `a3 = 2.651 +- 1.53` with `a1` free and `a3` allowed negative | the `a3 -> 0` result came from `a1` pinned at 4.4, `a3 >= 0`, and 20 randomly-sampled mixed-intensity pulses. Resolution was never the issue: the `a3` scan is monotone at both dT=0.5 and dT=0.125 *for that setup* |
+| "the whole benchmark chain is under-resolved and results suspect" | overstated | per-pulse probabilities are ~1 % off at dT=0.5, but the error is absorbed almost entirely into `a0` (the overall normalisation, which shifts 0.8 %) and never reaches the shape parameters |
+| "JAX does 2-3x legacy's arithmetic" | it does, but that arithmetic is nearly free | counted rectangle elements; cost tracks *valid* elements only |
 
-Any historical legacy result produced with `method="differential_evolution"` is
-suspect, not merely slow.
-
-Separately, `run_global_search` never sets `opts["seed"]`, so legacy CMA-ES
-defaults to `seed='time'` and is irreproducible run to run. The benchmark pins
-it with a documented constructor shim (`argon_step1_legacy.pin_cma_seed`) rather
-than editing the legacy repo; this changes which points are visited, not how
-many or how costly.
-
-## Where the JAX time actually goes
-
-JAX's ~17 s of per-run fixed cost splits two ways, and both are addressable:
-
-1. **XLA compilation, 10.0 s.** Paid on every process start only because no
-   persistent cache is set. `jax.config.update("jax_compilation_cache_dir",
-   ...)` should recover most of it, and would put JAX on the same footing as
-   legacy's `cache=True` numba. Cheapest available win; do this first.
-2. **Precompute, 7.95 s = 398 ms/pulse**, against the ~12 ms/pulse
-   `HANDOFF.md` §7 quotes for Layer 1. A 30× discrepancy that wants profiling.
-
-Together they are worth far more than any optimiser tuning: the per-eval gap is
-only ~7–14 ms, so fixed cost dominates everything below ~1000 evaluations. Fix
-both and JAX wins this benchmark outright; fix neither and it loses at any
-realistic step-1 budget.
+The common thread: every wrong number came from a wall-clock comparison between
+two processes, and every one was corrected by in-process instrumentation. That
+is the protocol to use.
