@@ -280,12 +280,26 @@ probes whose findings now live in the library, `argon_scan.py` (superseded by
 `scan_retrieval.py`), two stray root logs. `.gitignore` covers
 `benchmarks/results_*.json` and `*_output.txt`.
 
-**Parked:** the Coulomb-tail work from a concurrent session is on
-`archive/coulomb` (15 files, 8 commits). Recover with
-`git checkout archive/coulomb -- <path>`. It did not work; see its
-`derivations/COULOMB_STATUS.md`. Note its `coulomb_phase` docstring says it
-**replaces `a4`** — if that holds, fitting `a4` freely is fitting a parameter
-being retired.
+**Retired: the Coulomb tail.** Confirmed by its author to supersede `a4` in
+principle, and confirmed not to work in practice, so it is closed rather than
+pending. Kept on `archive/coulomb` (15 files, 8 commits) as the record of a tried
+idea — recover with `git checkout archive/coulomb -- <path>` — precisely so it is
+not attempted again from scratch.
+
+Its own `derivations/COULOMB_STATUS.md` gives the reason: representing the
+Coulomb factor by a Schwinger integral unfreezes `a1 -> a1 + 2 lambda` and
+evaluates the kernel at N quadrature nodes, measured at **~12x the stable kernel**
+in a batched retrieval (not the ~2.6x a single-pulse probe suggests — the batched
+path is memory-bandwidth bound). A large constant factor for a few-percent
+correction. Unless the lambda-integral collapses in closed form, it does not pay.
+That document also declares its own Argon retrieval numbers void.
+
+**Consequence, and it closes an open item:** `a4` is *not* superseded. It remains
+the phenomenological parameter it always was, so freeing it in the hydrogen fit
+was legitimate. The `a4` numerical hazard stands on its own and is unrelated to
+the Coulomb attempt: `a4` enters as `term0**(1.5 + a4)` with `term0 ~ i/T`, so
+below `a4 = -1.5` the pre-exponential grows with T and overflows — see
+`benchmarks/RESULTS_argon_step1.md`.
 
 **Open:**
 
