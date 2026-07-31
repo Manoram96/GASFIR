@@ -153,12 +153,16 @@ that array by itself; batching pulses or walkers adds no usable threads there,
 only footprint. So the outer axes are driven by memory and device count, never
 by core count: outer across devices, pulses within a device, cores left to XLA.
 
-Forward-mode AD is accounted for: `jacfwd` holds `1 + n_params` copies of the
-working set. Ignoring that is not a small error — chunk 2 on a 6.34 M grid is
-3.2 GB primal but **19.5 GB** under a 5-parameter Jacobian, against 16 GB of RAM.
-`jacobian_mode()` therefore switches to a column-by-column Jacobian (peak 2x
-instead of `1+n`x, same total arithmetic) when the batched form would not fit,
-and stays batched on a large node or GPU where it does.
+Forward-mode AD, when used, is accounted for: `jacfwd` holds `1 + n_params`
+copies of the working set. Ignoring that is not a small error — chunk 2 on a
+6.34 M grid is 3.2 GB primal but **19.5 GB** under a 5-parameter Jacobian,
+against 16 GB of RAM. `jacobian_mode()` switches to a column-by-column Jacobian
+(peak 2x instead of `1+n`x, same total arithmetic) when the batched form would
+not fit, and stays batched on a large node or GPU where it does.
+
+**But the default pipeline no longer differentiates at all** — see §3c. AD is
+reachable via `lm_jacobian_mode`, and the accounting above applies when you use
+it; nothing in the default path does.
 
 Overridable: `GASFIR_JAX_MEM_BUDGET`, `_MEM_FRACTION`, `_BYTES_PER_ELEMENT`,
 `_PULSE_CHUNK`, `_OUTER_CHUNK`. SLURM-aware.
@@ -210,6 +214,100 @@ before it noticed. `_cgroup_memory_limit()` now reads `memory.max`/`memory.high`
 step) and `memory.limit_in_bytes` (v1), takes the tightest, and binds when it is
 below what psutil reports. Precedence: explicit `GASFIR_JAX_MEM_BUDGET` > SLURM
 > cgroup > psutil > `sysconf` total.
+
+### 3c. The pipeline is gradient-free (default)
+
+CMA-ES → least squares → ensemble sampler, with no automatic differentiation
+anywhere. `lm_jacobian_mode` defaults to `"fd"`.
+
+AD was only ever used by one phase. CMA-ES is derivative-free and the
+Goodman–Weare stretch move is derivative-free, so the local polish was the sole
+reason the tangent-width and Jacobian-mode machinery existed — and on the largest
+H bucket (6.34 M elements, **1.62 GB per working-set copy**) that reason cost:
+
+Measured on the H fit set (51 pulses, 5 free parameters, one residual = 904 ms),
+closure built once so the figures are evaluation and not compilation:
+
+| polish Jacobian | per Jacobian | x residual | copies live | peak | pulse chunk |
+|---|---|---|---|---|---|
+| `fd` (2-point) | **5000 ms** | 5.53 | 1 | **1.62 GB** | 2 |
+| `columnwise` (`jvp` x n) | 16701 ms | 18.47 | 2 | 3.24 GB | 1 |
+| `batched` (`jacfwd`) | not measurable here | — | 1 + n = 6 | 9.73 GB | 1, cannot go lower |
+
+**FD is 3.34x faster**, and it also compiles 2.4x faster (21 s vs 51 s), which
+matters now that persistent caching is off (§3d).
+
+FD lands where counting says it should: 5 extra residuals = 4520 ms predicted
+against 5000 ms measured. Columnwise does *not* — 5 `jvp` passes at a nominal 2x
+would be 10x, but it measures 18.47x, i.e. ~3.7 residuals per pass. The excess is
+the chunk dropping from 2 to 1: more `lax.map` iterations, less amortisation. So
+the tangent width costs twice, once in arithmetic and once in chunking, and the
+second cost is the larger surprise.
+
+Legacy used `scipy.optimize.least_squares` with no `jac` — finite differences —
+and its polish was cheap; this restores that.
+
+> Retracted: an earlier version of this benchmark reported 2.40x. It rebuilt the
+> Jacobian closure on every timed repeat, so with the persistent cache off it
+> measured the compiler — `per Jacobian` 20666 ms against a 20.6 s compile, the
+> same number. `make_jacobian` was split out of `run_local_polish` so the closure
+> can be built once and called many times.
+
+**The FD step is `1e-6`, not scipy's `sqrt(eps) ≈ 1.5e-8`.** That default assumes
+a residual accurate to machine epsilon, and this one is not — fast-math is on.
+Swept against the AD Jacobian (max column-relative deviation):
+
+| h | deviation | branch |
+|---|---|---|
+| 1e-9 | 4.31e-3 | round-off, ∝ 1/h |
+| **1.5e-8** *(scipy default)* | **3.27e-4** | round-off — **73x worse than optimal** |
+| 1e-7 | 3.28e-5 | round-off |
+| **1e-6** | **4.49e-6** | **minimum** |
+| 1e-5 | 1.51e-5 | truncation, ∝ h |
+| 1e-4 | 1.51e-4 | truncation |
+| 1e-3 | 1.51e-3 | truncation |
+
+Both branches behave as theory requires. Below the minimum `deviation x h` is
+constant at ~4.3e-12 — that is the residual's noise floor — and above it the
+deviation is linear in `h`. The predicted optimum `sqrt(noise/curvature) =
+sqrt(4.3e-12/1.5) ~ 1.7e-6` matches the measured 1e-6.
+
+At `h = 1e-6` the per-parameter deviation is 1.0-4.5e-6 (worst: `a3`), against a
+reduced chi2 of O(1e3). Irrelevant to the fit. Set it with `lm_fd_step`; re-sweep
+with `benchmarks/compare_jacobian_modes.py` on a machine or regime whose noise
+floor differs.
+
+`lm_tol` is `1e-8`, matching scipy's `ftol`. It was `1e-10`, which is
+indefensible when reduced chi2 is O(1e3) — relative improvements below 1e-8 are
+floating-point noise, and chasing them turned a 5–15 iteration polish into 57.
+
+### 3d. Compilation caching is off by default
+
+`jax.jit`'s in-RAM cache is untouched; the *persistent* one is opt-in.
+
+It was designed for `/dev/shm` — RAM, node-local, self-limiting because it counts
+against memory, gone at reboot — and measured there at 166 MB, which is why
+nothing bounded it. macOS has no `/dev/shm`, so it fell through to `$TMPDIR`,
+ordinary disk, where none of those properties hold. It reached **40 GB in 4608
+entries**, filled a 228 GB disk to 100%, corrupted its own entries on the failed
+writes, and by leaving no room for swap contributed to a long fit being
+OOM-killed.
+
+Entries are fat as well as numerous. `fields`/`target`/`sigma` and the grid are
+closed over by the residual, so they are compile-time *literals* serialised into
+every entry rather than runtime buffers, and `kernel.py` bakes `tp`/`tm`/`valid`
+as constants below `BAKE_INDEX_MAX_ELEMENTS` (~18 MB per executable at that 2 M
+cap). The key covers grid shape × chunk size × tangent width × function variant.
+
+```bash
+GASFIR_JAX_CACHE=1          # opt in, node-local search (/dev/shm preferred)
+GASFIR_JAX_CACHE_DIR=...    # opt in, explicit location
+GASFIR_JAX_CACHE_MAX_BYTES  # ceiling, default 2 GB, LRU-evicted
+```
+
+Cost of leaving it off: recompilation once per process, ~7–31 s for the 8-bucket
+H fit set, against runs lasting minutes to hours. On a cluster with `/dev/shm`
+the original reasoning holds and it is worth enabling.
 
 One thing calibration does **not** fix: the plan is decided once and frozen.
 `chunk_size="auto"` is resolved at `jax.jit` trace time and baked into

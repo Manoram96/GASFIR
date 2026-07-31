@@ -38,6 +38,7 @@ from gasfir_jax.retrieval import (  # noqa: E402
     Parameters,
     RetrievalConfig,
     _free_residual,
+    make_jacobian,
     run_local_polish,
 )
 
@@ -60,29 +61,36 @@ def build(medium="H", n_buckets=8):
 
 
 def time_one_jacobian(mode, spec, buckets, params):
-    """One Jacobian in `mode`: (seconds, J, pulse_chunk, n_evals_equivalent)."""
+    """One Jacobian in `mode`: (seconds, J, pulse_chunk, compile_seconds).
+
+    The closure is built **once** and then called repeatedly.  Building it per
+    call measures compilation, not evaluation -- the first version of this
+    benchmark did exactly that and reported 20.7 s for fd against a 20.6 s
+    compile, i.e. it timed the compiler.  With the persistent cache off there is
+    nothing to absorb that, so the distinction is the whole measurement.
+    """
     R.set_tangent_width(0 if mode == "fd" else
                         (1 if mode == "columnwise" else len(params.free_names)))
     residual = S.make_residual(buckets, "auto", spec["E_g"])
-    cfg = RetrievalConfig(lm_jacobian_mode=mode, lm_max_iter=0, verbose=False,
-                         max_grid_elements=max(b.grid.n_T * b.grid.n_t
-                                               for b in buckets))
-    # run_local_polish with max_iter=0 builds the jac closure, evaluates one
-    # Jacobian at the start point and returns -- exactly the unit under test,
-    # with no optimiser behaviour mixed in.
-    t0 = time.perf_counter()
-    _, info = run_local_polish(residual, params, cfg)
-    first = time.perf_counter() - t0            # includes compilation
+    cfg = RetrievalConfig(lm_jacobian_mode=mode, verbose=False,
+                          max_grid_elements=max(b.grid.n_T * b.grid.n_t
+                                                for b in buckets))
+    jac, resolved, res = make_jacobian(residual, params, cfg)
+    x0 = params.to_vector()
 
-    # Warm repeats via the same public path.
+    t0 = time.perf_counter()
+    r0 = np.asarray(res(jnp.asarray(x0)))
+    J = jac(x0, r0)                          # first call: compiles
+    t_compile = time.perf_counter() - t0
+
     ts = []
     for _ in range(REPEATS):
         t0 = time.perf_counter()
-        run_local_polish(residual, params, cfg)
+        jac(x0, r0)
         ts.append(time.perf_counter() - t0)
     chunk = R.plan_kernel(max(b.grid.n_T * b.grid.n_t for b in buckets),
                           max(len(b) for b in buckets)).pulse_chunk
-    return float(np.median(ts)), np.asarray(info["jacobian"]), chunk, first
+    return float(np.median(ts)), np.asarray(J), chunk, t_compile
 
 
 def main():
@@ -137,7 +145,7 @@ def main():
             seen.add(mode)
 
     print(f"  {'mode':12s}{'per Jacobian':>14s}{'x residual':>12s}"
-          f"{'pulse chunk':>13s}{'first (compile)':>17s}")
+          f"{'pulse chunk':>13s}{'compile':>17s}")
     print("  " + "-" * 68)
     for mode in ("fd", "columnwise", "batched"):
         if mode not in results:

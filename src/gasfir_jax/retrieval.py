@@ -493,17 +493,19 @@ def _global_search_evosax(chi2, params, config, to_u, to_x):
 # ---------------------------------------------------------------------------
 
 
-def run_local_polish(residual_fn: Callable, params: Parameters,
-                     config: RetrievalConfig):
-    """Levenberg-Marquardt with an exact forward-mode Jacobian.
+def make_jacobian(residual_fn: Callable, params: Parameters,
+                  config: RetrievalConfig):
+    """Build the Jacobian evaluator the local polish will use.
 
-    Gauss-Newton rather than BFGS on the scalar chi2, for two reasons that are
-    measured rather than assumed: ``jacfwd`` of the residual costs 5.0
-    residuals against 31.8 for a reverse-mode scalar gradient, and the same
-    Jacobian yields ``J^T J`` -- the covariance -- at no extra cost.
+    Split out of :func:`run_local_polish` so it can be built once and called
+    many times -- a benchmark that rebuilds it per call measures compilation,
+    not evaluation, which is exactly the mistake that made the first
+    fd-vs-columnwise comparison meaningless.
 
-    Bounds are honoured by projecting each trial step into the box.  No penalty
-    term is added, so nothing discontinuous ever reaches the Jacobian.
+    Returns:
+        ``(jac, mode, res)``.  ``jac(x, r0=None)`` returns the Jacobian, reusing
+        ``r0`` as the finite-difference base when given; ``res(x)`` is the jitted
+        free-parameter residual.
     """
     # Declare the derivative width *before* anything is traced: chunk sizes
     # inside the residual are chosen at trace time, and a batched Jacobian
@@ -577,6 +579,24 @@ def run_local_polish(residual_fn: Callable, params: Parameters,
     if config.verbose:
         print(f"    [LM] jacobian mode: {mode} ({n_free} free params)",
               flush=True)
+    return jac, mode, res
+
+
+def run_local_polish(residual_fn: Callable, params: Parameters,
+                     config: RetrievalConfig):
+    """Levenberg-Marquardt with an exact forward-mode Jacobian.
+
+    Gauss-Newton rather than BFGS on the scalar chi2, for two reasons that are
+    measured rather than assumed: ``jacfwd`` of the residual costs 5.0
+    residuals against 31.8 for a reverse-mode scalar gradient, and the same
+    Jacobian yields ``J^T J`` -- the covariance -- at no extra cost.
+
+    Bounds are honoured by projecting each trial step into the box.  No penalty
+    term is added, so nothing discontinuous ever reaches the Jacobian.
+    """
+    n_free = len(params.free_names)
+    jac, mode, res = make_jacobian(residual_fn, params, config)
+    lo, hi = params.bounds()
 
     x = params.to_vector()
     r = np.asarray(res(jnp.asarray(x)))
