@@ -44,7 +44,12 @@ sys.path.insert(0, str(HERE))
 from gasfir_jax.datasets import build_dataset, fwhm_au_from_row  # noqa: E402
 from gasfir_jax.kernel import KernelParams  # noqa: E402
 from gasfir_jax.observables import ionization_probability_batch  # noqa: E402
-from gasfir_jax.resources import detect  # noqa: E402
+from gasfir_jax.resources import (  # noqa: E402
+    calibrate_bytes_per_element,
+    detect,
+    jacobian_mode,
+    set_bytes_per_element,
+)
 from gasfir_jax.retrieval import (  # noqa: E402
     METRIC_SPECS,
     Parameters,
@@ -377,6 +382,10 @@ def main() -> None:
     ap.add_argument("--mcmc-steps", type=int, default=400)
     ap.add_argument("--mcmc-walkers", type=int, default=None)
     ap.add_argument("--size-only", action="store_true")
+    #: Measure the per-element memory cost before committing to the run.
+    #: Cheap (two probe evaluations on the smallest bucket) and worth it on
+    #: any machine whose memory model has not been checked -- i.e. a cluster.
+    ap.add_argument("--calibrate", action="store_true")
     #: Re-evaluate chi2 at the optimum on finer T-grids.  With a1 free down to
     #: ~0 this is the check that the answer is not grid-limited; see the a1 note.
     ap.add_argument("--dT-check", dest="dT_check", action="store_true",
@@ -416,6 +425,42 @@ def main() -> None:
     t_pre = time.perf_counter() - t0
     work = sum(len(b) * b.grid.n_T * b.grid.n_t for b in buckets) / 1e6
     print(f"  precompute {t_pre:.1f}s   kernel work {work:.0f}M elements")
+
+    if args.calibrate:
+        # Measure the per-element footprint before committing to hours of work.
+        # On a cluster the compiled-in constant is a guess about a machine the
+        # author never saw, and every chunking decision scales with it: if it
+        # under-predicts, the job is killed after the queue wait rather than
+        # merely running slowly.  Probe the *smallest* bucket, so calibration
+        # itself cannot be what exhausts memory.
+        print("  calibrating memory model")
+        small = min(buckets, key=lambda b: b.grid.n_T * b.grid.n_t)
+        probe_res = make_residual([small], 1, spec["E_g"])
+        ge = small.grid.n_T * small.grid.n_t
+        cals = [calibrate_bytes_per_element(
+            lambda: jax.block_until_ready(probe_res(d0)), ge, n_tangents=0)]
+        # Again under one tangent: AD is the phase that actually runs out of
+        # memory, and it need not scale exactly as 1 + n_tangents.
+        free_now = [k for k in to_fit(spec["start"])]
+
+        def jvp_probe():
+            def f(x):
+                return probe_res(dict(d0, **dict(zip(free_now, x))))
+            x0 = jnp.array([d0[k] for k in free_now])
+            tan = jnp.zeros_like(x0).at[0].set(1.0)
+            return jax.block_until_ready(jax.jvp(f, (x0,), (tan,))[1])
+
+        cals.append(calibrate_bytes_per_element(jvp_probe, ge, n_tangents=1,
+                                                apply=False))
+        # Keep the larger: planning must survive the worst phase, not the mean.
+        worst = max(c.bytes_per_element for c in cals)
+        set_bytes_per_element(worst)
+        print(f"    adopted {worst:.0f} B/element (max over probes)")
+        mode, why = jacobian_mode(
+            max(b.grid.n_T * b.grid.n_t for b in buckets),
+            len(spec["start"]))
+        print(f"    -> LM would choose {mode}: {why}")
+        print(f"    {detect().describe()}")
 
     residual = make_residual(buckets, args.chunk, spec["E_g"])
     fixed = dict(COMMON_FIXED, **spec.get("fixed", {}))
@@ -526,21 +571,31 @@ def main() -> None:
     print()
     print(format_validation_report(xtab, in_sample_redchi=res.redchi))
 
+    # Rendering is downstream of the science and must never be able to destroy
+    # it: a missing font or an optional dependency failing hours into a fit
+    # would otherwise take the fitted parameters with it.  Every writer is
+    # therefore isolated, and the failure is reported rather than raised.
     out_dir = HERE / f"validation_{args.medium}"
     out_dir.mkdir(exist_ok=True)
+    written, failed = 0, []
     for m in ("N", "redchi", "median_abs_rel", "bias_rel"):
-        generate_validation_latex(
-            xtab, out_dir / f"cross_{m}.tex", metric=m,
-            caption=f"{args.medium} held-out {METRIC_SPECS[m][0]}, "
-                    f"duration vs Keldysh parameter",
-            label=f"tab:{args.medium}-val-{m.replace('_', '-')}")
-        try:
-            generate_validation_heatmap(xtab, out_dir / f"cross_{m}.png",
-                                        metric=m)
-        except ImportError as e:
-            if m == "N":
-                print(f"    (no heatmaps: {e})")
-    print(f"    tables written to {out_dir}")
+        for kind, write in (
+            ("tex", lambda p, m=m: generate_validation_latex(
+                xtab, p, metric=m,
+                caption=f"{args.medium} held-out {METRIC_SPECS[m][0]}, "
+                        f"duration vs Keldysh parameter",
+                label=f"tab:{args.medium}-val-{m.replace('_', '-')}")),
+            ("png", lambda p, m=m: generate_validation_heatmap(
+                xtab, p, metric=m)),
+        ):
+            try:
+                write(out_dir / f"cross_{m}.{kind}")
+                written += 1
+            except Exception as e:                      # noqa: BLE001
+                failed.append(f"cross_{m}.{kind}: {type(e).__name__}: {e}")
+    print(f"    {written} table/plot files written to {out_dir}")
+    for f in failed:
+        print(f"    !! {f}")
 
     print("\n  marginal strata (other axes)")
     hdr = (f"    {'stratum':<30s}{'N':>6s}{'redchi':>11s}{'rmse':>11s}"
@@ -578,16 +633,23 @@ def main() -> None:
         best_all = {k: res.params[k].value for k in res.params}
         for factor in (1, 2, 4):
             dTT = DTT / factor
-            bs, _ = build_buckets(table, args.buckets, dTT=dTT)
-            t0 = time.perf_counter()
-            r = np.asarray(make_residual(bs, args.chunk, spec["E_g"])(best_all))
-            c = float(np.sum(r ** 2))
-            dt_scan[f"{dTT:g}"] = c
-            work = sum(len(b) * b.grid.n_T * b.grid.n_t for b in bs) / 1e6
-            print(f"    dT={dTT:<8g} chi2 {c:.8e}   ({work:.0f}M elements, "
-                  f"{time.perf_counter()-t0:.0f}s)")
-            del bs
-        keys = list(dt_scan)
+            # dT/4 quadruples the T axis; if the machine cannot hold it, that is
+            # a missing diagnostic, not a reason to lose the fit.
+            try:
+                bs, _ = build_buckets(table, args.buckets, dTT=dTT)
+                t0 = time.perf_counter()
+                r = np.asarray(
+                    make_residual(bs, args.chunk, spec["E_g"])(best_all))
+                c = float(np.sum(r ** 2))
+                work = sum(len(b) * b.grid.n_T * b.grid.n_t for b in bs) / 1e6
+                print(f"    dT={dTT:<8g} chi2 {c:.8e}   ({work:.0f}M elements, "
+                      f"{time.perf_counter()-t0:.0f}s)")
+                dt_scan[f"{dTT:g}"] = c
+                del bs
+            except Exception as e:                      # noqa: BLE001
+                print(f"    dT={dTT:<8g} FAILED: {type(e).__name__}: {e}")
+                break
+    if len(keys := list(dt_scan)) >= 2:
         drift = abs(dt_scan[keys[-1]] - dt_scan[keys[0]]) / max(
             abs(dt_scan[keys[-1]]), 1e-300)
         print(f"    chi2 drift dT {keys[0]} -> {keys[-1]}: {drift:.2e}"

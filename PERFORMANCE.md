@@ -163,6 +163,60 @@ and stays batched on a large node or GPU where it does.
 Overridable: `GASFIR_JAX_MEM_BUDGET`, `_MEM_FRACTION`, `_BYTES_PER_ELEMENT`,
 `_PULSE_CHUNK`, `_OUTER_CHUNK`. SLURM-aware.
 
+### 3a. Calibrate before a long run (clusters)
+
+Every chunking decision above scales with one number, `BYTES_PER_KERNEL_ELEMENT
+= 256`, which was *counted from the source and never measured*. It is documented
+as pessimistic; it is not. Measured here, a columnwise Jacobian planned at 3.2 GB
+reached **4.8 GB RSS**.
+
+That direction of error is the expensive one. Over-predicting costs throughput;
+under-predicting over-commits and the job is killed — on a cluster, after the
+queue wait. So on any machine whose memory model has not been checked, measure
+it first:
+
+```bash
+PYTHONPATH=src python benchmarks/scan_retrieval.py --medium H --calibrate
+```
+
+`resources.calibrate_bytes_per_element(probe, grid_elements, n_tangents)` runs a
+probe twice — the first call is discarded because it includes XLA compilation,
+whose transient allocations are not steady-state cost — samples peak RSS from a
+thread, and derives `(peak - baseline) / (grid_elements * (1 + n_tangents))`.
+
+Details that matter:
+
+- **RSS, not a JAX figure.** RSS is what the OOM killer and the cgroup
+  accountant look at. On CPU `device.memory_stats()` returns nothing useful.
+- **Sampled from a thread.** XLA allocates and frees inside a single call, so the
+  peak is a transient that a before/after comparison cannot see.
+- **Probe the smallest bucket**, so calibration cannot itself be what exhausts
+  memory, and probe *with a tangent* too — AD is the phase that actually runs
+  out, and it need not scale exactly as `1 + n_tangents`. Adopt the larger.
+- **Safety factor 1.25** by default, because the two error directions are not
+  symmetric.
+- **A non-positive measurement is discarded**, not trusted. The allocator can
+  return memory to a pool between samples; believing that would set the cost to
+  ~0 and plan an unbounded chunk — the exact failure being avoided.
+
+### 3b. cgroup limits
+
+`SLURM_MEM_PER_NODE` / `_PER_CPU` are honoured, but SLURM often enforces `--mem`
+through a **cgroup without exporting them**. In that case the old fallback read
+`psutil.virtual_memory().available`, which reports the *node's* free memory: a
+job limited to 8 GB on a 512 GB node would budget from 512 GB and be killed long
+before it noticed. `_cgroup_memory_limit()` now reads `memory.max`/`memory.high`
+(v2, walking up to the root since the limit is often on the job rather than the
+step) and `memory.limit_in_bytes` (v1), takes the tightest, and binds when it is
+below what psutil reports. Precedence: explicit `GASFIR_JAX_MEM_BUDGET` > SLURM
+> cgroup > psutil > `sysconf` total.
+
+One thing calibration does **not** fix: the plan is decided once and frozen.
+`chunk_size="auto"` is resolved at `jax.jit` trace time and baked into
+`lax.map(batch_size=...)`, and `jacobian_mode` is decided once per phase. So a
+run that becomes memory-starved later does not adapt — it dies. Calibration makes
+the one-shot decision *correct*, not dynamic.
+
 ---
 
 ## 4. Numerical error

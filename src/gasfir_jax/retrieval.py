@@ -1668,6 +1668,11 @@ def _fmt_metric(v, fmt: Optional[str], empty: str = "--") -> str:
     if v is None or (isinstance(v, float) and not np.isfinite(v)):
         return empty if v is None else ("inf" if v == v else "nan")
     if fmt is not None:
+        # A count arrives as a float from any array-backed path (the heatmap
+        # builds a float matrix so empty cells can be NaN), and "d" rejects
+        # floats outright.
+        if fmt.endswith(("d", "n")):
+            return format(int(round(float(v))), fmt)
         return format(v, fmt)
     return format(v, _choose_fmt([v]))
 
@@ -1948,6 +1953,13 @@ def generate_trace_plot(chain: np.ndarray, var_names: Sequence[str], path,
         ) from e
 
     chain = np.asarray(chain)
+    if chain.ndim != 3:
+        # Enforced rather than merely documented: a 2-D array is almost always
+        # flattened samples, and indexing shape[2] would fail obscurely.
+        raise ValueError(
+            f"trace plot needs the unflattened (n_steps, n_walkers, n_dim) "
+            f"chain; got shape {chain.shape}. Flattened samples have no "
+            f"per-walker trajectory to draw.")
     n_dim = chain.shape[2]
     fig, axes = plt.subplots(n_dim, 1, figsize=(9, 2.0 * n_dim), sharex=True)
     axes = np.atleast_1d(axes)

@@ -48,7 +48,8 @@ from __future__ import annotations
 import math
 import os
 from dataclasses import dataclass
-from typing import Optional
+from pathlib import Path
+from typing import Callable, Optional
 
 __all__ = [
     "SystemProfile",
@@ -61,15 +62,22 @@ __all__ = [
     "enable_fast_math",
     "FAST_MATH_FLAGS",
     "BYTES_PER_KERNEL_ELEMENT",
+    "Calibration",
+    "calibrate_bytes_per_element",
+    "get_bytes_per_element",
+    "set_bytes_per_element",
+    "peak_rss_while",
 ]
 
 #: Live bytes per kernel element at peak, counting the temporaries that
 #: ``kernel_matrices`` and ``integrate_oscillating`` hold simultaneously:
 #: roughly a dozen ``(n_T, n_t)`` float64 arrays and half a dozen complex128
 #: ones, minus what XLA manages to fuse.  Counted from the source rather than
-#: measured, so it is deliberately on the pessimistic side -- overestimating
-#: shrinks chunks and costs a little throughput, underestimating thrashes.
-#: ``benchmarks/calibrate_memory.py`` measures the real figure per machine.
+#: measured, and *intended* to be pessimistic -- but it has been caught
+#: under-predicting (a run whose columnwise Jacobian was planned at 3.2 GB
+#: reached 4.8 GB RSS), which is the dangerous direction.  Prefer
+#: :func:`calibrate_bytes_per_element`, which measures the real figure on the
+#: machine that will do the work; this is only the fallback.
 BYTES_PER_KERNEL_ELEMENT = 256
 
 #: Fraction of *total* memory to commit when only a total is known.  The rest
@@ -168,6 +176,61 @@ def _detect_cores() -> int:
     return os.cpu_count() or 1
 
 
+def _cgroup_memory_limit(root: str = "/sys/fs/cgroup",
+                         self_cgroup: str = "/proc/self/cgroup"
+                         ) -> Optional[int]:
+    """Hard memory ceiling imposed on this process by cgroups, if any.
+
+    This matters far more on a cluster than the node's free memory.  SLURM often
+    enforces ``--mem`` through a cgroup without exporting
+    ``SLURM_MEM_PER_NODE``; when that happens the psutil fallback reports the
+    *node's* available memory, so a job limited to 8 GB on a 512 GB node would
+    budget from 512 GB and be killed long before it noticed.  A cgroup limit is
+    a real ceiling and takes precedence over anything psutil can see.
+
+    Returns:
+        The limit in bytes, or ``None`` when unlimited or unavailable (which is
+        the normal case on macOS, where no cgroup filesystem exists).
+    """
+    base = Path(root)
+    candidates = []
+    # cgroup v2: resolve this process's own cgroup, then walk up to the root,
+    # since the binding limit may be set on an ancestor rather than on the leaf.
+    try:
+        with open(self_cgroup) as fh:
+            for line in fh:
+                parts = line.strip().split(":", 2)
+                if len(parts) == 3 and parts[0] == "0":
+                    node = base / parts[2].lstrip("/")
+                    while True:
+                        candidates += [node / "memory.max", node / "memory.high"]
+                        if node == base or node.parent == node:
+                            break
+                        node = node.parent
+    except OSError:
+        pass
+    candidates += [base / "memory.max", base / "memory.high",
+                   base / "memory" / "memory.limit_in_bytes"]
+
+    limits = []
+    for p in candidates:
+        try:
+            raw = p.read_text().strip()
+        except OSError:
+            continue
+        if raw in ("max", ""):
+            continue
+        try:
+            v = int(raw)
+        except ValueError:
+            continue
+        # v1 signals "unlimited" with a value near 2**63; anything at or above
+        # physical RAM is not a real constraint either.
+        if 0 < v < 2 ** 62:
+            limits.append(v)
+    return min(limits) if limits else None
+
+
 def _detect_memory(platform: str, devices, n_local: int) -> tuple[int, str]:
     forced = _env_int("GASFIR_JAX_MEM_BUDGET")
     if forced:
@@ -201,14 +264,22 @@ def _detect_memory(platform: str, devices, n_local: int) -> tuple[int, str]:
     # over-promises on a loaded node (measured here: 7.1 GB available of 17.2
     # GB total).  A larger fraction of `available` is therefore safer than a
     # small fraction of `total`.
+    cgroup = _cgroup_memory_limit()
     try:
         import psutil
 
         avail = psutil.virtual_memory().available
+        if cgroup is not None and cgroup < avail:
+            # The cgroup binds: node-wide free memory is irrelevant inside it.
+            return (int(cgroup * AVAILABLE_FRACTION / max(n_local, 1)),
+                    "cgroup memory limit")
         return (int(avail * AVAILABLE_FRACTION / max(n_local, 1)),
                 "psutil available memory")
     except Exception:
         pass
+    if cgroup is not None:
+        return (int(cgroup * AVAILABLE_FRACTION / max(n_local, 1)),
+                "cgroup memory limit")
 
     try:
         total = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
@@ -275,7 +346,7 @@ def plan_kernel(grid_elements: int, n_pulses: int, n_outer: int = 1,
         An :class:`ExecutionPlan`.
     """
     p = profile or detect()
-    bpe = _env_int("GASFIR_JAX_BYTES_PER_ELEMENT") or BYTES_PER_KERNEL_ELEMENT
+    bpe = get_bytes_per_element()
     tang = _TANGENT_WIDTH if n_tangents is None else max(0, int(n_tangents))
     # 1 primal + one tangent per differentiated parameter, all live together.
     per_item = max(1, grid_elements * bpe * (1 + tang))
@@ -316,6 +387,162 @@ def plan_kernel(grid_elements: int, n_pulses: int, n_outer: int = 1,
                          outer_devices=outer_devices, slots=slots, note=note)
 
 
+# ---------------------------------------------------------------------------
+# Calibration
+# ---------------------------------------------------------------------------
+#
+# BYTES_PER_KERNEL_ELEMENT is counted from the source and every chunking
+# decision scales with it, so when it is wrong the whole plan is wrong in the
+# same proportion.  It has been observed *under*-predicting: a run whose
+# columnwise Jacobian was predicted to peak at 3.2 GB reached 4.8 GB RSS.
+# Under-prediction is the bad direction -- it over-commits and the job is killed
+# hours in, which on a cluster means the queue time is lost too.
+#
+# So measure it, on the machine that will do the work, before committing.
+
+#: Set by :func:`calibrate_bytes_per_element`; overrides the compiled-in
+#: constant for every subsequent plan.
+_BYTES_PER_ELEMENT: Optional[float] = None
+
+
+def get_bytes_per_element() -> float:
+    """Working bytes per kernel element: env override, calibration, or default."""
+    forced = _env_int("GASFIR_JAX_BYTES_PER_ELEMENT")
+    if forced:
+        return float(forced)
+    if _BYTES_PER_ELEMENT is not None:
+        return _BYTES_PER_ELEMENT
+    return float(BYTES_PER_KERNEL_ELEMENT)
+
+
+def set_bytes_per_element(value: Optional[float]) -> None:
+    """Override the per-element cost; ``None`` restores the default."""
+    global _BYTES_PER_ELEMENT
+    _BYTES_PER_ELEMENT = None if value is None else float(value)
+
+
+@dataclass(frozen=True)
+class Calibration:
+    """Outcome of :func:`calibrate_bytes_per_element`."""
+
+    bytes_per_element: float
+    #: What the plan would have used without calibrating.
+    previous: float
+    baseline_bytes: int
+    peak_bytes: int
+    grid_elements: int
+    n_tangents: int
+    safety: float
+    applied: bool
+
+    def describe(self) -> str:
+        ratio = self.bytes_per_element / max(self.previous, 1e-30)
+        return (f"calibrated {self.bytes_per_element:.0f} B/element "
+                f"(was {self.previous:.0f}, x{ratio:.2f}) from a "
+                f"{self.grid_elements/1e6:.2f}M-element probe with "
+                f"{self.n_tangents} tangent(s): peak RSS "
+                f"{self.peak_bytes/1e9:.2f} GB over a "
+                f"{self.baseline_bytes/1e9:.2f} GB baseline, "
+                f"safety x{self.safety:g}"
+                + ("" if self.applied else " [not applied]"))
+
+
+def _current_rss() -> int:
+    """This process's resident set size in bytes, or 0 if unavailable.
+
+    Factored out so the calibration arithmetic can be tested against a known
+    figure instead of against allocator noise.
+    """
+    try:
+        import psutil
+
+        return int(psutil.Process().memory_info().rss)
+    except Exception:
+        return 0
+
+
+def peak_rss_while(fn: Callable, poll_s: float = 0.005):
+    """Run ``fn`` while sampling this process's RSS; return ``(result, peak)``.
+
+    RSS rather than any JAX-reported figure, because RSS is what the OOM killer
+    and the cgroup accountant actually look at.  Sampled from a thread: XLA
+    allocates and frees inside one call, so the interesting number is a
+    transient that a before/after comparison cannot see.
+    """
+    import threading
+
+    if _current_rss() == 0:  # pragma: no cover - psutil missing
+        return fn(), 0
+
+    peak = [_current_rss()]
+    stop = threading.Event()
+
+    def sample():
+        while not stop.is_set():
+            peak[0] = max(peak[0], _current_rss())
+            stop.wait(poll_s)
+
+    t = threading.Thread(target=sample, daemon=True)
+    t.start()
+    try:
+        result = fn()
+    finally:
+        stop.set()
+        t.join(timeout=1.0)
+    return result, max(peak[0], _current_rss())
+
+
+def calibrate_bytes_per_element(probe: Callable, grid_elements: int,
+                                n_tangents: int = 0, safety: float = 1.25,
+                                apply: bool = True,
+                                verbose: bool = True) -> Calibration:
+    """Measure the per-element working set from a real evaluation.
+
+    Args:
+        probe: Zero-argument callable running exactly one blocking evaluation of
+            the code path that the long run will use.  It is called twice: the
+            first call is discarded because it includes XLA compilation, whose
+            transient allocations have nothing to do with steady-state cost.
+        grid_elements: Elements the probe covers -- ``pulse_chunk * n_T * n_t``.
+        n_tangents: Tangents the probe propagates: 0 for a plain residual, 1 for
+            a single ``jvp``, ``n_free`` for a batched ``jacfwd``.
+        safety: Multiplier on the measured figure.  Above 1 because
+            under-predicting kills a job while over-predicting only costs
+            throughput -- the two errors are not symmetric.
+        apply: Install the result for subsequent planning.
+
+    Returns:
+        A :class:`Calibration`.  A measurement that comes out at or below zero
+        (possible if the allocator returns memory to a pool between samples) is
+        discarded and the previous value kept, rather than trusted.
+    """
+    import gc
+
+    previous = get_bytes_per_element()
+    probe()                        # compile; discard
+    gc.collect()
+    baseline = _current_rss()
+    _, peak = peak_rss_while(probe)
+
+    denom = max(1, grid_elements) * (1 + max(0, int(n_tangents)))
+    measured = (peak - baseline) / denom
+    ok = measured > 0
+    value = measured * safety if ok else previous
+    cal = Calibration(bytes_per_element=float(value), previous=float(previous),
+                      baseline_bytes=int(baseline), peak_bytes=int(peak),
+                      grid_elements=int(grid_elements),
+                      n_tangents=int(n_tangents), safety=float(safety),
+                      applied=bool(apply and ok))
+    if apply and ok:
+        set_bytes_per_element(value)
+    if verbose:
+        print(f"  {cal.describe()}", flush=True)
+        if not ok:
+            print("    (measurement non-positive -- allocator noise; "
+                  "keeping the previous figure)", flush=True)
+    return cal
+
+
 def jacobian_mode(grid_elements: int, n_free: int,
                   profile: Optional[SystemProfile] = None) -> tuple[str, str]:
     """Choose between a batched and a column-by-column Jacobian.
@@ -345,7 +572,7 @@ def jacobian_mode(grid_elements: int, n_free: int,
         ``(mode, reason)`` with ``mode`` in ``{"batched", "columnwise"}``.
     """
     p = profile or detect()
-    bpe = _env_int("GASFIR_JAX_BYTES_PER_ELEMENT") or BYTES_PER_KERNEL_ELEMENT
+    bpe = get_bytes_per_element()
     # Cheapest possible batched evaluation is a single pulse at a time.
     peak_batched = grid_elements * bpe * (1 + max(1, n_free))
     peak_column = grid_elements * bpe * 2

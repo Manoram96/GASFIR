@@ -205,16 +205,48 @@ def test_latex_rejects_unknown_metric(tmp_path, table):
         generate_validation_latex(table, tmp_path / "v.tex", metric="nope")
 
 
-def test_heatmap_needs_matplotlib(tmp_path, table):
-    """Either it draws, or it says exactly what to install."""
-    try:
-        import matplotlib  # noqa: F401
-    except ImportError:
-        with pytest.raises(ImportError, match="pip install matplotlib"):
-            generate_validation_heatmap(table, tmp_path / "h.png")
-        return
-    generate_validation_heatmap(table, tmp_path / "h.png", metric="redchi")
-    assert (tmp_path / "h.png").stat().st_size > 0
+matplotlib_missing = False
+try:  # pragma: no cover - environment dependent
+    import matplotlib  # noqa: F401
+except ImportError:  # pragma: no cover
+    matplotlib_missing = True
+
+
+def test_heatmap_reports_missing_matplotlib(tmp_path, table):
+    """Without matplotlib it must say exactly what to install."""
+    if not matplotlib_missing:
+        pytest.skip("matplotlib is installed")
+    with pytest.raises(ImportError, match="pip install matplotlib"):
+        generate_validation_heatmap(table, tmp_path / "h.png")
+
+
+@pytest.mark.skipif(matplotlib_missing, reason="needs matplotlib")
+@pytest.mark.parametrize("metric", sorted(METRIC_SPECS))
+def test_heatmap_renders_every_metric(tmp_path, table, metric):
+    """Regression: metric='N' raised, because the heatmap builds a *float*
+    matrix so empty cells can be NaN, and the 'd' format code rejects floats.
+    """
+    p = tmp_path / f"h_{metric}.png"
+    generate_validation_heatmap(table, p, metric=metric)
+    assert p.stat().st_size > 0
+
+
+@pytest.mark.skipif(matplotlib_missing, reason="needs matplotlib")
+def test_heatmap_log_scale_is_opt_outable(tmp_path, table):
+    for log_scale in (True, False, None):
+        p = tmp_path / f"h_{log_scale}.png"
+        generate_validation_heatmap(table, p, metric="redchi",
+                                    log_scale=log_scale)
+        assert p.stat().st_size > 0
+
+
+def test_integer_format_accepts_a_float():
+    """The bug above, at the unit level."""
+    from gasfir_jax.retrieval import _fmt_metric
+
+    assert _fmt_metric(2.0, "d") == "2"
+    assert _fmt_metric(np.float64(7.0), "d") == "7"
+    assert _fmt_metric(None, "d") == "--"
 
 
 def test_crosstable_is_constructible_directly():
