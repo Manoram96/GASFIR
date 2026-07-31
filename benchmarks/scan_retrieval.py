@@ -1,13 +1,24 @@
-"""Wavelength-scan retrieval: fit ``a0..a3`` on a 20 nm grid, validate between.
+"""Wavelength-scan retrieval: fit one slice, validate on everything else.
 
 One medium-parameterised entry point for the scan fits.  Each preset fixes a
 dataset, an intensity and ``E_g``; everything else -- 2-cycle, CEP 0, 200-1200
 nm, 20 nm spacing -- is shared, so results across media are comparable.
 
-The held-out set is the *interleaved* 10 nm offsets: same range, same density,
-never seen by the fit.  That makes the validation a test of interpolation in
-wavelength, which is the thing a kernel's wavelength dependence should be
-judged on, rather than a random split that mostly re-tests the fitted points.
+The fit uses a single slice of the table: the 20 nm wavelength grid at the
+nominal intensity, duration and CEP.  *Every other usable row* is held out, so
+validation covers four independent extrapolation directions at once --
+
+  * wavelength   the interleaved 10 nm offsets in the fitted slice
+  * duration     1-cycle and 3-cycle pulses, never fitted
+  * intensity    ~15 other intensities from 5e13 to 1.6e14 W/cm^2
+  * CEP          the non-zero CEPs (1-cycle only, where CEP actually matters)
+
+and is reported per stratum, including a split at Keldysh gamma = 1, which is
+the boundary between the tunnelling and multiphoton regimes.  A kernel fitted at
+one duration and one intensity has no reason to hold across that boundary, so
+the split is where a wavelength-only fit is most likely to be caught out.
+
+Strata overlap on purpose: each is a separate question, not a partition.
 
     PYTHONPATH=src python benchmarks/scan_retrieval.py --medium H
     PYTHONPATH=src python benchmarks/scan_retrieval.py --medium Ar --size-only
@@ -38,8 +49,8 @@ from gasfir_jax.retrieval import (  # noqa: E402
     Parameters,
     RetrievalConfig,
     retrieve,
-    validation_metrics,
 )
+from gasfir_jax.units import AtomicUnits  # noqa: E402
 
 DATA = HERE.parent / "Data/Unprocessed"
 
@@ -47,8 +58,14 @@ DATA = HERE.parent / "Data/Unprocessed"
 CYCLES, CEP, STEP_NM = 2.0, 0.0, 20.0
 DT, DTT, REFINE = 2.0, 0.125, 2
 RELATIVE_SIGMA = 1e-2
-#: 4 points across the term0 peak of half-width a1; see the a1 note below.
-A1_MIN = 4.0 * DTT
+
+#: Fitted on a log10 scale.  ``a0`` is a pure multiplicative amplitude
+#: (``prefactor = (i pi)^1.5 a0 term0^(1.5+a4)``) and spans decades, so a linear
+#: box wide enough to be "free" puts the interesting region in its bottom 1%:
+#: CMA-ES normalises to the unit cube, so a start of a0=100 in [1e-6, 1e4] sits
+#: at 0.01 with sigma0=0.3, and most of the initial population clips.  On a
+#: log10 axis the same box is well conditioned and the prior is scale-free.
+LOG_PARAMS = ("a0",)
 
 MEDIA = {
     "Ar": dict(
@@ -59,44 +76,286 @@ MEDIA = {
     # H_TDSE, not H_SFA: TDSE is the exact numerical reference (the analogue of
     # Ar_SAE), and fitting the kernel to SFA data would be fitting one
     # approximation to another.  E_g = 0.5 exactly, as legacy uses.
+    #
+    # The start is deliberately naive -- O(1) for every shape parameter and a
+    # mid-box amplitude -- so the run is "from scratch" rather than a polish of
+    # the legacy optimum.  Seeding at the legacy values hides whether the fit is
+    # reachable from an uninformed start.
     "H": dict(
         csv="H_TDSE.csv", intensity=8.0e13, E_g=0.5,
-        start=dict(a0=3.376633520215513, a1=3.5,
-                   a2=2.035789354025642, a3=0.27574597131861167,
-                   a4=0.0),
+        start=dict(a0=10.0, a1=3.0, a2=1.0, a3=0.0, a4=0.0),
         fixed={},
     ),
 }
 
-BOUNDS = {"a0": (0.1, 1.0e4), "a1": (A1_MIN, 20.0),
-          "a2": (0.0, 10.0), "a3": (-5.0, 5.0), "a4": (-5.0, 5.0)}
+#: Boxes are as free as the kernel is finite, which was mapped rather than
+#: guessed (``probe_box_H`` / ``probe_a2a3_H``, results in the docstring below).
+BOUNDS = {"a0": (1.0e-6, 1.0e4), "a1": (1.0e-6, 20.0),
+          "a2": (-5.0, 20.0), "a3": (-5.0, 20.0), "a4": (-1.5, 5.0)}
 #: Always fixed; media may fix more (see ``fixed`` in :data:`MEDIA`).
 COMMON_FIXED = {"a5": 1.0, "a6": 1.0}
 
-# a4 enters as ``term0**(1.5 + a4)``.  Since ``term0 ~ i/T`` at large T, the
-# pre-exponential goes as ``T**-(1.5 + a4)``, so any ``a4 < -1.5`` makes it
-# *grow* with T instead of decaying, leaving only the phase damping to hold the
-# integral together.  The [-5, 5] box therefore contains a region where the
-# tail is numerically delicate; watch for the fit drifting below -1.5.
+# Where the bounds come from, all measured on a 4-pulse H subset spanning
+# 200-1200 nm:
+#
+# a0 > 0   Strictly positive but otherwise unconstrained.  a0 = 0 is finite (the
+#          model just vanishes), so the floor is cosmetic; the log10 axis makes
+#          1e-6 cost nothing.
+#
+# a1 > 0   ``term0 = (a1 + iT)/(T^2 + a1^2)`` and T = 0 *is* on the grid, so
+#          a1 = 0 exactly is 0/0 -> NaN.  Every a1 > 0 down to 1e-12 is finite,
+#          hence a strict-positivity floor rather than 0.
+#
+#          Caveat that no bound can fix: term0 peaks at T=0 with half-width a1,
+#          so once a1 < dT the peak falls between grid points and chi2 saturates
+#          at a value set by the grid, not by a1 -- identical chi2 = 2.36e9 for
+#          a1 = 0.125 down to 1e-12, against 3.4e4 at a1 = 3.5.  Refining to
+#          dT = 0.03125 pulls a1 = 0.125 back to chi2 = 3.53e4, i.e. the true
+#          optimum there is only 3% worse than the nominal one.  So the region
+#          a1 <~ 4 dT is *falsely* penalised at this dT: the fit will be pushed
+#          out of it by an artefact.  --dT-check tests the optimum for this.
+#
+# a2       Free both ways: a2 < 0 is finite and mild (chi2 4.7e4 at a2 = -5),
+#          which refutes the assumption behind the old a2 >= 0 floor.
+#
+# a3       Floor stays at -5.  a3 enters as -a1*a3*xi2*T/(T + i a1), so negative
+#          a3 turns damping into growth and exp() overflows; the edge is joint
+#          with a1.  At a1 = 3.5 the overflow starts below a3 = -10, but at
+#          a1 = 30 it starts below a3 = -2, and at a1 = 30, a2 = 20 below -1.
+#          -5 is comfortably past the fitted value (~0.6) in any case.
+#
+# a4 >= -1.5  Requested, and it is exactly the decay/growth boundary: the
+#          pre-exponential goes as T**-(1.5 + a4), so a4 < -1.5 makes it *grow*
+#          with T, leaving only phase damping to hold the integral together.
+#          Below -1.5 is finite but chi2 climbs steeply (4.4e6 at -1.5 against
+#          3.4e4 at 0), so the cap costs the fit nothing it wanted.
+#
+# a1's *upper* bound stays at 20 rather than widening: the a1*a3 product is what
+# overflows, so raising a1 would force the a3 floor up.  The fitted a1 (~10) is
+# not near 20, so this is not binding.
 
 
-def load_scan(spec):
-    """``(fit, validation)`` -- the 20 nm grid, and the offsets between it."""
+def to_fit(values):
+    """Physical -> optimiser space (log10 for :data:`LOG_PARAMS`)."""
+    return {fit_name(k): (float(np.log10(v)) if k in LOG_PARAMS else v)
+            for k, v in values.items()}
+
+
+def fit_bounds():
+    """:data:`BOUNDS` expressed in optimiser space, keyed by fit name."""
+    out = {}
+    for k, (lo, hi) in BOUNDS.items():
+        if k in LOG_PARAMS:
+            lo, hi = float(np.log10(lo)), float(np.log10(hi))
+        out[fit_name(k)] = (lo, hi)
+    return out
+
+
+KEYS = ("intens", "wavel", "cep", "FWHM_OC")
+
+
+def load_all(spec):
+    """Every usable row of the medium's table, deduplicated."""
     import pandas as pd
 
     df = pd.read_csv(DATA / spec["csv"])
-    df = df.drop_duplicates(
-        subset=[c for c in ("intens", "wavel", "cep", "FWHM_OC") if c in df])
+    df = df.drop_duplicates(subset=[c for c in KEYS if c in df])
     df = df.dropna(subset=["Y"])
-    df = df[np.isclose(df.intens, spec["intensity"])
-            & (df.FWHM_OC == CYCLES)
-            & np.isclose(df.cep, CEP)]
-    df = df.sort_values("wavel").reset_index(drop=True)
+    return df.sort_values(list(KEYS)).reset_index(drop=True)
+
+
+def load_scan(spec):
+    """``(fit, validation)``.
+
+    The fit set is one slice: the 20 nm wavelength grid at the nominal
+    intensity, duration and CEP.  Validation is *everything else in the table* --
+    the interleaved wavelengths, but also every other intensity, 1- and 3-cycle
+    durations and the non-zero CEPs.  That turns validation from a pure
+    interpolation-in-wavelength test into an extrapolation test in four
+    directions at once, which is the more honest question to ask of a kernel
+    fitted on a single slice.
+    """
+    df = load_all(spec)
+    on_slice = (np.isclose(df.intens, spec["intensity"])
+                & (df.FWHM_OC == CYCLES)
+                & np.isclose(df.cep, CEP))
     on_grid = np.isclose(np.mod(df.wavel.to_numpy(), STEP_NM), 0.0)
-    return df[on_grid].reset_index(drop=True), df[~on_grid].reset_index(drop=True)
+    fit = df[on_slice & on_grid].sort_values("wavel").reset_index(drop=True)
+    val = df[~(on_slice & on_grid)].reset_index(drop=True)
+    return fit, val
 
 
-def build_buckets(table, n_buckets):
+def keldysh_of(table, Ip):
+    """:math:`\\gamma = \\omega\\sqrt{2I_p}/E_0` per row, as a numpy array."""
+    omega = np.asarray(AtomicUnits.wavelength_nm_to_omega_au(
+        table.wavel.to_numpy(dtype=float)))
+    E0 = np.asarray(AtomicUnits.intensity_Wcm2_to_field_au(
+        table.intens.to_numpy(dtype=float)))
+    return omega * np.sqrt(2.0 * Ip) / E0
+
+
+#: Keldysh-band edges for the validation report.  gamma = 1 separates
+#: tunnelling from multiphoton; 5 and 10 mark how far past it a pulse sits, since
+#: gamma reaches ~72 in this table and one ">1" bucket would hide that.
+GAMMA_EDGES = (1.0, 5.0, 10.0)
+
+
+def gamma_bands(g):
+    """``[(label, mask), ...]`` from :data:`GAMMA_EDGES`."""
+    out = [(f"<{GAMMA_EDGES[0]:g}", g < GAMMA_EDGES[0])]
+    for lo, hi in zip(GAMMA_EDGES, GAMMA_EDGES[1:]):
+        out.append((f"{lo:g}-{hi:g}", (g >= lo) & (g < hi)))
+    out.append((f">{GAMMA_EDGES[-1]:g}", g >= GAMMA_EDGES[-1]))
+    return out
+
+
+def cross_table(rows, r, sigma, target, spec, key, fmt, title, note=""):
+    """Print one duration x Keldysh-band matrix for a single metric.
+
+    Rows are optical cycles, columns Keldysh bands, with both margins.  Reading
+    across a row shows how the fit degrades as a pulse moves away from the
+    tunnelling regime at fixed duration; reading down a column isolates the
+    duration dependence at fixed regime.  A flat list of strata cannot show that
+    interaction.
+    """
+    g = keldysh_of(rows, spec["E_g"])
+    bands = gamma_bands(g)
+    oc = rows.FWHM_OC.to_numpy(dtype=float)
+    cycles = sorted(set(oc))
+    w, lab = 11, 10
+
+    def cell(mask):
+        m = stratum_metrics(r, sigma, target, mask)
+        return "-" if m is None else format(m[key], fmt)
+
+    print(f"\n  {title}")
+    if note:
+        print(f"    {note}")
+    head = (" " * (4 + lab) + "".join(f"{'g '+b:>{w}s}" for b, _ in bands)
+            + "  |" + f"{'all':>{w}s}")
+    print(head)
+    print("    " + "-" * (len(head) - 4))
+    grid = {}
+    for c in cycles:
+        line = f"    {f'{c:.0f}-cycle':<{lab}s}"
+        for b, bm in bands:
+            v = cell((oc == c) & bm)
+            grid[f"{c:.0f}cyc/g{b}"] = v
+            line += f"{v:>{w}s}"
+        line += "  |" + f"{cell(oc == c):>{w}s}"
+        print(line)
+    print("    " + "-" * (len(head) - 4))
+    line = f"    {'all':<{lab}s}"
+    for b, bm in bands:
+        line += f"{cell(bm):>{w}s}"
+    line += "  |" + f"{cell(np.ones(len(rows), bool)):>{w}s}"
+    print(line)
+    return grid
+
+
+def strata(table, spec):
+    """``[(name, boolean mask), ...]`` -- the ways to slice the validation set.
+
+    Overlapping on purpose: a pulse can be counted in ``3-cycle`` and in
+    ``gamma < 1`` both.  Each row is a separate question, not a partition.
+    """
+    g = keldysh_of(table, spec["E_g"])
+    oc = table.FWHM_OC.to_numpy(dtype=float)
+    it = table.intens.to_numpy(dtype=float)
+    cep = table.cep.to_numpy(dtype=float)
+    wl = table.wavel.to_numpy(dtype=float)
+    same_slice = (np.isclose(it, spec["intensity"]) & (oc == CYCLES)
+                  & np.isclose(cep, 0.0))
+    tun, mp = g < 1.0, g >= 1.0
+    out = [
+        ("ALL held out", np.ones(len(table), bool)),
+        # The cleanest interpolation test: the fit slice's own 10 nm offsets.
+        ("interleaved 10 nm, fit slice", same_slice),
+        ("--- by duration ---", None),
+        ("1-cycle", oc == 1.0),
+        ("2-cycle", oc == 2.0),
+        ("3-cycle", oc == 3.0),
+        ("--- by Keldysh parameter ---", None),
+        ("gamma < 1  (tunnelling)", tun),
+        ("gamma >= 1 (multiphoton)", mp),
+        # The duration x gamma interaction is reported as a matrix instead; see
+        # cross_table.  Only the marginals are listed here.
+        ("--- by intensity ---", None),
+        ("I == fit intensity", np.isclose(it, spec["intensity"])),
+        ("I <  1e14", it < 1.0e14),
+        ("I >= 1e14", it >= 1.0e14),
+        ("--- by CEP ---", None),
+        ("CEP == 0", np.isclose(cep, 0.0)),
+        ("CEP != 0", ~np.isclose(cep, 0.0)),
+        ("--- by wavelength ---", None),
+        ("< 400 nm", wl < 400.0),
+        ("400-800 nm", (wl >= 400.0) & (wl < 800.0)),
+        (">= 800 nm", wl >= 800.0),
+    ]
+    return [(n, m) for n, m in out if m is None or m.sum() > 0]
+
+
+def stratum_metrics(r, sigma, target, mask):
+    """Metrics on a slice of an already-computed residual vector.
+
+    ``r = (model - target)/sigma``, so the absolute error is ``r*sigma`` and the
+    relative error is ``r*sigma/target``.  dof is N: no parameter was fitted to
+    these points.
+    """
+    r, sigma, target = r[mask], sigma[mask], target[mask]
+    n = int(r.size)
+    if n == 0:
+        return None
+    chi2 = float(np.sum(r ** 2))
+    abs_err = r * sigma
+    rel = abs_err / target
+    return dict(N=n, chisqr=chi2, redchi=chi2 / n,
+                rmse=float(np.sqrt(np.mean(abs_err ** 2))),
+                median_abs_rel=float(np.median(np.abs(rel))),
+                p90_abs_rel=float(np.percentile(np.abs(rel), 90)),
+                max_abs_rel=float(np.max(np.abs(rel))),
+                bias_rel=float(np.mean(rel)))
+
+
+def evaluate_table(table, n_buckets, chunk, e_g, values, dTT=DTT, label=""):
+    """Residual over ``table``, one duration bucket at a time.
+
+    Buckets are built, evaluated and released in turn so peak memory is one
+    bucket rather than the whole table -- this runs over ~2300 pulses, where
+    holding every field array at once is not affordable.  Returns the residual
+    together with the row order it corresponds to, so it can be sliced by
+    stratum afterwards instead of re-evaluating per stratum.
+    """
+    import pandas as pd
+
+    tau = np.array([fwhm_au_from_row(r) for _, r in table.iterrows()])
+    order = np.argsort(tau, kind="stable")
+    parts, rows, sig, tgt = [], [], [], []
+    chunks = [i for i in np.array_split(order, n_buckets) if len(i)]
+    for j, idx in enumerate(chunks):
+        sub = table.iloc[idx].reset_index(drop=True)
+        b = build_dataset(sub, dt=DT, dT=dTT, refine=REFINE,
+                          relative_sigma=RELATIVE_SIGMA)
+        fn = make_residual([b], chunk, e_g)
+        parts.append(np.asarray(fn(values)))
+        rows.append(sub)
+        sig.append(np.asarray(b.sigma))
+        tgt.append(np.asarray(b.target))
+        print(f"    [{label}] bucket {j+1}/{len(chunks)}: {len(sub)} pulses, "
+              f"{b.grid.n_T}x{b.grid.n_t} grid", flush=True)
+        del b, fn
+    r = np.concatenate(parts)
+    all_rows = pd.concat(rows, ignore_index=True)
+    target = np.concatenate(tgt)
+    # The residual is sliced by stratum masks computed from ``all_rows``, so the
+    # two must stay in lockstep.  ``target`` came from the datasets and ``Y``
+    # from the table, so comparing them is an independent alignment check.
+    if not np.allclose(target, all_rows.Y.to_numpy(dtype=float), rtol=1e-12):
+        raise AssertionError("residual order does not match row order")
+    return r, all_rows, np.concatenate(sig), target
+
+
+def build_buckets(table, n_buckets, dTT=DTT):
     tau = np.array([fwhm_au_from_row(r) for _, r in table.iterrows()])
     order = np.argsort(tau, kind="stable")
     out, rows = [], []
@@ -104,10 +363,28 @@ def build_buckets(table, n_buckets):
         if not len(idx):
             continue
         sub = table.iloc[idx].reset_index(drop=True)
-        out.append(build_dataset(sub, dt=DT, dT=DTT, refine=REFINE,
+        out.append(build_dataset(sub, dt=DT, dT=dTT, refine=REFINE,
                                  relative_sigma=RELATIVE_SIGMA))
         rows.append(sub)
     return out, rows
+
+
+def fit_name(k):
+    """Name the optimiser sees: ``a0`` is fitted as ``log10_a0``."""
+    return f"log10_{k}" if k in LOG_PARAMS else k
+
+
+def to_kernel(values):
+    """Undo :data:`LOG_PARAMS`, giving a dict of physical kernel parameters."""
+    out = {}
+    for k, v in values.items():
+        if k == "E_g":       # fixed and folded into the closure; must not repeat
+            continue
+        if k.startswith("log10_") and k[len("log10_"):] in LOG_PARAMS:
+            out[k[len("log10_"):]] = 10.0 ** v
+        else:
+            out[k] = v
+    return out
 
 
 def make_residual(buckets, chunk, e_g):
@@ -121,8 +398,7 @@ def make_residual(buckets, chunk, e_g):
         fns.append(one)
 
     def residual(values):
-        # E_g is fixed and folded in above, so it must not arrive twice.
-        d = {k: v for k, v in values.items() if k != "E_g"}
+        d = to_kernel(values)
         return jnp.concatenate([f(d) for f in fns])
 
     return residual
@@ -132,10 +408,20 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--medium", default="H", choices=sorted(MEDIA))
     ap.add_argument("--buckets", type=int, default=8)
+    #: Validation spans ~2300 pulses over a much wider duration range than the
+    #: fit slice, so it needs more buckets to keep each shared grid tight.
+    ap.add_argument("--val-buckets", dest="val_buckets", type=int, default=32)
     ap.add_argument("--chunk", default="auto")
     ap.add_argument("--cma-evals", type=int, default=600)
-    ap.add_argument("--phases", default="global,local")
+    ap.add_argument("--phases", default="global,local,mcmc")
+    ap.add_argument("--mcmc-steps", type=int, default=400)
+    ap.add_argument("--mcmc-walkers", type=int, default=None)
     ap.add_argument("--size-only", action="store_true")
+    #: Re-evaluate chi2 at the optimum on finer T-grids.  With a1 free down to
+    #: ~0 this is the check that the answer is not grid-limited; see the a1 note.
+    ap.add_argument("--dT-check", dest="dT_check", action="store_true",
+                    default=True)
+    ap.add_argument("--no-dT-check", dest="dT_check", action="store_false")
     args = ap.parse_args()
 
     spec = MEDIA[args.medium]
@@ -144,12 +430,25 @@ def main() -> None:
           f"{table.wavel.min():.0f}-{table.wavel.max():.0f} nm every "
           f"{STEP_NM:.0f} nm, I={spec['intensity']:.0e} W/cm2, "
           f"{CYCLES:.0f}-cycle, CEP {CEP:g}")
-    print(f"  held out: {len(val_table)} pulses at the interleaved "
-          f"{STEP_NM/2:.0f} nm offsets")
+    gv = keldysh_of(val_table, spec["E_g"])
+    print(f"  held out: {len(val_table)} pulses (everything else in the table)")
+    print(f"    durations {sorted(set(val_table.FWHM_OC))} cycles, "
+          f"{len(set(val_table.intens))} intensities "
+          f"{val_table.intens.min():.1e}-{val_table.intens.max():.1e} W/cm2, "
+          f"{len(set(val_table.cep))} CEPs")
+    print(f"    Keldysh gamma {gv.min():.2f}-{gv.max():.2f}: "
+          f"{int((gv < 1).sum())} tunnelling, {int((gv >= 1).sum())} "
+          f"multiphoton")
     print(f"  Y {table.Y.min():.3e} .. {table.Y.max():.3e}   E_g {spec['E_g']}")
-    print(f"  dt={DT}, dT={DTT}, refine={REFINE}, a1 floor {A1_MIN}")
-    print(f"  free: {sorted(spec['start'])}   "
-          f"fixed: {dict(COMMON_FIXED, **spec.get('fixed', {}))}")
+    print(f"  dt={DT}, dT={DTT}, refine={REFINE}")
+    FB = fit_bounds()
+    print(f"  fixed: {dict(COMMON_FIXED, **spec.get('fixed', {}))}")
+    print("  free (optimiser space):")
+    for k in sorted(spec["start"]):
+        lo, hi = FB[fit_name(k)]
+        print(f"    {fit_name(k):10s} start {to_fit(spec['start'])[fit_name(k)]:+.4g}"
+              f"   box [{lo:g}, {hi:g}]"
+              + ("   (a0 = 10**log10_a0)" if k in LOG_PARAMS else ""))
     print(f"  {detect().describe()}")
 
     t0 = time.perf_counter()
@@ -160,7 +459,7 @@ def main() -> None:
 
     residual = make_residual(buckets, args.chunk, spec["E_g"])
     fixed = dict(COMMON_FIXED, **spec.get("fixed", {}))
-    d0 = dict(fixed, **spec["start"])
+    d0 = dict(fixed, **to_fit(spec["start"]))
     t0 = time.perf_counter()
     r = jax.block_until_ready(residual(d0))
     print(f"  first residual (incl. compile) {time.perf_counter()-t0:.1f}s")
@@ -181,12 +480,14 @@ def main() -> None:
     params = Parameters()
     for k, v in fixed.items():
         params.add(k, v, vary=False)
-    for k, v in spec["start"].items():
-        lo, hi = BOUNDS[k]
+    for k, v in to_fit(spec["start"]).items():
+        lo, hi = FB[k]
         params.add(k, v, vary=True, min=lo, max=hi)
 
     cfg = RetrievalConfig(medium_name=args.medium,
                           cma_maxfevals=args.cma_evals, cma_seed=42,
+                          mcmc_nsteps=args.mcmc_steps,
+                          mcmc_nwalkers=args.mcmc_walkers,
                           max_grid_elements=max(
                               b.grid.n_T * b.grid.n_t for b in buckets),
                           verbose=True)
@@ -205,15 +506,31 @@ def main() -> None:
           f"ndata {res.ndata}  nvarys {res.nvarys}")
     for k in res.var_names:
         p = res.params[k]
-        lo, hi = BOUNDS[k]
+        lo, hi = FB[k]
         at = ""
         if abs(p.value - lo) <= 1e-6 * max(1.0, abs(lo)):
             at = "  <-- AT LOWER BOUND"
         elif abs(p.value - hi) <= 1e-6 * max(1.0, abs(hi)):
             at = "  <-- AT UPPER BOUND"
         e = "n/a" if p.stderr is None else f"{p.stderr:.4g}"
-        print(f"    {k:3s} {p.value:12.6f}  +/- {e:>10s}   "
-              f"[{lo}, {hi}]{at}")
+        print(f"    {k:10s} {p.value:12.6f}  +/- {e:>10s}   "
+              f"[{lo:g}, {hi:g}]{at}")
+
+    # The physical parameters, with log10 error bars propagated:
+    # sigma_a0 = a0 * ln(10) * sigma_log10a0.
+    phys = to_kernel({k: res.params[k].value for k in res.var_names})
+    print("\n  physical kernel parameters:")
+    for k in sorted(phys):
+        fk = fit_name(k)
+        sd = res.params[fk].stderr if fk in res.params else None
+        if k in LOG_PARAMS and sd is not None:
+            sd = phys[k] * np.log(10.0) * sd
+        e = "n/a" if sd is None else f"{sd:.4g}"
+        print(f"    {k:3s} {phys[k]:14.6g}  +/- {e:>12s}")
+    if phys.get("a1", np.inf) < 4.0 * DTT:
+        print(f"    !! a1 = {phys['a1']:.4g} is below 4*dT = {4*DTT:g}: the "
+              f"term0 peak is under-resolved and chi2 there is grid-limited, "
+              f"not physical.  Treat this optimum as an artefact.")
 
     if res.covar is not None:
         sd = np.sqrt(np.diag(res.covar))
@@ -231,25 +548,104 @@ def main() -> None:
               + ("   <-- degenerate; not separately identifiable"
                  if abs(C[iu][w]) > 0.99 else ""))
 
-    print("\nout-of-sample validation (interleaved wavelengths)")
-    v_buckets, _ = build_buckets(val_table, args.buckets)
-    v_residual = make_residual(v_buckets, args.chunk, spec["E_g"])
-    v_sigma = np.concatenate([np.asarray(b.sigma) for b in v_buckets])
-    vstats = validation_metrics(v_residual, res.params, v_sigma)
-    print(f"    N {vstats['N']}   chi2 {vstats['chisqr']:.4e}   "
-          f"redchi {vstats['redchi']:.2f}   rmse {vstats['rmse']:.4e}")
-    print(f"    in-sample redchi {res.redchi:.2f}  -> ratio "
-          f"{vstats['redchi']/max(res.redchi,1e-30):.2f}")
-    res.val_stats = {"wavelength_interleaved": vstats}
+    print(f"\nout-of-sample validation: all {len(val_table)} remaining pulses")
+    best_all = {k: res.params[k].value for k in res.params}
+    t0 = time.perf_counter()
+    r_v, rows_v, sig_v, tgt_v = evaluate_table(
+        val_table, args.val_buckets, args.chunk, spec["E_g"], best_all,
+        label="val")
+    print(f"    evaluated in {time.perf_counter()-t0:.0f}s")
+    n_bad = int(np.sum(~np.isfinite(r_v)))
+    if n_bad:
+        print(f"    !! {n_bad}/{r_v.size} validation residuals non-finite "
+              f"-- chi2 for any stratum containing them is meaningless")
+
+    # The holistic view first: duration against Keldysh regime, one matrix per
+    # metric.  N says whether a cell is worth reading at all.
+    xt = {}
+    xt["N"] = cross_table(rows_v, r_v, sig_v, tgt_v, spec, "N", "d",
+                          "held-out pulses  (duration x Keldysh band)")
+    xt["redchi"] = cross_table(
+        rows_v, r_v, sig_v, tgt_v, spec, "redchi", ".1f",
+        "reduced chi2  (duration x Keldysh band)",
+        f"in-sample redchi {res.redchi:.1f} for comparison")
+    xt["median_abs_rel"] = cross_table(
+        rows_v, r_v, sig_v, tgt_v, spec, "median_abs_rel", ".3f",
+        "median |relative error|  (duration x Keldysh band)")
+    xt["bias_rel"] = cross_table(
+        rows_v, r_v, sig_v, tgt_v, spec, "bias_rel", "+.3f",
+        "mean signed relative error  (duration x Keldysh band)",
+        "a consistent sign is a systematic error, not scatter")
+
+    print("\n  marginal strata (other axes)")
+    hdr = (f"    {'stratum':<30s}{'N':>6s}{'redchi':>11s}{'rmse':>11s}"
+           f"{'med|rel|':>10s}{'p90|rel|':>10s}{'bias_rel':>10s}")
+    print(hdr)
+    print("    " + "-" * (len(hdr) - 4))
+    vstrata = {}
+    for name, mask in strata(rows_v, spec):
+        if mask is None:
+            print(f"    {name}")
+            continue
+        m = stratum_metrics(r_v, sig_v, tgt_v, mask)
+        if m is None:
+            continue
+        vstrata[name] = m
+        print(f"    {name:<30s}{m['N']:>6d}{m['redchi']:>11.2f}"
+              f"{m['rmse']:>11.3e}{m['median_abs_rel']:>10.3f}"
+              f"{m['p90_abs_rel']:>10.3f}{m['bias_rel']:>+10.3f}")
+
+    all_ = vstrata["ALL held out"]
+    print(f"\n    in-sample redchi {res.redchi:.2f}   held-out redchi "
+          f"{all_['redchi']:.2f}   -> ratio "
+          f"{all_['redchi']/max(res.redchi,1e-30):.2f}")
+    print("    (redchi >> in-sample means the fitted slice does not "
+          "generalise; bias_rel is signed, so a consistent sign in a stratum "
+          "is a systematic error, not scatter)")
+    res.val_stats = vstrata
+
+    # With a1 free down to ~0 the fit can in principle sit where the term0 peak
+    # is narrower than dT.  Refining the grid at the optimum is the only honest
+    # test of whether chi2 there is physics or discretisation.
+    dt_scan = {}
+    if args.dT_check:
+        print("\nT-grid convergence at the optimum")
+        best_all = {k: res.params[k].value for k in res.params}
+        for factor in (1, 2, 4):
+            dTT = DTT / factor
+            bs, _ = build_buckets(table, args.buckets, dTT=dTT)
+            t0 = time.perf_counter()
+            r = np.asarray(make_residual(bs, args.chunk, spec["E_g"])(best_all))
+            c = float(np.sum(r ** 2))
+            dt_scan[f"{dTT:g}"] = c
+            work = sum(len(b) * b.grid.n_T * b.grid.n_t for b in bs) / 1e6
+            print(f"    dT={dTT:<8g} chi2 {c:.8e}   ({work:.0f}M elements, "
+                  f"{time.perf_counter()-t0:.0f}s)")
+            del bs
+        keys = list(dt_scan)
+        drift = abs(dt_scan[keys[-1]] - dt_scan[keys[0]]) / max(
+            abs(dt_scan[keys[-1]]), 1e-300)
+        print(f"    chi2 drift dT {keys[0]} -> {keys[-1]}: {drift:.2e}"
+              + ("   <-- GRID-LIMITED, the fit is not converged in dT"
+                 if drift > 1e-2 else "   (converged)"))
 
     out = dict(medium=args.medium, csv=spec["csv"],
                intensity=spec["intensity"], E_g=spec["E_g"],
                n_pulses=int(len(table)), cycles=CYCLES, cep=CEP,
                step_nm=STEP_NM, dt=DT, dT=DTT, refine=REFINE,
+               log_params=list(LOG_PARAMS), bounds=BOUNDS,
+               start=spec["start"], phases=args.phases,
                chi2=res.chisqr, redchi=res.redchi, ndata=res.ndata,
                best={k: res.params[k].value for k in res.var_names},
                stderr={k: res.params[k].stderr for k in res.var_names},
-               validation=vstats, timings=res.timings, method=res.method)
+               best_physical=phys,
+               covar=(None if res.covar is None else res.covar.tolist()),
+               var_names=list(res.var_names),
+               dT_convergence=dt_scan,
+               n_validation=int(len(val_table)),
+               gamma_edges=list(GAMMA_EDGES),
+               validation=vstrata, validation_cross=xt,
+               timings=res.timings, method=res.method)
     path = HERE / f"results_scan_{args.medium}.json"
     path.write_text(json.dumps(out, indent=2))
     print(f"\nwrote {path}")
