@@ -58,6 +58,8 @@ __all__ = [
     "set_tangent_width",
     "get_tangent_width",
     "jacobian_mode",
+    "enable_fast_math",
+    "FAST_MATH_FLAGS",
     "BYTES_PER_KERNEL_ELEMENT",
 ]
 
@@ -357,3 +359,92 @@ def jacobian_mode(grid_elements: int, n_free: int,
             f"batched peak {peak_batched/gb:.1f} GB exceeds the "
             f"{p.memory_bytes/gb:.1f} GB budget; columnwise peaks at "
             f"{peak_column/gb:.1f} GB over {n_free} passes")
+
+
+# ---------------------------------------------------------------------------
+# XLA fast-math
+# ---------------------------------------------------------------------------
+
+#: The flag set enabled by :func:`enable_fast_math`, chosen from a measured
+#: sweep (see PERFORMANCE.md).  Equivalent to what legacy's numba kernel already
+#: compiles with (``reassoc``, ``arcp``, ``nsz``), which is why the port was
+#: 1.39x slower per element without it.
+#:
+#: The ``honor_*`` flags do nothing on their own -- they only refine what
+#: ``enable_fast_math`` turns on -- so this is close to all-or-nothing.  The
+#: master switch is where reassociation enters, and XLA offers no way to disable
+#: reassociation while keeping the rest.
+FAST_MATH_FLAGS = (
+    "--xla_cpu_enable_fast_math=true",
+    "--xla_cpu_fast_math_honor_nans=false",
+    "--xla_cpu_fast_math_honor_infs=false",
+    "--xla_cpu_fast_math_honor_division=false",
+    "--xla_cpu_fast_math_honor_functions=false",
+    "--xla_cpu_enable_fast_min_max=true",
+)
+
+#: Same, minus the two that relax IEEE special-value semantics.  1.38x of the
+#: 1.51x, with NaN and Inf behaviour untouched -- the conservative choice when a
+#: new parameter regime has not been checked.
+FAST_MATH_FLAGS_SAFE = (
+    "--xla_cpu_enable_fast_math=true",
+    "--xla_cpu_fast_math_honor_division=false",
+    "--xla_cpu_fast_math_honor_functions=false",
+    "--xla_cpu_enable_fast_min_max=true",
+)
+
+
+def enable_fast_math(safe: bool = False, force: bool = False) -> Optional[str]:
+    """Add the fast-math flags to ``XLA_FLAGS``.  Returns the flags added.
+
+    Measured 1.51x on the kernel with a worst-case 1.37e-6 relative error in the
+    ionization probability across the Argon search box -- 700x below the 1e-3
+    accuracy target the grid is sized for.  See PERFORMANCE.md for the full
+    sweep and where the error concentrates.
+
+    Must run **before the XLA backend initialises**, which happens on the first
+    computation.  Importing :mod:`gasfir_jax` does this for you; calling it
+    afterwards has no effect and warns.
+
+    Args:
+        safe: Use :data:`FAST_MATH_FLAGS_SAFE`, leaving NaN/Inf semantics alone.
+        force: Add the flags even if a backend already exists (they will not
+            take effect for already-compiled executables).
+
+    Returns:
+        The flag string appended, or ``None`` if nothing was done.
+    """
+    import sys
+    import warnings
+
+    if _truthy(os.environ.get("GASFIR_JAX_NO_FAST_MATH")):
+        return None
+
+    existing = os.environ.get("XLA_FLAGS", "")
+    if "xla_cpu_enable_fast_math" in existing:
+        return None  # caller already chose; do not second-guess
+
+    if not force and "jax" in sys.modules:
+        try:
+            import jax
+
+            # A live backend means flags are already baked in.
+            if jax.lib.xla_bridge.backends.cache_info().currsize:  # type: ignore[attr-defined]
+                warnings.warn(
+                    "gasfir_jax: XLA backend already initialised, so fast-math "
+                    "flags will not take effect.  Import gasfir_jax before "
+                    "running any JAX computation, or set XLA_FLAGS yourself.",
+                    RuntimeWarning, stacklevel=2,
+                )
+                return None
+        except Exception:
+            pass  # cannot tell; proceed rather than silently skip
+
+    flags = FAST_MATH_FLAGS_SAFE if safe else FAST_MATH_FLAGS
+    added = " ".join(flags)
+    os.environ["XLA_FLAGS"] = (existing + " " + added).strip()
+    return added
+
+
+def _truthy(value: Optional[str]) -> bool:
+    return (value or "").strip().lower() in {"1", "true", "yes", "on"}

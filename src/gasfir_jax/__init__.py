@@ -17,6 +17,16 @@ parameters change; Layer 1 is reused untouched.
 
 # x64 MUST be enabled before anything touches a device.  The kernel differences
 # large cumulative integrals divided by small T; float32 silently destroys it.
+# XLA fast-math, on by default.  Set here rather than inside a function because
+# XLA reads XLA_FLAGS when the backend initialises, which happens on the first
+# computation -- so this has to run before any of it.  Measured 1.51x on the
+# kernel for a worst-case 1.37e-6 relative error in the probability, 700x below
+# the accuracy the grid is sized for; PERFORMANCE.md has the sweep.
+# GASFIR_JAX_NO_FAST_MATH=1 disables it.
+from .resources import enable_fast_math as _enable_fast_math  # noqa: E402
+
+_enable_fast_math()
+
 import jax as _jax
 
 _jax.config.update("jax_enable_x64", True)
