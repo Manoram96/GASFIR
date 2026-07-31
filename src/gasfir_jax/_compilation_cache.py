@@ -1,4 +1,40 @@
-"""Node-local compilation cache, preferring RAM over disk.
+"""Node-local compilation cache, preferring RAM over disk.  **Off by default.**
+
+Why it is off
+-------------
+It was designed for ``/dev/shm``: RAM, node-local, self-limiting because it
+counts against memory, and gone at reboot.  Measured there at **166 MB** after a
+full benchmark, which is why nothing bounded it.
+
+macOS has no ``/dev/shm``, so it fell through to ``$TMPDIR`` -- ordinary disk,
+where none of those properties hold.  Nothing evaporated and nothing evicted.
+Measured on 2026-07-31: **40 GB in 4608 entries**, which filled a 228 GB disk to
+100%, corrupted its own entries on the failed writes, and -- because macOS could
+no longer grow swap -- contributed to a long fit being OOM-killed.
+
+Two things made the entries fat as well as numerous:
+
+* ``fields``/``target``/``sigma`` and the grid are closed over by the residual,
+  so they are compile-time *literals* serialised into every entry, not runtime
+  buffers.
+* ``kernel.py`` bakes the ``tp``/``tm``/``valid`` index arrays as constants below
+  ``BAKE_INDEX_MAX_ELEMENTS``; at that 2M cap it is ~18 MB of literals per
+  executable.
+
+And the key covers grid shape x chunk size x tangent width x function variant, so
+a day of retrieval work with a shifting memory budget produced thousands of
+distinct entries.
+
+Enable it deliberately, with :envvar:`GASFIR_JAX_CACHE=1` (searches for a
+node-local location) or :envvar:`GASFIR_JAX_CACHE_DIR` (explicit).  It is then
+capped by :envvar:`GASFIR_JAX_CACHE_MAX_BYTES`, so it cannot do this again.  On a
+cluster with ``/dev/shm`` it is genuinely worth turning on.
+
+What it costs to leave off
+--------------------------
+Recompilation on every fresh process.  Measured here: ~7-31 s for the 8-bucket
+H fit set, against runs lasting minutes to hours.  ``jax.jit``'s in-RAM cache is
+untouched and still removes every *repeat* compile within a process.
 
 Why a cache is needed at all
 ----------------------------
@@ -52,6 +88,11 @@ from pathlib import Path
 _CONFIGURED: str | None = None
 _KIND: str | None = None
 
+#: Ceiling when the cache is enabled, in bytes.  JAX evicts least-recently-used
+#: entries past this.  2 GB is generous next to the 166 MB the design assumed and
+#: nowhere near the 40 GB it actually reached.
+DEFAULT_MAX_BYTES = 2 * 1024 ** 3
+
 
 def _truthy(value: str | None) -> bool:
     return (value or "").strip().lower() in {"1", "true", "yes", "on"}
@@ -79,12 +120,15 @@ def _candidates():
 def configure_compilation_cache(
     cache_dir: str | Path | None = None, *, force: bool = False
 ) -> str | None:
-    """Enable a node-local persistent compilation cache.
+    """Enable a node-local persistent compilation cache.  Opt-in.
 
-    Called automatically on import; must run before anything compiles.
+    Called automatically on import, where it does nothing unless asked: the
+    default is **off**, because an unbounded on-disk cache filled a 228 GB disk
+    (see the module docstring).  Must run before anything compiles.
 
     Args:
-        cache_dir: Explicit location, bypassing the search.
+        cache_dir: Explicit location, bypassing the search.  Passing this is
+            itself a request to enable.
         force: Re-apply even if already configured this process.
 
     Returns:
@@ -97,6 +141,13 @@ def configure_compilation_cache(
         _CONFIGURED = _KIND = None
 
     if _truthy(os.environ.get("GASFIR_JAX_NO_CACHE")):
+        return None
+    # Opt-in: an explicit directory (as argument or env) counts as the request;
+    # otherwise GASFIR_JAX_CACHE must say so.
+    wanted = (cache_dir is not None
+              or bool(os.environ.get("GASFIR_JAX_CACHE_DIR"))
+              or _truthy(os.environ.get("GASFIR_JAX_CACHE")))
+    if not wanted:
         return None
 
     options = (
@@ -121,6 +172,15 @@ def configure_compilation_cache(
         # individually sub-second but there are ~1000 of them.
         jax.config.update("jax_persistent_cache_min_compile_time_secs", 0.0)
         jax.config.update("jax_persistent_cache_min_entry_size_bytes", 0)
+        # Bound it.  Without this the cache is a monotonically growing pile:
+        # nothing evicts, and a single executable can carry tens of MB of baked
+        # literals, so it reached 40 GB before anyone noticed.
+        try:
+            max_bytes = int(os.environ.get("GASFIR_JAX_CACHE_MAX_BYTES",
+                                           DEFAULT_MAX_BYTES))
+            jax.config.update("jax_compilation_cache_max_size", max_bytes)
+        except (ValueError, AttributeError):      # older jax lacks the knob
+            pass
 
         _CONFIGURED, _KIND = str(path), kind
         return _CONFIGURED

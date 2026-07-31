@@ -30,20 +30,68 @@ from gasfir_jax._compilation_cache import (
 def _restore():
     """Put the real cache back however the test leaves things."""
     yield
-    for var in ("GASFIR_JAX_NO_CACHE", "GASFIR_JAX_CACHE_DIR"):
+    for var in ("GASFIR_JAX_NO_CACHE", "GASFIR_JAX_CACHE_DIR",
+                "GASFIR_JAX_CACHE", "GASFIR_JAX_CACHE_MAX_BYTES"):
         os.environ.pop(var, None)
     configure_compilation_cache(force=True)
 
 
-def test_enabled_by_default():
-    assert cache_dir_in_use() is not None
-    assert cache_stats()["enabled"] is True
+def test_disabled_by_default(monkeypatch):
+    """Off unless asked.
+
+    Regression for a real incident: on macOS there is no /dev/shm, so the cache
+    fell through to $TMPDIR -- disk -- where it grew to 40 GB in 4608 entries
+    and filled the boot volume.  The design had been measured at 166 MB on
+    /dev/shm, where it self-limits and evaporates at reboot.
+    """
+    for var in ("GASFIR_JAX_CACHE", "GASFIR_JAX_CACHE_DIR",
+                "GASFIR_JAX_NO_CACHE"):
+        monkeypatch.delenv(var, raising=False)
+    assert configure_compilation_cache(force=True) is None
+    assert cache_dir_in_use() is None
+    assert cache_stats()["enabled"] is False
 
 
-def test_jax_actually_received_it():
+def test_opt_in_by_env(monkeypatch, tmp_path):
+    monkeypatch.delenv("GASFIR_JAX_CACHE_DIR", raising=False)
+    monkeypatch.delenv("GASFIR_JAX_NO_CACHE", raising=False)
+    monkeypatch.setenv("GASFIR_JAX_CACHE", "1")
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    assert configure_compilation_cache(force=True) is not None
+
+
+def test_jax_actually_received_it(monkeypatch, tmp_path):
     import jax
 
+    target = tmp_path / "chosen"
+    monkeypatch.setenv("GASFIR_JAX_CACHE_DIR", str(target))
+    monkeypatch.delenv("GASFIR_JAX_NO_CACHE", raising=False)
+    configure_compilation_cache(force=True)
     assert jax.config.jax_compilation_cache_dir == cache_dir_in_use()
+
+
+def test_cache_is_bounded_when_enabled(monkeypatch, tmp_path):
+    """The 40 GB incident was possible only because nothing evicted."""
+    import jax
+
+    monkeypatch.setenv("GASFIR_JAX_CACHE_DIR", str(tmp_path / "c"))
+    monkeypatch.delenv("GASFIR_JAX_NO_CACHE", raising=False)
+    monkeypatch.setenv("GASFIR_JAX_CACHE_MAX_BYTES", str(123_456_789))
+    configure_compilation_cache(force=True)
+    assert jax.config.jax_compilation_cache_max_size == 123_456_789
+
+
+def test_default_bound_is_applied(monkeypatch, tmp_path):
+    import jax
+
+    from gasfir_jax._compilation_cache import DEFAULT_MAX_BYTES
+
+    monkeypatch.setenv("GASFIR_JAX_CACHE_DIR", str(tmp_path / "c"))
+    monkeypatch.delenv("GASFIR_JAX_CACHE_MAX_BYTES", raising=False)
+    monkeypatch.delenv("GASFIR_JAX_NO_CACHE", raising=False)
+    configure_compilation_cache(force=True)
+    assert jax.config.jax_compilation_cache_max_size == DEFAULT_MAX_BYTES
+    assert DEFAULT_MAX_BYTES < 5 * 1024 ** 3      # far below the 40 GB reached
 
 
 def test_location_is_node_local_never_home(monkeypatch):
@@ -54,6 +102,7 @@ def test_location_is_node_local_never_home(monkeypatch):
     """
     monkeypatch.delenv("GASFIR_JAX_CACHE_DIR", raising=False)
     monkeypatch.delenv("GASFIR_JAX_NO_CACHE", raising=False)
+    monkeypatch.setenv("GASFIR_JAX_CACHE", "1")
     got = configure_compilation_cache(force=True)
     assert got is not None
     resolved = Path(got).resolve()
@@ -70,13 +119,17 @@ def test_prefers_ram_when_dev_shm_exists(monkeypatch, tmp_path):
     if not Path("/dev/shm").is_dir():
         pytest.skip("no /dev/shm on this platform (expected on macOS)")
     monkeypatch.delenv("GASFIR_JAX_CACHE_DIR", raising=False)
+    monkeypatch.setenv("GASFIR_JAX_CACHE", "1")
     monkeypatch.setenv("TMPDIR", str(tmp_path))
     configure_compilation_cache(force=True)
     assert cache_kind() == "ram (/dev/shm)"
 
 
-def test_env_var_disables_it(monkeypatch):
+def test_no_cache_beats_opt_in(monkeypatch, tmp_path):
+    """The off switch wins over every way of asking for it on."""
     monkeypatch.setenv("GASFIR_JAX_NO_CACHE", "1")
+    monkeypatch.setenv("GASFIR_JAX_CACHE", "1")
+    monkeypatch.setenv("GASFIR_JAX_CACHE_DIR", str(tmp_path))
     assert configure_compilation_cache(force=True) is None
 
 

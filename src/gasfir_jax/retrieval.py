@@ -196,7 +196,14 @@ class RetrievalConfig:
     # --- phase 2: local polish (Levenberg-Marquardt, forward-mode Jacobian) ---
     lm_max_iter: int = 60
     lm_lambda0: float = 1e-3
-    lm_tol: float = 1e-10
+    #: Relative cost improvement below which the polish stops.  1e-8 matches
+    #: ``scipy.optimize.least_squares``'s ``ftol`` default, which is what legacy
+    #: used.  It was 1e-10, and that is indefensible here: reduced chi2 is O(1e3)
+    #: because model error dominates by three orders of magnitude, so relative
+    #: improvements below 1e-8 are floating-point noise, not fit quality.  The
+    #: cost of chasing them is not small -- a polish that should converge in
+    #: 5-15 iterations instead ran 57 and stopped on this test at the 60 cap.
+    lm_tol: float = 1e-8
     #: Convergence on the *projected* gradient, relative to ||r||.  Needed
     #: because with an active bound the full gradient never goes to zero.
     lm_gtol: float = 1e-8
@@ -204,6 +211,9 @@ class RetrievalConfig:
     #:
     #: ``"batched"``     -- ``jacfwd``: all tangents at once, peak memory
     #:                     ``(1 + n_free)`` x the primal working set.
+    #: ``"fd"``          -- 2-point finite differences: ``n_free`` plain
+    #:                     residual evaluations, *no* tangents, so the pulse
+    #:                     chunk stays at full width.  What legacy used.
     #: ``"columnwise"``  -- one ``jvp`` per parameter: identical FLOP count,
     #:                     peak ``2`` x the primal, ``n_free`` sequential passes.
     #: ``"auto"``        -- ask :func:`gasfir_jax.resources.jacobian_mode`,
@@ -215,7 +225,30 @@ class RetrievalConfig:
     #: This is not a micro-optimisation.  On a 6.34M-element grid with 5 free
     #: parameters the batched form wants ~19 GB; on a 16 GB machine that meant
     #: 7.5 GB of swap and a run that never finished.
-    lm_jacobian_mode: str = "auto"
+    #: Default ``"fd"``: the pipeline is gradient-free end to end.
+    #:
+    #: CMA-ES and the ensemble sampler never needed derivatives, so this was the
+    #: only phase that did, and it is the only reason the AD memory machinery
+    #: exists.  The cost of that one phase was not marginal: forward-mode holds
+    #: ``1 + n_tangents`` copies of a pulse's working set, which on the largest
+    #: bucket here (6.34M elements, 1.62 GB per copy) is 3.2 GB columnwise and
+    #: 9.7 GB batched -- and the tangent width also narrows the pulse chunk, so
+    #: AD pays twice.  Finite differences hold one copy at full chunk width.
+    #:
+    #: ``"columnwise"`` and ``"batched"`` remain available for a machine where
+    #: exact derivatives are wanted and the memory is there.
+    lm_jacobian_mode: str = "fd"
+    #: Relative step for ``lm_jacobian_mode="fd"``.
+    #:
+    #: **Not** scipy's ``sqrt(eps) ~ 1.5e-8``.  That default assumes a residual
+    #: accurate to machine epsilon, and this one is not: XLA fast-math is on by
+    #: default and was measured at up to 1.4e-6 relative error at a corner of the
+    #: parameter box.  Finite-difference error goes as ``noise/h``, so
+    #: differencing a 1e-6-noisy residual at h = 1.5e-8 would give derivative
+    #: errors of order 100 -- the step has to be chosen against the residual's
+    #: actual noise floor, not against epsilon.  1e-6 is the value at which FD
+    #: was measured to agree with ``jacfwd`` to 2.3e-6 (PERFORMANCE.md section 4).
+    lm_fd_step: float = 1e-6
     #: Largest ``n_T * n_t`` in the dataset.  The retrieval module cannot see
     #: inside an opaque ``residual_fn``, so the caller -- which built the
     #: buckets -- has to supply it for ``"auto"`` to make a memory-based
@@ -489,30 +522,61 @@ def run_local_polish(residual_fn: Callable, params: Parameters,
                                        "memory-safe path")
         if config.verbose:
             print(f"    [LM] jacobian {mode}: {why}", flush=True)
-    set_tangent_width(1 if mode == "columnwise" else n_free)
+    # Finite differences carry no tangents at all, so the residual's auto chunk
+    # stays at full width; the AD modes narrow it by 1 + tangents.
+    set_tangent_width(0 if mode == "fd" else
+                      (1 if mode == "columnwise" else n_free))
 
+    lo, hi = params.bounds()
     f = _free_residual(residual_fn, params)
     res = jax.jit(f)
-    if mode == "columnwise":
+    if mode == "fd":
+        # n_free plain residual evaluations, which is what legacy did (lmfit ->
+        # scipy least_squares with no `jac`, hence 2-point differences).  Costs
+        # n_free units against columnwise forward mode's 2*n_free, and -- the
+        # bigger effect -- needs no tangent memory, so nothing halves the pulse
+        # chunk and jacobian_mode's batched-vs-columnwise question is moot.
+        #
+        # Accuracy is not the trade it appears to be: FD at h ~ 1e-8 agrees with
+        # jacfwd to ~2e-6 on this kernel, against a reduced chi2 of O(1e3).
+        rel_step = float(config.lm_fd_step)
+
+        def jac(x, r0=None):
+            x = np.asarray(x, dtype=float)
+            base = (np.asarray(res(jnp.asarray(x))) if r0 is None
+                    else np.asarray(r0))
+            cols = []
+            for j in range(n_free):
+                h = rel_step * max(1.0, abs(x[j]))
+                # Step inward if forward would leave the box, so a difference
+                # never straddles a bound and picks up the projection.
+                if x[j] + h > hi[j]:
+                    h = -h
+                xp = x.copy()
+                xp[j] = x[j] + h
+                # Recover the exact step actually taken, after rounding.
+                dh = xp[j] - x[j]
+                cols.append((np.asarray(res(jnp.asarray(xp))) - base) / dh)
+            return np.stack(cols, axis=1)
+    elif mode == "columnwise":
         # n sequential JVPs.  Same total arithmetic as jacfwd -- forward mode
         # costs one pass per parameter either way -- but only ever one tangent
         # is live, so the peak is 2x the primal instead of (1 + n)x.
         _jvp = jax.jit(lambda x, v: jax.jvp(f, (x,), (v,))[1])
         _basis = np.eye(n_free)
 
-        def jac(x):
+        def jac(x, r0=None):
             return np.stack(
                 [np.asarray(_jvp(jnp.asarray(x), jnp.asarray(e)))
                  for e in _basis], axis=1)
     else:
         _jacfwd = jax.jit(jax.jacfwd(f))
 
-        def jac(x):
+        def jac(x, r0=None):
             return np.asarray(_jacfwd(jnp.asarray(x)))
     if config.verbose:
         print(f"    [LM] jacobian mode: {mode} ({n_free} free params)",
               flush=True)
-    lo, hi = params.bounds()
 
     x = params.to_vector()
     r = np.asarray(res(jnp.asarray(x)))
@@ -522,13 +586,13 @@ def run_local_polish(residual_fn: Callable, params: Parameters,
     t0 = time.perf_counter()
 
     n_bad = 0
-    n_bad = 0
     bound_tol = 1e-12
     n_iter = 0
     reason = "max_iter"
     for _ in range(config.lm_max_iter):
         n_iter += 1
-        J = jac(x)
+        t_iter = time.perf_counter()
+        J = jac(x, r)          # r is the residual at x; FD reuses it as its base
         n_jac += 1
         if not np.all(np.isfinite(J)):
             n_bad += 1
@@ -605,6 +669,16 @@ def run_local_polish(residual_fn: Callable, params: Parameters,
                 break
             lam *= 10.0
             dx *= 0.5
+        if config.verbose:
+            # A phase that can run for hours must report progress.  Without
+            # this, a healthy LM is indistinguishable from a stuck one from
+            # outside the process -- the previous version printed only on
+            # non-finite events, so a 2.5-hour phase produced no output at all.
+            gnorm = float(np.linalg.norm(g[free])) if free.any() else 0.0
+            print(f"    [LM] iter {n_iter:3d}  chi2 {cost:.8e}  "
+                  f"rel {rel:.2e}  lambda {lam:.1e}  |g_free| {gnorm:.3e}  "
+                  f"free {int(free.sum())}/{len(x)}  "
+                  f"{time.perf_counter() - t_iter:.1f}s", flush=True)
         if not improved:
             reason = "no improving step"
             break
@@ -612,7 +686,7 @@ def run_local_polish(residual_fn: Callable, params: Parameters,
             reason = "relative cost"
             break
 
-    J = jac(x)
+    J = jac(x, r)
     n_jac += 1
     out = params.updated(x)
     info = dict(method="levenberg-marquardt", n_residual=n_res, n_jacobian=n_jac,

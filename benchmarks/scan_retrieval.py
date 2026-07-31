@@ -426,6 +426,10 @@ def main() -> None:
     work = sum(len(b) * b.grid.n_T * b.grid.n_t for b in buckets) / 1e6
     print(f"  precompute {t_pre:.1f}s   kernel work {work:.0f}M elements")
 
+    # Defined before calibration, which needs a point to evaluate at.
+    fixed = dict(COMMON_FIXED, **spec.get("fixed", {}))
+    d0 = dict(fixed, **to_fit(spec["start"]))
+
     if args.calibrate:
         # Measure the per-element footprint before committing to hours of work.
         # On a cluster the compiled-in constant is a guess about a machine the
@@ -463,8 +467,6 @@ def main() -> None:
         print(f"    {detect().describe()}")
 
     residual = make_residual(buckets, args.chunk, spec["E_g"])
-    fixed = dict(COMMON_FIXED, **spec.get("fixed", {}))
-    d0 = dict(fixed, **to_fit(spec["start"]))
     t0 = time.perf_counter()
     r = jax.block_until_ready(residual(d0))
     print(f"  first residual (incl. compile) {time.perf_counter()-t0:.1f}s")
