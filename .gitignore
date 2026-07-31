@@ -28,3 +28,4 @@ nohup.out
 # changes.  The written analysis (RESULTS_*.md) is tracked; the JSON is not.
 benchmarks/results_*.json
 *_output.txt
+benchmarks/validation_*/

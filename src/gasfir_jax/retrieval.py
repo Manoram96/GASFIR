@@ -83,6 +83,14 @@ __all__ = [
     "generate_latex_summary",
     "generate_corner_plot",
     "generate_trace_plot",
+    "residual_metrics",
+    "CrossTable",
+    "cross_tabulate",
+    "format_cross_table",
+    "format_validation_report",
+    "generate_validation_latex",
+    "generate_validation_heatmap",
+    "METRIC_SPECS",
     "retrieve",
 ]
 
@@ -1499,6 +1507,391 @@ def generate_latex_summary(result: "RetrievalResult", path,
             "",
         ]
     Path(path).write_text("\n".join(lines))
+
+
+# ---------------------------------------------------------------------------
+# Stratified validation reporting
+# ---------------------------------------------------------------------------
+#
+# A single held-out chi2 answers "does the fit generalise" with one number, which
+# is rarely the question worth asking.  When a kernel is fitted on one slice of a
+# dataset -- one duration, one intensity -- what matters is *which direction* it
+# fails in, and whether two directions interact.  These helpers cross-tabulate an
+# already-computed residual by two categorical axes, so the residual is evaluated
+# once and sliced many ways rather than recomputed per stratum.
+#
+# The axes are supplied by the caller as ``[(label, boolean mask), ...]``.
+# Nothing here knows what a Keldysh parameter or an optical cycle is; that stays
+# with the physics layer, which keeps this reusable for any pair of axes.
+
+
+#: Metrics offered by :func:`residual_metrics`, with a display format and
+#: whether larger is worse.  ``None`` format means "choose adaptively".
+METRIC_SPECS: Dict[str, Tuple[str, str]] = {
+    "N": ("count", "d"),
+    "chisqr": (r"chi2", None),
+    "redchi": (r"reduced chi2", None),
+    "rmse": ("RMSE", ".3e"),
+    "median_abs_rel": ("median |rel. error|", ".3f"),
+    "p90_abs_rel": ("p90 |rel. error|", ".3f"),
+    "max_abs_rel": ("max |rel. error|", ".3f"),
+    "bias_rel": ("mean signed rel. error", "+.3f"),
+}
+
+
+def residual_metrics(r: np.ndarray, sigma: np.ndarray,
+                     target: Optional[np.ndarray] = None) -> Optional[Dict]:
+    """Summary metrics for one slice of a sigma-normalised residual.
+
+    Args:
+        r: ``(model - target)/sigma``.
+        sigma: The same sigma, so absolute errors can be recovered.
+        target: Needed only for the relative-error metrics.
+
+    Returns:
+        A dict keyed by :data:`METRIC_SPECS`, or ``None`` for an empty slice.
+        ``redchi`` uses ``dof = N``: no parameter was fitted to held-out points,
+        so subtracting ``nvarys`` would be wrong here.
+    """
+    r = np.asarray(r)
+    n = int(r.size)
+    if n == 0:
+        return None
+    sigma = np.asarray(sigma)
+    chi2 = float(np.sum(r ** 2))
+    abs_err = r * sigma
+    out = dict(N=n, chisqr=chi2, redchi=chi2 / n,
+               rmse=float(np.sqrt(np.mean(abs_err ** 2))))
+    if target is not None:
+        rel = abs_err / np.asarray(target)
+        out.update(median_abs_rel=float(np.median(np.abs(rel))),
+                   p90_abs_rel=float(np.percentile(np.abs(rel), 90)),
+                   max_abs_rel=float(np.max(np.abs(rel))),
+                   bias_rel=float(np.mean(rel)))
+    return out
+
+
+@dataclass
+class CrossTable:
+    """Residual metrics cross-tabulated by two categorical axes.
+
+    Cells are ``None`` where a combination has no pulses, which is information
+    rather than an error -- an empty cell says the dataset never probed that
+    corner, and a metric printed there would invite a conclusion the data cannot
+    support.
+    """
+
+    row_label: str
+    col_label: str
+    rows: List[str]
+    cols: List[str]
+    #: ``cells[(row, col)]`` -> metric dict or ``None``.
+    cells: Dict[Tuple[str, str], Optional[Dict]]
+    row_margin: Dict[str, Optional[Dict]]
+    col_margin: Dict[str, Optional[Dict]]
+    total: Optional[Dict]
+
+    def value(self, row: str, col: str, metric: str):
+        m = self.cells.get((row, col))
+        return None if m is None else m.get(metric)
+
+    def to_dict(self) -> Dict:
+        """JSON-safe form, for saving alongside a result."""
+        return dict(
+            row_label=self.row_label, col_label=self.col_label,
+            rows=list(self.rows), cols=list(self.cols),
+            cells={f"{r}|{c}": self.cells.get((r, c))
+                   for r in self.rows for c in self.cols},
+            row_margin=self.row_margin, col_margin=self.col_margin,
+            total=self.total)
+
+
+def cross_tabulate(r: np.ndarray, sigma: np.ndarray,
+                   target: Optional[np.ndarray],
+                   row_groups: Sequence[Tuple[str, np.ndarray]],
+                   col_groups: Sequence[Tuple[str, np.ndarray]],
+                   row_label: str = "rows",
+                   col_label: str = "cols") -> CrossTable:
+    """Build a :class:`CrossTable` from two lists of ``(label, mask)``.
+
+    Masks are boolean arrays over the residual.  They need not partition it and
+    may overlap; each cell is simply the conjunction of its row and column mask.
+    """
+    cells = {}
+    for rn, rm in row_groups:
+        for cn, cm in col_groups:
+            sel = np.asarray(rm) & np.asarray(cm)
+            cells[(rn, cn)] = residual_metrics(
+                r[sel], sigma[sel], None if target is None else target[sel])
+
+    def marg(mask):
+        sel = np.asarray(mask)
+        return residual_metrics(r[sel], sigma[sel],
+                                None if target is None else target[sel])
+
+    everything = np.zeros(np.asarray(r).shape, dtype=bool)
+    for _, rm in row_groups:
+        everything |= np.asarray(rm)
+    return CrossTable(
+        row_label=row_label, col_label=col_label,
+        rows=[n for n, _ in row_groups], cols=[n for n, _ in col_groups],
+        cells=cells,
+        row_margin={n: marg(m) for n, m in row_groups},
+        col_margin={n: marg(m) for n, m in col_groups},
+        total=marg(everything))
+
+
+def _choose_fmt(values: Sequence[float]) -> str:
+    """One format for a whole table, from the range it has to cover.
+
+    Chosen per table rather than per cell: ``624.6`` sitting next to ``1,091``
+    in the same column is harder to compare than either form used throughout,
+    because the decimal points no longer line up.
+    """
+    vals = [abs(float(v)) for v in values
+            if v is not None and np.isfinite(v)]
+    vals = [v for v in vals if v != 0.0]
+    if not vals:
+        return ".3f"
+    hi, lo = max(vals), min(vals)
+    if hi >= 1e5 or lo < 1e-3:
+        return ".3e"
+    if hi >= 1e3:
+        return ",.0f"
+    if hi >= 10:
+        return ".1f"
+    return ".3f"
+
+
+def _fmt_metric(v, fmt: Optional[str], empty: str = "--") -> str:
+    """Format one cell; ``fmt=None`` falls back to a per-value choice."""
+    if v is None or (isinstance(v, float) and not np.isfinite(v)):
+        return empty if v is None else ("inf" if v == v else "nan")
+    if fmt is not None:
+        return format(v, fmt)
+    return format(v, _choose_fmt([v]))
+
+
+def format_cross_table(table: CrossTable, metric: str = "redchi",
+                       fmt: Optional[str] = None,
+                       title: Optional[str] = None,
+                       note: Optional[str] = None,
+                       indent: int = 2,
+                       ascii_only: bool = False,
+                       margins: bool = True) -> str:
+    """Render a :class:`CrossTable` as an aligned text table.
+
+    Column widths are computed from the content, so numbers line up on their
+    last digit and the eye can scan a row or a column without counting.  The
+    margins are separated by a rule rather than merely appended, because a total
+    that looks like another category is a reliable way to misread a table.
+
+    Args:
+        metric: Key from :data:`METRIC_SPECS`.
+        fmt: Override the format; ``None`` uses the metric's own, and a metric
+            with no declared format is rendered adaptively.
+        ascii_only: Use ``-``/``|`` instead of box-drawing characters.
+    """
+    if metric not in METRIC_SPECS:
+        raise KeyError(f"unknown metric {metric!r}; "
+                       f"have {sorted(METRIC_SPECS)}")
+    nice, default_fmt = METRIC_SPECS[metric]
+    fmt = default_fmt if fmt is None else fmt
+    hz, vt, cross = ("-", "|", "+") if ascii_only else ("─", "│",
+                                                        "┼")
+    pad = " " * indent
+    tot = "all" if margins else None
+
+    if fmt is None:
+        # Every number that will appear, so one format covers the whole table.
+        pool = [table.value(rn, cn, metric)
+                for rn in table.rows for cn in table.cols]
+        pool += [(m or {}).get(metric) for m in table.row_margin.values()]
+        pool += [(m or {}).get(metric) for m in table.col_margin.values()]
+        pool.append((table.total or {}).get(metric))
+        fmt = _choose_fmt([v for v in pool if v is not None])
+
+    body = [[_fmt_metric(table.value(rn, cn, metric), fmt)
+             for cn in table.cols] for rn in table.rows]
+    if margins:
+        for i, rn in enumerate(table.rows):
+            m = table.row_margin.get(rn)
+            body[i].append(_fmt_metric(None if m is None else m.get(metric),
+                                       fmt))
+        last = [_fmt_metric((table.col_margin.get(cn) or {}).get(metric), fmt)
+                for cn in table.cols]
+        last.append(_fmt_metric((table.total or {}).get(metric), fmt))
+
+    heads = list(table.cols) + ([tot] if margins else [])
+    w_lab = max([len(table.row_label)] + [len(r) for r in table.rows]
+                + ([len(tot)] if margins else []))
+    widths = []
+    for j, h in enumerate(heads):
+        col = [len(row[j]) for row in body] + [len(h)]
+        if margins:
+            col.append(len(last[j]))
+        widths.append(max(col) + 2)
+
+    out = []
+    if title:
+        out.append(f"{pad}{title}")
+    elif metric != "N":
+        out.append(f"{pad}{nice}")
+    if note:
+        out.append(f"{pad}  {note}")
+
+    def rule(ch=hz):
+        left = ch * (w_lab + 1)
+        mid = ch * (sum(widths[:len(table.cols)]) + 1)
+        if margins:
+            return f"{pad}{left}{cross}{mid}{cross}{ch * widths[-1]}"
+        return f"{pad}{left}{cross}{mid}"
+
+    def line(label, vals):
+        left = f"{pad}{label:<{w_lab}s} "
+        # One trailing space so values never abut the closing divider; the rule
+        # accounts for it, so every divider stays in the same column.
+        mid = "".join(f"{v:>{w}s}"
+                      for v, w in zip(vals[:len(table.cols)], widths)) + " "
+        if margins:
+            return f"{left}{vt}{mid}{vt}{vals[-1]:>{widths[-1]}s}"
+        return f"{left}{vt}{mid}"
+
+    out.append(line(table.row_label, heads))
+    out.append(rule())
+    for rn, vals in zip(table.rows, body):
+        out.append(line(rn, vals))
+    if margins:
+        out.append(rule())
+        out.append(line(tot, last))
+    out.append(f"{pad}  ({table.col_label} across, {table.row_label} down; "
+               f"'--' = no pulses in that cell)")
+    return "\n".join(out)
+
+
+def format_validation_report(table: CrossTable,
+                             metrics: Sequence[str] = ("N", "redchi",
+                                                       "median_abs_rel",
+                                                       "bias_rel"),
+                             in_sample_redchi: Optional[float] = None,
+                             ascii_only: bool = False) -> str:
+    """Several :func:`format_cross_table` views of the same table, stacked.
+
+    One metric per table rather than several per cell: a cell holding three
+    numbers has to be decoded, whereas three aligned tables can each be scanned
+    at a glance.  ``N`` comes first because it decides which other cells mean
+    anything.
+    """
+    notes = {
+        "N": "how many held-out pulses fall in each cell",
+        "redchi": (None if in_sample_redchi is None else
+                   f"in-sample reduced chi2 was {in_sample_redchi:.4g}"),
+        "bias_rel": ("a consistent sign within a cell is a systematic error, "
+                     "not scatter"),
+    }
+    parts = []
+    for m in metrics:
+        parts.append(format_cross_table(
+            table, m, title=METRIC_SPECS[m][0], note=notes.get(m),
+            ascii_only=ascii_only))
+    return "\n\n".join(parts)
+
+
+def generate_validation_latex(table: CrossTable, path,
+                              metric: str = "redchi",
+                              fmt: Optional[str] = None,
+                              caption: str = "",
+                              label: str = "tab:validation") -> None:
+    """Write the cross table as a standalone LaTeX ``tabular``.
+
+    Pure text, like :func:`generate_latex_summary`, so it has no optional
+    dependency and the tests exercise it.
+    """
+    from pathlib import Path
+
+    if metric not in METRIC_SPECS:
+        raise KeyError(f"unknown metric {metric!r}")
+    nice, default_fmt = METRIC_SPECS[metric]
+    fmt = default_fmt if fmt is None else fmt
+    ncol = len(table.cols) + 2
+    lines = [r"\begin{table}[htbp]", r"  \centering",
+             rf"  \caption{{{caption or nice}}}", rf"  \label{{{label}}}",
+             r"  \begin{tabular}{l" + "r" * (ncol - 2) + "|r}", r"    \hline",
+             ("    " + table.row_label.replace("_", r"\_") + " & "
+              + " & ".join(str(c).replace("_", r"\_") for c in table.cols)
+              + r" & all \\"),
+             r"    \hline"]
+    for rn in table.rows:
+        vals = [_fmt_metric(table.value(rn, cn, metric), fmt, empty="--")
+                for cn in table.cols]
+        m = table.row_margin.get(rn)
+        vals.append(_fmt_metric(None if m is None else m.get(metric), fmt,
+                                empty="--"))
+        lines.append(f"    {str(rn).replace('_', chr(92)+'_')} & "
+                     + " & ".join(vals) + r" \\")
+    lines.append(r"    \hline")
+    vals = [_fmt_metric((table.col_margin.get(cn) or {}).get(metric), fmt,
+                        empty="--") for cn in table.cols]
+    vals.append(_fmt_metric((table.total or {}).get(metric), fmt, empty="--"))
+    lines += ["    all & " + " & ".join(vals) + r" \\", r"    \hline",
+              r"  \end{tabular}", r"\end{table}", ""]
+    Path(path).write_text("\n".join(lines))
+
+
+def generate_validation_heatmap(table: CrossTable, path,
+                                metric: str = "redchi",
+                                log_scale: Optional[bool] = None,
+                                cmap: str = "viridis") -> None:
+    """Heatmap of one metric over the cross table.
+
+    Empty cells are left blank rather than drawn as zero.  Same optional
+    dependency caveat as :func:`generate_corner_plot`.
+    """
+    try:
+        import matplotlib
+
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+    except ImportError as e:  # pragma: no cover - optional extra
+        raise ImportError("generate_validation_heatmap needs `matplotlib`: "
+                          "pip install matplotlib") from e
+
+    M = np.full((len(table.rows), len(table.cols)), np.nan)
+    for i, rn in enumerate(table.rows):
+        for j, cn in enumerate(table.cols):
+            v = table.value(rn, cn, metric)
+            if v is not None:
+                M[i, j] = v
+    finite = M[np.isfinite(M)]
+    if log_scale is None:
+        log_scale = (finite.size > 0 and np.all(finite > 0)
+                     and finite.max() / max(finite.min(), 1e-300) > 50.0)
+    norm = matplotlib.colors.LogNorm() if log_scale else None
+
+    fig, ax = plt.subplots(figsize=(1.35 * len(table.cols) + 3.0,
+                                    0.75 * len(table.rows) + 2.4))
+    im = ax.imshow(np.ma.masked_invalid(M), cmap=cmap, norm=norm,
+                   aspect="auto")
+    ax.set_xticks(range(len(table.cols)), [str(c) for c in table.cols])
+    ax.set_yticks(range(len(table.rows)), [str(r) for r in table.rows])
+    ax.set_xlabel(table.col_label)
+    ax.set_ylabel(table.row_label)
+    ax.set_title(METRIC_SPECS[metric][0])
+    fmt = METRIC_SPECS[metric][1]
+    for i in range(len(table.rows)):
+        for j in range(len(table.cols)):
+            if not np.isfinite(M[i, j]):
+                ax.text(j, i, "--", ha="center", va="center", color="0.5")
+                continue
+            # Label in the colour that stays readable against the cell.
+            rgba = im.cmap(im.norm(M[i, j]))
+            lum = 0.299 * rgba[0] + 0.587 * rgba[1] + 0.114 * rgba[2]
+            ax.text(j, i, _fmt_metric(M[i, j], fmt), ha="center", va="center",
+                    fontsize=8, color="white" if lum < 0.5 else "black")
+    fig.colorbar(im, ax=ax, label=METRIC_SPECS[metric][0])
+    fig.tight_layout()
+    fig.savefig(str(path), bbox_inches="tight", dpi=150)
+    plt.close(fig)
 
 
 def generate_corner_plot(result: "RetrievalResult", path,

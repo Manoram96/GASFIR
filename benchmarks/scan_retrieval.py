@@ -46,8 +46,14 @@ from gasfir_jax.kernel import KernelParams  # noqa: E402
 from gasfir_jax.observables import ionization_probability_batch  # noqa: E402
 from gasfir_jax.resources import detect  # noqa: E402
 from gasfir_jax.retrieval import (  # noqa: E402
+    METRIC_SPECS,
     Parameters,
     RetrievalConfig,
+    cross_tabulate,
+    format_validation_report,
+    generate_validation_heatmap,
+    generate_validation_latex,
+    residual_metrics,
     retrieve,
 )
 from gasfir_jax.units import AtomicUnits  # noqa: E402
@@ -209,48 +215,19 @@ def gamma_bands(g):
     return out
 
 
-def cross_table(rows, r, sigma, target, spec, key, fmt, title, note=""):
-    """Print one duration x Keldysh-band matrix for a single metric.
+def duration_keldysh_table(rows, r, sigma, target, spec):
+    """The duration x Keldysh cross table for a held-out set.
 
-    Rows are optical cycles, columns Keldysh bands, with both margins.  Reading
-    across a row shows how the fit degrades as a pulse moves away from the
-    tunnelling regime at fixed duration; reading down a column isolates the
-    duration dependence at fixed regime.  A flat list of strata cannot show that
-    interaction.
+    Only the two axes are defined here; the tabulation and rendering live in
+    :mod:`gasfir_jax.retrieval` so any medium or axis pair gets the same table.
     """
     g = keldysh_of(rows, spec["E_g"])
-    bands = gamma_bands(g)
     oc = rows.FWHM_OC.to_numpy(dtype=float)
-    cycles = sorted(set(oc))
-    w, lab = 11, 10
-
-    def cell(mask):
-        m = stratum_metrics(r, sigma, target, mask)
-        return "-" if m is None else format(m[key], fmt)
-
-    print(f"\n  {title}")
-    if note:
-        print(f"    {note}")
-    head = (" " * (4 + lab) + "".join(f"{'g '+b:>{w}s}" for b, _ in bands)
-            + "  |" + f"{'all':>{w}s}")
-    print(head)
-    print("    " + "-" * (len(head) - 4))
-    grid = {}
-    for c in cycles:
-        line = f"    {f'{c:.0f}-cycle':<{lab}s}"
-        for b, bm in bands:
-            v = cell((oc == c) & bm)
-            grid[f"{c:.0f}cyc/g{b}"] = v
-            line += f"{v:>{w}s}"
-        line += "  |" + f"{cell(oc == c):>{w}s}"
-        print(line)
-    print("    " + "-" * (len(head) - 4))
-    line = f"    {'all':<{lab}s}"
-    for b, bm in bands:
-        line += f"{cell(bm):>{w}s}"
-    line += "  |" + f"{cell(np.ones(len(rows), bool)):>{w}s}"
-    print(line)
-    return grid
+    return cross_tabulate(
+        r, sigma, target,
+        [(f"{c:.0f}-cycle", oc == c) for c in sorted(set(oc))],
+        gamma_bands(g),
+        row_label="duration", col_label="Keldysh gamma")
 
 
 def strata(table, spec):
@@ -296,25 +273,8 @@ def strata(table, spec):
 
 
 def stratum_metrics(r, sigma, target, mask):
-    """Metrics on a slice of an already-computed residual vector.
-
-    ``r = (model - target)/sigma``, so the absolute error is ``r*sigma`` and the
-    relative error is ``r*sigma/target``.  dof is N: no parameter was fitted to
-    these points.
-    """
-    r, sigma, target = r[mask], sigma[mask], target[mask]
-    n = int(r.size)
-    if n == 0:
-        return None
-    chi2 = float(np.sum(r ** 2))
-    abs_err = r * sigma
-    rel = abs_err / target
-    return dict(N=n, chisqr=chi2, redchi=chi2 / n,
-                rmse=float(np.sqrt(np.mean(abs_err ** 2))),
-                median_abs_rel=float(np.median(np.abs(rel))),
-                p90_abs_rel=float(np.percentile(np.abs(rel), 90)),
-                max_abs_rel=float(np.max(np.abs(rel))),
-                bias_rel=float(np.mean(rel)))
+    """``residual_metrics`` on one boolean slice."""
+    return residual_metrics(r[mask], sigma[mask], target[mask])
 
 
 def evaluate_table(table, n_buckets, chunk, e_g, values, dTT=DTT, label=""):
@@ -561,21 +521,26 @@ def main() -> None:
               f"-- chi2 for any stratum containing them is meaningless")
 
     # The holistic view first: duration against Keldysh regime, one matrix per
-    # metric.  N says whether a cell is worth reading at all.
-    xt = {}
-    xt["N"] = cross_table(rows_v, r_v, sig_v, tgt_v, spec, "N", "d",
-                          "held-out pulses  (duration x Keldysh band)")
-    xt["redchi"] = cross_table(
-        rows_v, r_v, sig_v, tgt_v, spec, "redchi", ".1f",
-        "reduced chi2  (duration x Keldysh band)",
-        f"in-sample redchi {res.redchi:.1f} for comparison")
-    xt["median_abs_rel"] = cross_table(
-        rows_v, r_v, sig_v, tgt_v, spec, "median_abs_rel", ".3f",
-        "median |relative error|  (duration x Keldysh band)")
-    xt["bias_rel"] = cross_table(
-        rows_v, r_v, sig_v, tgt_v, spec, "bias_rel", "+.3f",
-        "mean signed relative error  (duration x Keldysh band)",
-        "a consistent sign is a systematic error, not scatter")
+    # metric.  N comes first because it decides which other cells mean anything.
+    xtab = duration_keldysh_table(rows_v, r_v, sig_v, tgt_v, spec)
+    print()
+    print(format_validation_report(xtab, in_sample_redchi=res.redchi))
+
+    out_dir = HERE / f"validation_{args.medium}"
+    out_dir.mkdir(exist_ok=True)
+    for m in ("N", "redchi", "median_abs_rel", "bias_rel"):
+        generate_validation_latex(
+            xtab, out_dir / f"cross_{m}.tex", metric=m,
+            caption=f"{args.medium} held-out {METRIC_SPECS[m][0]}, "
+                    f"duration vs Keldysh parameter",
+            label=f"tab:{args.medium}-val-{m.replace('_', '-')}")
+        try:
+            generate_validation_heatmap(xtab, out_dir / f"cross_{m}.png",
+                                        metric=m)
+        except ImportError as e:
+            if m == "N":
+                print(f"    (no heatmaps: {e})")
+    print(f"    tables written to {out_dir}")
 
     print("\n  marginal strata (other axes)")
     hdr = (f"    {'stratum':<30s}{'N':>6s}{'redchi':>11s}{'rmse':>11s}"
@@ -644,7 +609,8 @@ def main() -> None:
                dT_convergence=dt_scan,
                n_validation=int(len(val_table)),
                gamma_edges=list(GAMMA_EDGES),
-               validation=vstrata, validation_cross=xt,
+               validation=vstrata,
+               validation_cross=xtab.to_dict(),
                timings=res.timings, method=res.method)
     path = HERE / f"results_scan_{args.medium}.json"
     path.write_text(json.dumps(out, indent=2))
