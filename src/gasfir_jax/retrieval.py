@@ -267,6 +267,16 @@ class RetrievalConfig:
     mcmc_seed: int = 0
     #: Stretch-move scale ``a``; 2.0 is the Goodman & Weare / emcee default.
     mcmc_stretch_a: float = 2.0
+    #: Emit a progress line every this many steps.  Sampling is the longest
+    #: phase and it used to print nothing at all between "started" and
+    #: "finished" -- a run observed for 2h41m had no observable state, so a
+    #: healthy sampler was indistinguishable from a hung one.
+    mcmc_progress_every: int = 10
+    #: Checkpoint the chain every this many steps, when ``output_dir`` is set.
+    #: A chain is small (3.8 MB for 3000 x 32 x 5); the point is not size but
+    #: surviving a crash, since a whole-array write at the end leaves nothing
+    #: if the run dies at step n-1.
+    mcmc_flush_every: int = 25
     #: Walkers evaluated per ``lax.map`` chunk.  ``"auto"`` asks
     #: :mod:`gasfir_jax.resources`, which returns 1 on a CPU -- one grid already
     #: saturates every core, so batching walkers there costs memory and buys
@@ -881,13 +891,52 @@ def run_mcmc(residual_fn: Callable, params: Parameters,
     chain = np.empty((n_steps, n_walk, d))
     lnp = np.empty((n_steps, n_walk))
     n_acc = 0
+
+    # Checkpoint to disk when there is somewhere to put it.  Sampling is the
+    # longest phase by far, so a whole-array write at the end is the one place
+    # a crash costs everything.
+    writer = None
+    if config.output_dir:
+        from pathlib import Path
+
+        out_dir = Path(config.output_dir)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        writer = ChainWriter(out_dir / f"chain_{config.medium_name}",
+                             n_walk, d,
+                             flush_every=max(1, config.mcmc_flush_every))
+    if config.verbose:
+        where = (f"checkpointing to {writer.path} ({writer.backend})"
+                 if writer is not None
+                 else "not checkpointed (no output_dir)")
+        print(f"    [mcmc] {n_walk} walkers x {n_steps} steps, "
+              f"walker chunk {chunk}; {where}", flush=True)
+
+    every = max(1, config.mcmc_progress_every)
     t0 = time.perf_counter()
-    for i in range(n_steps):
-        x, lp, key, acc = _stretch_step(
-            log_prob_batch, x, lp, key, config.mcmc_stretch_a, lo_j, hi_j)
-        chain[i] = np.asarray(x)
-        lnp[i] = np.asarray(lp)
-        n_acc += int(acc)
+    try:
+        for i in range(n_steps):
+            x, lp, key, acc = _stretch_step(
+                log_prob_batch, x, lp, key, config.mcmc_stretch_a, lo_j, hi_j)
+            chain[i] = np.asarray(x)
+            lnp[i] = np.asarray(lp)
+            n_acc += int(acc)
+            if writer is not None:
+                writer.append(chain[i], lnp[i])
+            if config.verbose and ((i + 1) % every == 0 or i == n_steps - 1):
+                el = time.perf_counter() - t0
+                rate = el / (i + 1)
+                # Acceptance is the diagnostic that matters live: a stretch move
+                # drifting towards 0 or 1 is not sampling, and waiting until the
+                # end to discover that wastes the whole run.
+                print(f"    [mcmc] step {i+1:4d}/{n_steps}  "
+                      f"accept {n_acc / ((i + 1) * n_walk):.3f}  "
+                      f"median lnP {np.median(lnp[i]):+.6e}  "
+                      f"{rate:.1f}s/step  "
+                      f"eta {(n_steps - i - 1) * rate / 60:.0f} min",
+                      flush=True)
+    finally:
+        if writer is not None:
+            writer.close()
 
     burn = int(config.mcmc_burn_fraction * n_steps)
     thin = max(1, config.mcmc_thin)
@@ -1326,8 +1375,6 @@ class ChainWriter:
             self.flush()
 
     def flush(self) -> None:
-        if not self._buf_x and self._h5 is not None:
-            return
         if self._h5 is not None:
             k = len(self._buf_x)
             if k:
@@ -1338,12 +1385,16 @@ class ChainWriter:
                 self._buf_x.clear()
                 self._buf_l.clear()
             self._h5.flush()
-        else:
-            # Rewrite the whole checkpoint; cheap at these sizes and it means
-            # the file on disk is always a complete, loadable chain.
-            np.savez_compressed(str(self.path.with_suffix(".npz")),
-                                chain=np.stack(self._buf_x),
-                                lnprob=np.stack(self._buf_l))
+            return
+        # npz fallback keeps everything buffered and rewrites the checkpoint,
+        # so the file on disk is always a complete, loadable chain.  Guard the
+        # empty case: np.stack([]) raises, so closing a writer that never
+        # received a sample used to fail rather than produce nothing.
+        if not self._buf_x:
+            return
+        np.savez_compressed(str(self.path.with_suffix(".npz")),
+                            chain=np.stack(self._buf_x),
+                            lnprob=np.stack(self._buf_l))
 
     def close(self) -> None:
         self.flush()

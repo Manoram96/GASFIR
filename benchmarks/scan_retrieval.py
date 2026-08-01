@@ -48,7 +48,6 @@ from gasfir_jax.resources import (  # noqa: E402
     calibrate_bytes_per_element,
     detect,
     jacobian_mode,
-    set_bytes_per_element,
 )
 from gasfir_jax.retrieval import (  # noqa: E402
     METRIC_SPECS,
@@ -433,37 +432,34 @@ def main() -> None:
     if args.calibrate:
         # Measure the per-element footprint before committing to hours of work.
         # On a cluster the compiled-in constant is a guess about a machine the
-        # author never saw, and every chunking decision scales with it: if it
-        # under-predicts, the job is killed after the queue wait rather than
-        # merely running slowly.  Probe the *smallest* bucket, so calibration
-        # itself cannot be what exhausts memory.
+        # author never saw, and every chunking decision scales with it.
+        #
+        # The figure comes from XLA's own memory_analysis, not from sampling
+        # RSS: XLA pools its buffers, so a second call to the same probe reuses
+        # the first's allocation and the process high-water mark never moves.
+        # An RSS-difference version of this measured 0.4 B/element against a
+        # true ~256 and concluded a 5-tangent jacfwd over every pulse would fit
+        # in 0.0 GB.
         print("  calibrating memory model")
-        small = min(buckets, key=lambda b: b.grid.n_T * b.grid.n_t)
-        probe_res = make_residual([small], 1, spec["E_g"])
-        ge = small.grid.n_T * small.grid.n_t
-        cals = [calibrate_bytes_per_element(
-            lambda: jax.block_until_ready(probe_res(d0)), ge, n_tangents=0)]
-        # Again under one tangent: AD is the phase that actually runs out of
-        # memory, and it need not scale exactly as 1 + n_tangents.
-        free_now = [k for k in to_fit(spec["start"])]
-
-        def jvp_probe():
-            def f(x):
-                return probe_res(dict(d0, **dict(zip(free_now, x))))
-            x0 = jnp.array([d0[k] for k in free_now])
-            tan = jnp.zeros_like(x0).at[0].set(1.0)
-            return jax.block_until_ready(jax.jvp(f, (x0,), (tan,))[1])
-
-        cals.append(calibrate_bytes_per_element(jvp_probe, ge, n_tangents=1,
-                                                apply=False))
-        # Keep the larger: planning must survive the worst phase, not the mean.
-        worst = max(c.bytes_per_element for c in cals)
-        set_bytes_per_element(worst)
-        print(f"    adopted {worst:.0f} B/element (max over probes)")
+        probes = []
+        for b in sorted(buckets, key=lambda x: x.grid.n_T * x.grid.n_t)[:2]:
+            ge = b.grid.n_T * b.grid.n_t
+            for chunk in (1, 2):
+                fn = make_residual([b], chunk, spec["E_g"])
+                try:
+                    compiled = jax.jit(fn).lower(d0).compile()
+                except Exception as e:                      # noqa: BLE001
+                    print(f"    probe {ge/1e6:.2f}M/chunk{chunk} failed: "
+                          f"{type(e).__name__}: {e}")
+                    continue
+                probes.append((ge, chunk, compiled))
+        calibrate_bytes_per_element(probes, n_tangents=0)
+        configured = RetrievalConfig().lm_jacobian_mode
         mode, why = jacobian_mode(
             max(b.grid.n_T * b.grid.n_t for b in buckets),
             len(spec["start"]))
-        print(f"    -> LM would choose {mode}: {why}")
+        print(f"    -> LM will use '{configured}' "
+              f"(if it were 'auto' it would pick {mode}: {why})")
         print(f"    {detect().describe()}")
 
     residual = make_residual(buckets, args.chunk, spec["E_g"])
@@ -491,7 +487,12 @@ def main() -> None:
         lo, hi = FB[k]
         params.add(k, v, vary=True, min=lo, max=hi)
 
+    # Give the sampler somewhere to checkpoint: it is the longest phase, and a
+    # crash near the end would otherwise discard the whole chain.
+    out_dir = HERE / f"validation_{args.medium}"
+    out_dir.mkdir(exist_ok=True)
     cfg = RetrievalConfig(medium_name=args.medium,
+                          output_dir=str(out_dir),
                           cma_maxfevals=args.cma_evals, cma_seed=42,
                           mcmc_nsteps=args.mcmc_steps,
                           mcmc_nwalkers=args.mcmc_walkers,
@@ -577,8 +578,6 @@ def main() -> None:
     # it: a missing font or an optional dependency failing hours into a fit
     # would otherwise take the fitted parameters with it.  Every writer is
     # therefore isolated, and the failure is reported rather than raised.
-    out_dir = HERE / f"validation_{args.medium}"
-    out_dir.mkdir(exist_ok=True)
     written, failed = 0, []
     for m in ("N", "redchi", "median_abs_rel", "bias_rel"):
         for kind, write in (

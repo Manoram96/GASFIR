@@ -107,60 +107,120 @@ def test_peak_rss_propagates_probe_errors(monkeypatch):
 # --- the calibration itself ------------------------------------------------
 
 
-def _fake_measurement(monkeypatch, baseline, peak):
-    monkeypatch.setattr(R, "_current_rss", lambda: baseline)
-    monkeypatch.setattr(R, "peak_rss_while", lambda fn, **kw: (fn(), peak))
+class _FakeAnalysis:
+    def __init__(self, temp, args=0, out=0, code=0):
+        self.temp_size_in_bytes = temp
+        self.argument_size_in_bytes = args
+        self.output_size_in_bytes = out
+        self.generated_code_size_in_bytes = code
 
 
-def test_calibration_arithmetic(monkeypatch):
-    ge, tang, safety = 1_000_000, 0, 1.25
-    baseline, peak = 500_000_000, 500_000_000 + 300_000_000
-    _fake_measurement(monkeypatch, baseline, peak)
-    calls = []
-    cal = R.calibrate_bytes_per_element(lambda: calls.append(1), ge,
-                                        n_tangents=tang, safety=safety,
-                                        verbose=False)
-    # (peak - baseline) / (grid_elements * (1 + tangents)) * safety
-    assert cal.bytes_per_element == pytest.approx(300.0 * safety)
-    assert R.get_bytes_per_element() == pytest.approx(300.0 * safety)
-    assert cal.applied and cal.previous == float(R.BYTES_PER_KERNEL_ELEMENT)
-    # Called twice: once to compile and discard, once measured.
-    assert len(calls) == 2
+class _FakeCompiled:
+    """Stands in for a jax compiled executable."""
+
+    def __init__(self, temp, **kw):
+        self._ma = _FakeAnalysis(temp, **kw)
+
+    def memory_analysis(self):
+        return self._ma
 
 
-def test_calibration_divides_by_the_tangent_count(monkeypatch):
-    _fake_measurement(monkeypatch, 0, 600_000_000)
-    cal = R.calibrate_bytes_per_element(lambda: None, 1_000_000, n_tangents=2,
+class _BrokenCompiled:
+    def memory_analysis(self):
+        raise RuntimeError("no analysis on this backend")
+
+
+def test_calibration_arithmetic():
+    """total / (elements * pulses * (1 + tangents)) * safety."""
+    ge, pulses = 1_000_000, 2
+    # 1e9 bytes over 2M element-pulses = 500 B/element, x1.25 = 625.
+    probe = _FakeCompiled(temp=900_000_000, args=50_000_000, out=25_000_000,
+                          code=25_000_000)
+    cal = R.calibrate_bytes_per_element([(ge, pulses, probe)], n_tangents=0,
+                                        safety=1.25, verbose=False)
+    assert cal.bytes_per_element == pytest.approx(625.0)
+    assert R.get_bytes_per_element() == pytest.approx(625.0)
+    assert cal.applied
+
+
+def test_calibration_divides_by_the_tangent_count():
+    probe = _FakeCompiled(temp=1_800_000_000)
+    cal = R.calibrate_bytes_per_element([(1_000_000, 1, probe)], n_tangents=2,
                                         safety=1.0, verbose=False)
-    assert cal.bytes_per_element == pytest.approx(200.0)   # 600 / (1 + 2)
+    assert cal.bytes_per_element == pytest.approx(600.0)   # 1800 / (1 + 2)
 
 
-def test_calibration_can_decline_to_apply(monkeypatch):
-    _fake_measurement(monkeypatch, 0, 300_000_000)
-    cal = R.calibrate_bytes_per_element(lambda: None, 1_000_000, safety=1.0,
-                                        apply=False, verbose=False)
-    assert not cal.applied
-    assert R.get_bytes_per_element() == float(R.BYTES_PER_KERNEL_ELEMENT)
+def test_calibration_takes_the_worst_probe():
+    """Planning must survive the worst case, not the average one."""
+    probes = [(1_000_000, 1, _FakeCompiled(temp=300_000_000)),
+              (1_000_000, 1, _FakeCompiled(temp=900_000_000))]
+    cal = R.calibrate_bytes_per_element(probes, safety=1.0, verbose=False)
+    assert cal.bytes_per_element == pytest.approx(900.0)
 
 
-@pytest.mark.parametrize("peak", [0, 400_000_000])
-def test_nonpositive_measurement_is_discarded(monkeypatch, peak):
-    """The allocator can return memory to a pool between samples, giving a peak
-    at or below baseline.  Trusting that would set the cost to ~0 and plan an
-    unbounded chunk, which is precisely the failure to avoid."""
-    _fake_measurement(monkeypatch, 500_000_000, peak)
-    cal = R.calibrate_bytes_per_element(lambda: None, 1_000_000, verbose=False)
-    assert not cal.applied
-    assert cal.bytes_per_element == float(R.BYTES_PER_KERNEL_ELEMENT)
-    assert R.get_bytes_per_element() == float(R.BYTES_PER_KERNEL_ELEMENT)
+def test_calibration_only_ever_raises():
+    """The whole safety argument in one test.
 
-
-def test_calibration_describe_mentions_the_change(monkeypatch):
-    _fake_measurement(monkeypatch, 0, 512_000_000)
-    cal = R.calibrate_bytes_per_element(lambda: None, 1_000_000, safety=1.0,
+    ``memory_analysis`` reports one executable's buffers; the planner predicts
+    peak *process* memory, which also carries baked literals, field constants and
+    every other bucket's executable.  So the measurement is a lower bound and
+    must never be allowed to reduce the estimate -- over-predicting costs
+    throughput, under-predicting kills the job.
+    """
+    default = R.get_bytes_per_element()
+    # 40 B/element, which is what the real kernel actually measures.
+    probe = _FakeCompiled(temp=40_000_000)
+    cal = R.calibrate_bytes_per_element([(1_000_000, 1, probe)], safety=1.25,
                                         verbose=False)
-    text = cal.describe()
-    assert "512" in text and "B/element" in text
+    assert cal.bytes_per_element == default
+    assert R.get_bytes_per_element() == default
+    assert not cal.applied
+
+
+def test_absurdly_small_measurement_is_rejected():
+    """Regression for the bug this replaced.
+
+    Sampling RSS across two calls to the same probe produced ~0.4 B/element,
+    because XLA pools its buffers and the second call never raised the
+    high-water mark.  The planner then decided a 5-tangent jacfwd over every
+    pulse fitted in 0.0 GB.  A positive-but-absurd value must be rejected, not
+    merely a non-positive one.
+    """
+    default = R.get_bytes_per_element()
+    probe = _FakeCompiled(temp=400_000)          # 0.4 B/element
+    cal = R.calibrate_bytes_per_element([(1_000_000, 1, probe)], verbose=False)
+    assert cal.bytes_per_element == default
+    assert not cal.applied
+    assert R.get_bytes_per_element() == default
+
+
+def test_no_probes_keeps_the_default():
+    default = R.get_bytes_per_element()
+    cal = R.calibrate_bytes_per_element([], verbose=False)
+    assert cal.bytes_per_element == default and not cal.applied
+
+
+def test_backend_without_memory_analysis_is_survived():
+    default = R.get_bytes_per_element()
+    cal = R.calibrate_bytes_per_element([(1_000_000, 1, _BrokenCompiled())],
+                                        verbose=False)
+    assert cal.bytes_per_element == default and not cal.applied
+
+
+def test_calibration_can_decline_to_apply():
+    default = R.get_bytes_per_element()
+    probe = _FakeCompiled(temp=900_000_000)
+    cal = R.calibrate_bytes_per_element([(1_000_000, 1, probe)], safety=1.0,
+                                        apply=False, verbose=False)
+    assert cal.bytes_per_element == pytest.approx(900.0)
+    assert R.get_bytes_per_element() == default        # not installed
+
+
+def test_calibration_describe_is_informative():
+    probe = _FakeCompiled(temp=900_000_000)
+    cal = R.calibrate_bytes_per_element([(1_000_000, 1, probe)], safety=1.0,
+                                        verbose=False)
+    assert "B/element" in cal.describe()
 
 
 # --- cgroup detection ------------------------------------------------------

@@ -492,54 +492,89 @@ def peak_rss_while(fn: Callable, poll_s: float = 0.005):
     return result, max(peak[0], _current_rss())
 
 
-def calibrate_bytes_per_element(probe: Callable, grid_elements: int,
-                                n_tangents: int = 0, safety: float = 1.25,
+def calibrate_bytes_per_element(compiled_probes, n_tangents: int = 0,
+                                safety: float = 1.25, min_bytes: float = 16.0,
                                 apply: bool = True,
                                 verbose: bool = True) -> Calibration:
-    """Measure the per-element working set from a real evaluation.
+    """Measure the per-element footprint from XLA's own accounting.
 
     Args:
-        probe: Zero-argument callable running exactly one blocking evaluation of
-            the code path that the long run will use.  It is called twice: the
-            first call is discarded because it includes XLA compilation, whose
-            transient allocations have nothing to do with steady-state cost.
-        grid_elements: Elements the probe covers -- ``pulse_chunk * n_T * n_t``.
-        n_tangents: Tangents the probe propagates: 0 for a plain residual, 1 for
-            a single ``jvp``, ``n_free`` for a batched ``jacfwd``.
-        safety: Multiplier on the measured figure.  Above 1 because
-            under-predicting kills a job while over-predicting only costs
-            throughput -- the two errors are not symmetric.
+        compiled_probes: ``[(grid_elements, pulses, compiled), ...]`` -- compiled
+            executables of the code path the run will use, with the grid size and
+            pulse chunk each was compiled for.
+        n_tangents: Tangents the probe propagates (0 for a plain residual).
+        safety: Multiplier on the measured figure.
+        min_bytes: Hard floor.  A complex128 kernel cannot hold less than one
+            complex number per grid point, so anything below this is a broken
+            measurement, not a fast machine.
         apply: Install the result for subsequent planning.
 
     Returns:
-        A :class:`Calibration`.  A measurement that comes out at or below zero
-        (possible if the allocator returns memory to a pool between samples) is
-        discarded and the previous value kept, rather than trusted.
+        A :class:`Calibration`.
+
+    Note:
+        **The result can only raise the estimate, never lower it.**  That is not
+        timidity, it is the error asymmetry: over-predicting costs throughput,
+        under-predicting over-commits and the job is killed -- on a cluster,
+        after the queue wait.  And the measurement is a lower bound by
+        construction: ``memory_analysis`` reports one executable's buffers, while
+        the planner is predicting peak *process* memory, which also carries the
+        baked literals, the field constants, and every other bucket's executable
+        live at the same time.  Measured here, one executable's arena was 297 MB
+        where the process reached 4.8 GB.
+
+        An earlier version sampled RSS across two calls to the same probe and
+        derived ~0.4 B/element -- XLA pools its buffers, so the second call
+        reused the first's allocation and the high-water mark never moved.  The
+        planner then concluded a 5-tangent ``jacfwd`` over every pulse would fit
+        in 0.0 GB.  Hence both the one-sided rule and the floor.
     """
-    import gc
-
     previous = get_bytes_per_element()
-    probe()                        # compile; discard
-    gc.collect()
-    baseline = _current_rss()
-    _, peak = peak_rss_while(probe)
+    per_element = []
+    for grid_elements, pulses, compiled in compiled_probes:
+        try:
+            ma = compiled.memory_analysis()
+        except Exception:                                   # noqa: BLE001
+            continue
+        total = 0
+        for attr in ("temp_size_in_bytes", "argument_size_in_bytes",
+                     "output_size_in_bytes",
+                     "generated_code_size_in_bytes"):
+            total += int(getattr(ma, attr, 0) or 0)
+        denom = max(1, int(grid_elements)) * max(1, int(pulses)) * (
+            1 + max(0, int(n_tangents)))
+        per_element.append(total / denom)
 
-    denom = max(1, grid_elements) * (1 + max(0, int(n_tangents)))
-    measured = (peak - baseline) / denom
-    ok = measured > 0
-    value = measured * safety if ok else previous
+    measured = max(per_element) * safety if per_element else 0.0
+    ok = (bool(per_element) and math.isfinite(measured)
+          and measured >= min_bytes)
+    # One-sided: only ever raise.
+    value = max(measured, previous) if ok else previous
     cal = Calibration(bytes_per_element=float(value), previous=float(previous),
-                      baseline_bytes=int(baseline), peak_bytes=int(peak),
-                      grid_elements=int(grid_elements),
+                      baseline_bytes=0, peak_bytes=int(max(per_element) * 1
+                                                       ) if per_element else 0,
+                      grid_elements=int(compiled_probes[0][0])
+                      if compiled_probes else 0,
                       n_tangents=int(n_tangents), safety=float(safety),
-                      applied=bool(apply and ok))
-    if apply and ok:
+                      applied=bool(apply and value != previous))
+    if apply and value != previous:
         set_bytes_per_element(value)
     if verbose:
-        print(f"  {cal.describe()}", flush=True)
+        raw = f"{max(per_element):.1f}" if per_element else "n/a"
+        print(f"  calibrated: measured {raw} B/element from "
+              f"{len(per_element)} probe(s) with {n_tangents} tangent(s); "
+              f"x{safety:g} safety -> {measured:.1f}", flush=True)
         if not ok:
-            print("    (measurement non-positive -- allocator noise; "
-                  "keeping the previous figure)", flush=True)
+            print(f"    rejected (below the {min_bytes:g} B/element floor or "
+                  f"unavailable); keeping {previous:.0f}", flush=True)
+        elif value == previous:
+            print(f"    keeping {previous:.0f} B/element: calibration only "
+                  f"raises, never lowers (memory_analysis covers one "
+                  f"executable, the planner predicts the whole process)",
+                  flush=True)
+        else:
+            print(f"    raised {previous:.0f} -> {value:.0f} B/element",
+                  flush=True)
     return cal
 
 
