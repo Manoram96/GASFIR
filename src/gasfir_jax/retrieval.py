@@ -1676,6 +1676,7 @@ METRIC_SPECS: Dict[str, Tuple[str, str]] = {
     "N": ("count", "d"),
     "chisqr": (r"chi2", None),
     "redchi": (r"reduced chi2", None),
+    "rms_rel_pct": ("RMS relative error (%)", ".1f"),
     "rmse": ("RMSE", ".3e"),
     "median_abs_rel": ("median |rel. error|", ".3f"),
     "p90_abs_rel": ("p90 |rel. error|", ".3f"),
@@ -1709,7 +1710,13 @@ def residual_metrics(r: np.ndarray, sigma: np.ndarray,
                rmse=float(np.sqrt(np.mean(abs_err ** 2))))
     if target is not None:
         rel = abs_err / np.asarray(target)
-        out.update(median_abs_rel=float(np.median(np.abs(rel))),
+        # The interpretable twin of reduced chi2.  When sigma is a fixed
+        # fraction of the target -- as it is here, 1% -- the residual *is* the
+        # relative error in units of that fraction, so this is exactly
+        # sqrt(redchi) in percent.  Computed from rel directly so it stays
+        # correct for any other sigma convention.
+        out.update(rms_rel_pct=float(100.0 * np.sqrt(np.mean(rel ** 2))),
+                   median_abs_rel=float(np.median(np.abs(rel))),
                    p90_abs_rel=float(np.percentile(np.abs(rel), 90)),
                    max_abs_rel=float(np.max(np.abs(rel))),
                    bias_rel=float(np.mean(rel)))
@@ -1920,7 +1927,8 @@ def format_cross_table(table: CrossTable, metric: str = "redchi",
 
 
 def format_validation_report(table: CrossTable,
-                             metrics: Sequence[str] = ("N", "redchi",
+                             metrics: Sequence[str] = ("N", "rms_rel_pct",
+                                                       "redchi",
                                                        "median_abs_rel",
                                                        "bias_rel"),
                              in_sample_redchi: Optional[float] = None,
@@ -1936,6 +1944,8 @@ def format_validation_report(table: CrossTable,
         "N": "how many held-out pulses fall in each cell",
         "redchi": (None if in_sample_redchi is None else
                    f"in-sample reduced chi2 was {in_sample_redchi:.4g}"),
+        "rms_rel_pct": ("sqrt(reduced chi2) when sigma is 1% of target: the "
+                        "same information, in units anyone can act on"),
         "bias_rel": ("a consistent sign within a cell is a systematic error, "
                      "not scatter"),
     }
@@ -2014,8 +2024,14 @@ def generate_validation_heatmap(table: CrossTable, path,
                 M[i, j] = v
     finite = M[np.isfinite(M)]
     if log_scale is None:
-        log_scale = (finite.size > 0 and np.all(finite > 0)
-                     and finite.max() / max(finite.min(), 1e-300) > 50.0)
+        # Against the *median*, not the minimum.  A max/min rule is defeated by
+        # exactly the case that needs log scaling: one extreme cell.  Measured
+        # here, held-out reduced chi2 ran 633 to 23,557 -- max/min = 37, under a
+        # 50x threshold, so it drew linearly and the seven informative cells
+        # were one indistinguishable shade against the single outlier.
+        log_scale = bool(finite.size > 1 and np.all(finite > 0)
+                         and finite.max() / max(float(np.median(finite)),
+                                                1e-300) > 5.0)
     norm = matplotlib.colors.LogNorm() if log_scale else None
 
     fig, ax = plt.subplots(figsize=(1.35 * len(table.cols) + 3.0,

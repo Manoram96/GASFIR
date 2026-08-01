@@ -579,7 +579,7 @@ def main() -> None:
     # would otherwise take the fitted parameters with it.  Every writer is
     # therefore isolated, and the failure is reported rather than raised.
     written, failed = 0, []
-    for m in ("N", "redchi", "median_abs_rel", "bias_rel"):
+    for m in ("N", "rms_rel_pct", "redchi", "median_abs_rel", "bias_rel"):
         for kind, write in (
             ("tex", lambda p, m=m: generate_validation_latex(
                 xtab, p, metric=m,
@@ -599,7 +599,7 @@ def main() -> None:
         print(f"    !! {f}")
 
     print("\n  marginal strata (other axes)")
-    hdr = (f"    {'stratum':<30s}{'N':>6s}{'redchi':>11s}{'rmse':>11s}"
+    hdr = (f"    {'stratum':<30s}{'N':>6s}{'RMS err %':>11s}{'redchi':>11s}"
            f"{'med|rel|':>10s}{'p90|rel|':>10s}{'bias_rel':>10s}")
     print(hdr)
     print("    " + "-" * (len(hdr) - 4))
@@ -612,8 +612,8 @@ def main() -> None:
         if m is None:
             continue
         vstrata[name] = m
-        print(f"    {name:<30s}{m['N']:>6d}{m['redchi']:>11.2f}"
-              f"{m['rmse']:>11.3e}{m['median_abs_rel']:>10.3f}"
+        print(f"    {name:<30s}{m['N']:>6d}{m['rms_rel_pct']:>11.1f}"
+              f"{m['redchi']:>11.2f}{m['median_abs_rel']:>10.3f}"
               f"{m['p90_abs_rel']:>10.3f}{m['bias_rel']:>+10.3f}")
 
     all_ = vstrata["ALL held out"]
