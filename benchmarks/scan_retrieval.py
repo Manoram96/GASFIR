@@ -163,6 +163,28 @@ def fit_bounds():
 
 KEYS = ("intens", "wavel", "cep", "FWHM_OC")
 
+#: Keep only pulses needing strictly more than this many photons to reach the
+#: threshold.  ``1.0`` drops single-photon ionization.
+#:
+#: GASFIR is a strong-field kernel: it describes an electron tunnelling through
+#: a field-suppressed barrier and recolliding.  Direct single-photon absorption
+#: is a different mechanism and the kernel has no claim on it.  The H table runs
+#: down to 50 nm, where ``omega = 0.91`` a.u. against ``Ip = 0.5`` -- one photon
+#: is more than enough -- so 46 held-out pulses were being scored against a
+#: model that was never meant to apply.  They are the entire ``gamma > 10``
+#: band, and they alone read 153% RMS error.
+#:
+#: Raise to 2.0 to also drop near-threshold pulses, where a single photon nearly
+#: suffices and the multiphoton expansion is still not the right picture.
+MIN_PHOTON_ORDER = 1.0
+
+
+def photon_order(table, Ip):
+    """``Ip / omega`` per row: photons needed to reach the ionization threshold."""
+    omega = np.asarray(AtomicUnits.wavelength_nm_to_omega_au(
+        table.wavel.to_numpy(dtype=float)))
+    return Ip / omega
+
 
 def load_all(spec):
     """Every usable row of the medium's table, deduplicated."""
@@ -174,7 +196,7 @@ def load_all(spec):
     return df.sort_values(list(KEYS)).reset_index(drop=True)
 
 
-def load_scan(spec):
+def load_scan(spec, min_photon_order: float = MIN_PHOTON_ORDER):
     """``(fit, validation)``.
 
     The fit set is one slice: the 20 nm wavelength grid at the nominal
@@ -186,6 +208,15 @@ def load_scan(spec):
     fitted on a single slice.
     """
     df = load_all(spec)
+    order = photon_order(df, spec["E_g"])
+    keep = order > min_photon_order
+    n_drop = int((~keep).sum())
+    if n_drop:
+        dropped = df[~keep]
+        print(f"  excluded {n_drop} pulses needing <= {min_photon_order:g} "
+              f"photon(s) ({dropped.wavel.min():.0f}-{dropped.wavel.max():.0f} "
+              f"nm): single-photon ionization is not what this kernel models")
+    df = df[keep].reset_index(drop=True)
     on_slice = (np.isclose(df.intens, spec["intensity"])
                 & (df.FWHM_OC == CYCLES)
                 & np.isclose(df.cep, CEP))
@@ -245,6 +276,7 @@ def strata(table, spec):
     it = table.intens.to_numpy(dtype=float)
     cep = table.cep.to_numpy(dtype=float)
     wl = table.wavel.to_numpy(dtype=float)
+    npho = photon_order(table, spec["E_g"])
     same_slice = (np.isclose(it, spec["intensity"]) & (oc == CYCLES)
                   & np.isclose(cep, 0.0))
     tun, mp = g < 1.0, g >= 1.0
@@ -268,6 +300,10 @@ def strata(table, spec):
         ("--- by CEP ---", None),
         ("CEP == 0", np.isclose(cep, 0.0)),
         ("CEP != 0", ~np.isclose(cep, 0.0)),
+        ("--- by photon order (Ip/omega) ---", None),
+        ("  1-2 photons", (npho >= 1.0) & (npho < 2.0)),
+        ("  2-4 photons", (npho >= 2.0) & (npho < 4.0)),
+        ("  > 4 photons", npho >= 4.0),
         ("--- by wavelength ---", None),
         ("< 400 nm", wl < 400.0),
         ("400-800 nm", (wl >= 400.0) & (wl < 800.0)),
@@ -385,6 +421,15 @@ def main() -> None:
     #: Cheap (two probe evaluations on the smallest bucket) and worth it on
     #: any machine whose memory model has not been checked -- i.e. a cluster.
     ap.add_argument("--calibrate", action="store_true")
+    #: Re-run validation against a stored fit, skipping the search entirely.
+    #: A re-fit costs hours; re-scoring a saved optimum against a changed
+    #: held-out set costs minutes, and the optimum does not depend on it.
+    ap.add_argument("--validate-only", dest="validate_only",
+                    action="store_true")
+    ap.add_argument("--min-photon-order", dest="min_photon_order", type=float,
+                    default=MIN_PHOTON_ORDER,
+                    help="drop pulses needing <= this many photons "
+                         "(1.0 drops single-photon ionization)")
     #: Re-evaluate chi2 at the optimum on finer T-grids.  With a1 free down to
     #: ~0 this is the check that the answer is not grid-limited; see the a1 note.
     ap.add_argument("--dT-check", dest="dT_check", action="store_true",
@@ -393,7 +438,7 @@ def main() -> None:
     args = ap.parse_args()
 
     spec = MEDIA[args.medium]
-    table, val_table = load_scan(spec)
+    table, val_table = load_scan(spec, args.min_photon_order)
     print(f"{args.medium} scan [{spec['csv']}]: {len(table)} pulses "
           f"{table.wavel.min():.0f}-{table.wavel.max():.0f} nm every "
           f"{STEP_NM:.0f} nm, I={spec['intensity']:.0e} W/cm2, "
@@ -483,7 +528,15 @@ def main() -> None:
     params = Parameters()
     for k, v in fixed.items():
         params.add(k, v, vary=False)
-    for k, v in to_fit(spec["start"]).items():
+    start_vals = to_fit(spec["start"])
+    if args.validate_only:
+        prior = HERE / f"results_scan_{args.medium}.json"
+        stored = json.loads(prior.read_text())
+        start_vals = dict(start_vals, **stored["best"])
+        args.phases = ""
+        print(f"  --validate-only: parameters from {prior.name} "
+              f"(chi2 {stored['chi2']:.6e}), search phases skipped")
+    for k, v in start_vals.items():
         lo, hi = FB[k]
         params.add(k, v, vary=True, min=lo, max=hi)
 
@@ -675,7 +728,8 @@ def main() -> None:
                validation=vstrata,
                validation_cross=xtab.to_dict(),
                timings=res.timings, method=res.method)
-    path = HERE / f"results_scan_{args.medium}.json"
+    suffix = "_validation" if args.validate_only else ""
+    path = HERE / f"results_scan_{args.medium}{suffix}.json"
     path.write_text(json.dumps(out, indent=2))
     print(f"\nwrote {path}")
 
