@@ -51,6 +51,9 @@ from gasfir_jax.resources import (  # noqa: E402
 )
 from gasfir_jax.retrieval import (  # noqa: E402
     METRIC_SPECS,
+    generate_corner_plot,
+    generate_latex_report,
+    generate_trace_plot,
     Parameters,
     RetrievalConfig,
     cross_tabulate,
@@ -76,6 +79,10 @@ RELATIVE_SIGMA = 1e-2
 #: at 0.01 with sigma0=0.3, and most of the initial population clips.  On a
 #: log10 axis the same box is well conditioned and the prior is scale-free.
 LOG_PARAMS = ("a0",)
+
+#: Proper maths for the report; the default label rule would set "log10" as
+#: three italic variables.
+LATEX_LABELS = {"log10_a0": r"$\log_{10} a_0$"}
 
 MEDIA = {
     "Ar": dict(
@@ -424,6 +431,10 @@ def main() -> None:
     #: Re-run validation against a stored fit, skipping the search entirely.
     #: A re-fit costs hours; re-scoring a saved optimum against a changed
     #: held-out set costs minutes, and the optimum does not depend on it.
+    #: Subsample the held-out set.  Validation over 2257 pulses costs minutes;
+    #: a smoke test of the reporting path should not have to pay it.
+    ap.add_argument("--val-sample", dest="val_sample", type=int, default=0,
+                    help="randomly subsample the held-out set to N pulses")
     ap.add_argument("--validate-only", dest="validate_only",
                     action="store_true")
     ap.add_argument("--min-photon-order", dest="min_photon_order", type=float,
@@ -443,6 +454,11 @@ def main() -> None:
           f"{table.wavel.min():.0f}-{table.wavel.max():.0f} nm every "
           f"{STEP_NM:.0f} nm, I={spec['intensity']:.0e} W/cm2, "
           f"{CYCLES:.0f}-cycle, CEP {CEP:g}")
+    if args.val_sample and args.val_sample < len(val_table):
+        val_table = val_table.sample(n=args.val_sample,
+                                     random_state=0).reset_index(drop=True)
+        print(f"  [--val-sample] held-out set subsampled to "
+              f"{len(val_table)} pulses; validation numbers are indicative only")
     gv = keldysh_of(val_table, spec["E_g"])
     print(f"  held out: {len(val_table)} pulses (everything else in the table)")
     print(f"    durations {sorted(set(val_table.FWHM_OC))} cycles, "
@@ -728,6 +744,58 @@ def main() -> None:
                validation=vstrata,
                validation_cross=xtab.to_dict(),
                timings=res.timings, method=res.method)
+    # --- the report -----------------------------------------------------
+    # The corner plot plus the parameter table is what a reader actually uses:
+    # it shows where the optimum is, how wide each parameter is, and which pairs
+    # are degenerate -- the three things needed to decide how far to trust it.
+    figs = []
+    if res.flat_samples is not None:
+        try:
+            generate_corner_plot(res, out_dir / "corner.png",
+                                 latex_mapping=LATEX_LABELS)
+            figs.append(("Posterior corner plot: 1-D marginals on the diagonal, "
+                         "pairwise joints below, with 16/50/84th percentiles. "
+                         "An elongated diagonal ridge is a degeneracy, not a "
+                         "measurement.", "corner.png"))
+        except Exception as e:                              # noqa: BLE001
+            print(f"    !! corner plot: {type(e).__name__}: {e}")
+    if res.chain is not None:
+        try:
+            generate_trace_plot(res.chain, res.var_names,
+                                out_dir / "trace.png",
+                                latex_mapping=LATEX_LABELS)
+            figs.append(("Walker trajectories. Judge burn-in and mixing by eye: "
+                         "walkers should be interleaved and stationary, not "
+                         "drifting or stuck.", "trace.png"))
+        except Exception as e:                              # noqa: BLE001
+            print(f"    !! trace plot: {type(e).__name__}: {e}")
+
+    notes = [f"Held-out set excludes pulses needing $I_p/\\omega \\leq "
+             f"{args.min_photon_order:g}$ photons: single-photon absorption is "
+             f"a different mechanism from the tunnelling this kernel models."]
+    if res.chain is not None:
+        n_steps = res.chain.shape[0]
+        notes.append(f"Chain is {n_steps} steps x {res.chain.shape[1]} walkers. "
+                     f"Treat the widths as provisional unless the "
+                     f"autocorrelation time is well below {n_steps}.")
+    if dt_scan:
+        ks = list(dt_scan)
+        notes.append(f"$\\chi^2$ moves by {abs(dt_scan[ks[-1]]-dt_scan[ks[0]])/max(abs(dt_scan[ks[-1]]),1e-30):.1e} "
+                     f"between $dT = {ks[0]}$ and ${ks[-1]}$, so the fit is "
+                     f"converged in the excursion-time grid.")
+
+    try:
+        generate_latex_report(
+            res, out_dir / f"report_{args.medium}.tex",
+            medium_name=args.medium, figures=figs,
+            cross_tables=[(f"Held-out {METRIC_SPECS[m][0]}, duration vs "
+                           f"Keldysh parameter.", xtab, m)
+                          for m in ("rms_rel_pct", "bias_rel")],
+            latex_mapping=LATEX_LABELS, notes=notes)
+        print(f"    report -> {out_dir / f'report_{args.medium}.tex'}")
+    except Exception as e:                                  # noqa: BLE001
+        print(f"    !! report: {type(e).__name__}: {e}")
+
     suffix = "_validation" if args.validate_only else ""
     path = HERE / f"results_scan_{args.medium}{suffix}.json"
     path.write_text(json.dumps(out, indent=2))

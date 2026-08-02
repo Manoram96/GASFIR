@@ -135,3 +135,134 @@ def test_autocorr_time_is_longer_for_a_correlated_chain(chain):
     assert np.all(tau_corr > tau_iid), (tau_corr, tau_iid)
     assert tau_corr.shape == (chain.shape[2],)
     assert np.all(np.isfinite(tau_corr)) and np.all(tau_corr > 0)
+
+
+# --- the combined report ---------------------------------------------------
+
+
+import shutil  # noqa: E402
+
+from gasfir_jax.retrieval import (  # noqa: E402
+    METRIC_SPECS,
+    _latex_escape,
+    _latex_num,
+    cross_tabulate,
+    generate_latex_report,
+)
+
+
+def _cross():
+    rng = np.random.default_rng(0)
+    n = 300
+    g = rng.uniform(0.5, 12, n)
+    oc = rng.choice([1.0, 2.0, 3.0], n)
+    return cross_tabulate(
+        rng.normal(0, 30, n), np.full(n, 1e-2), np.full(n, 2e-2),
+        [(f"{c:.0f}-cycle", oc == c) for c in (1.0, 2.0, 3.0)],
+        [("<1", g < 1), ("1-5", (g >= 1) & (g < 5)), (">5", g >= 5)],
+        row_label="duration", col_label="Keldysh gamma")
+
+
+@pytest.mark.parametrize("raw,want", [
+    ("RMS relative error (%)", r"RMS relative error (\%)"),
+    ("a_b", r"a\_b"),
+    ("x & y", r"x \& y"),
+    ("50$", r"50\$"),
+    ("#1", r"\#1"),
+    ("I >= 1e14", "I >= 1e14"),          # < and > need fontenc, not escaping
+])
+def test_latex_escape(raw, want):
+    assert _latex_escape(raw) == want
+
+
+def test_latex_escape_is_single_pass():
+    r"""Replacements must not re-escape each other.
+
+    Sequential replacement turns a lone backslash into ``\textbackslash\{\}``,
+    because the braces the backslash rule emits are then caught by the brace
+    rules.  That renders as "\{}" instead of "\".
+    """
+    assert _latex_escape("\\") == r"\textbackslash{}"
+    assert _latex_escape(r"a\b_c") == r"a\textbackslash{}b\_c"
+    assert _latex_escape("100%") == r"100\%"
+
+
+def test_latex_num_uses_scientific_notation():
+    assert _latex_num(1.0136e5) == r"1.0136\times 10^{5}"
+    assert _latex_num(203.4) == "203.4"
+
+
+def test_report_escapes_the_percent_in_a_metric_caption(tmp_path, result):
+    r"""Regression: '%' comments out the rest of the line, so an unescaped
+    caption swallowed the \label that followed it."""
+    p = tmp_path / "r.tex"
+    generate_latex_report(
+        result, p, medium_name="H", cross_tables=[
+            (f"Held-out {METRIC_SPECS['rms_rel_pct'][0]}.", _cross(),
+             "rms_rel_pct")])
+    text = p.read_text()
+    assert r"error (\%)" in text
+    # Regression the other way: escaped once, not twice.
+    assert r"\textbackslash" not in text
+    assert r"\label{tab:val-rms_rel_pct}" in text
+
+
+def test_report_has_fontenc_for_angle_brackets(tmp_path, result):
+    """Column labels are '<1' and '>5'; OT1 renders those as inverted marks."""
+    p = tmp_path / "r.tex"
+    generate_latex_report(result, p, cross_tables=[("c", _cross(), "redchi")])
+    assert "T1]{fontenc}" in p.read_text()
+
+
+def test_report_fragment_omits_the_preamble(tmp_path, result):
+    p = tmp_path / "r.tex"
+    generate_latex_report(result, p, standalone=False)
+    text = p.read_text()
+    assert r"\documentclass" not in text and r"\end{document}" not in text
+    assert r"\section{Fit}" in text
+
+
+def test_report_flags_a_degenerate_pair(tmp_path):
+    """The reader needs telling that a narrow error bar can be a valley."""
+    rng = np.random.default_rng(1)
+    a = rng.normal(size=400)
+    flat = np.stack([a, a + 0.02 * rng.normal(size=400)], axis=1)
+    p_ = Parameters()
+    for i in range(2):
+        p_.add(f"p{i}", float(flat[:, i].mean()), vary=True, min=-9, max=9)
+    p_.set_stderr(flat.std(0))
+    res = RetrievalResult(params=p_, var_names=["p0", "p1"], chisqr=1.0,
+                          redchi=1.0, ndata=9, nvarys=2, flat_samples=flat,
+                          covar=np.cov(flat.T))
+    res.snap = clean_report(res.params)
+    out = tmp_path / "r.tex"
+    generate_latex_report(res, out)
+    assert "not separately identifiable" in out.read_text()
+
+
+def test_report_leaves_no_temporary_files(tmp_path, result):
+    generate_latex_report(result, tmp_path / "r.tex",
+                          cross_tables=[("c", _cross(), "redchi")])
+    assert not list(tmp_path.glob("*.tmp"))
+
+
+@pytest.mark.skipif(shutil.which("pdflatex") is None, reason="needs pdflatex")
+@pytest.mark.skipif(plotting_missing, reason="needs matplotlib")
+def test_report_actually_compiles(tmp_path, result, chain):
+    """The only test that proves the LaTeX is valid rather than plausible."""
+    import subprocess
+
+    generate_corner_plot(result, tmp_path / "corner.png")
+    generate_trace_plot(chain, NAMES, tmp_path / "trace.png")
+    tex = tmp_path / "report.tex"
+    generate_latex_report(
+        result, tex, medium_name="H",
+        figures=[("Corner.", "corner.png"), ("Traces.", "trace.png")],
+        cross_tables=[(f"Held-out {METRIC_SPECS[m][0]}.", _cross(), m)
+                      for m in ("rms_rel_pct", "bias_rel")],
+        notes=[r"Chain is short; widths are provisional."])
+    r = subprocess.run(["pdflatex", "-interaction=nonstopmode",
+                        "-halt-on-error", tex.name],
+                       cwd=tmp_path, capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout[-2500:]
+    assert (tmp_path / "report.pdf").stat().st_size > 0

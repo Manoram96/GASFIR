@@ -47,6 +47,7 @@ and never differentiated.
 
 from __future__ import annotations
 
+import re
 import time
 from dataclasses import dataclass, field, replace
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
@@ -81,6 +82,7 @@ __all__ = [
     "load_result",
     "post_process_mcmc",
     "generate_latex_summary",
+    "generate_latex_report",
     "generate_corner_plot",
     "generate_trace_plot",
     "residual_metrics",
@@ -318,6 +320,8 @@ class RetrievalResult:
     covar: Optional[np.ndarray] = None
     flat_samples: Optional[np.ndarray] = None
     lnprob: Optional[np.ndarray] = None
+    #: ``(n_steps, n_walkers, n_dim)`` -- what generate_trace_plot needs.
+    chain: Optional[np.ndarray] = None
     acceptance_fraction: Optional[float] = None
     val_stats: Dict = field(default_factory=dict)
     global_result: object = field(default=None, repr=False)
@@ -950,6 +954,10 @@ def run_mcmc(residual_fn: Callable, params: Parameters,
                 acceptance_fraction=n_acc / (n_steps * n_walk),
                 seconds=time.perf_counter() - t0,
                 flat_samples=flat, lnprob=flat_lnp,
+                # Unflattened, for the trace plot: a trace of flattened samples
+                # has no per-walker trajectory and is meaningless.  154 KB for
+                # 120 x 32 x 5, so there is no reason not to carry it.
+                chain=chain, chain_lnprob=lnp,
                 covar=np.cov(flat, rowvar=False))
     return out, info
 
@@ -1141,6 +1149,7 @@ def retrieve(residual_fn: Callable, params: Parameters,
         covar=cov,
         flat_samples=None if m_info is None else m_info["flat_samples"],
         lnprob=None if m_info is None else m_info["lnprob"],
+        chain=None if m_info is None else m_info.get("chain"),
         acceptance_fraction=(None if m_info is None
                              else m_info["acceptance_fraction"]),
         global_result=g_info,
@@ -1596,6 +1605,37 @@ def post_process_mcmc(result: "RetrievalResult",
 # ---------------------------------------------------------------------------
 
 
+#: LaTeX specials that silently corrupt a document rather than erroring.  ``%``
+#: is the worst: it comments out the rest of the line, so a caption containing
+#: it swallows the ``\label`` that follows.  METRIC_SPECS carries a literal
+#: "RMS relative error (%)", which is exactly how that happened.
+_LATEX_SPECIALS = {"\\": r"\textbackslash{}", "&": r"\&", "%": r"\%",
+                   "$": r"\$", "#": r"\#", "_": r"\_", "{": r"\{",
+                   "}": r"\}", "~": r"\textasciitilde{}",
+                   "^": r"\textasciicircum{}"}
+
+
+#: One pass, so replacements cannot re-escape each other.  Replacing
+#: sequentially is wrong: the backslash rule emits ``\textbackslash{}``, whose
+#: braces the later ``{``/``}`` rules then escape, turning a lone backslash into
+#: ``\textbackslash\{\}`` -- which renders as "\{}" rather than "\".
+_LATEX_RE = re.compile("|".join(re.escape(k) for k in _LATEX_SPECIALS))
+
+
+def _latex_escape(text) -> str:
+    """Escape text destined for LaTeX prose, captions or table cells."""
+    return _LATEX_RE.sub(lambda m: _LATEX_SPECIALS[m.group()], str(text))
+
+
+def _latex_num(v, fmt: str = ".5g") -> str:
+    """Format a number for maths mode, turning 1.0136e+05 into 1.0136x10^{5}."""
+    txt = format(float(v), fmt)
+    if "e" not in txt and "E" not in txt:
+        return txt
+    mant, _, exp = txt.lower().partition("e")
+    return rf"{mant}\times 10^{{{int(exp)}}}"
+
+
 def _latex_label(name: str, mapping: Optional[Dict[str, str]] = None) -> str:
     """LaTeX label for a parameter, escaping the underscore if unmapped."""
     if mapping and name in mapping:
@@ -1975,10 +2015,11 @@ def generate_validation_latex(table: CrossTable, path,
     fmt = default_fmt if fmt is None else fmt
     ncol = len(table.cols) + 2
     lines = [r"\begin{table}[htbp]", r"  \centering",
-             rf"  \caption{{{caption or nice}}}", rf"  \label{{{label}}}",
+             rf"  \caption{{{_latex_escape(caption) if caption else _latex_escape(nice)}}}",
+             rf"  \label{{{label}}}",
              r"  \begin{tabular}{l" + "r" * (ncol - 2) + "|r}", r"    \hline",
-             ("    " + table.row_label.replace("_", r"\_") + " & "
-              + " & ".join(str(c).replace("_", r"\_") for c in table.cols)
+             ("    " + _latex_escape(table.row_label) + " & "
+              + " & ".join(_latex_escape(c) for c in table.cols)
               + r" & all \\"),
              r"    \hline"]
     for rn in table.rows:
@@ -1987,7 +2028,7 @@ def generate_validation_latex(table: CrossTable, path,
         m = table.row_margin.get(rn)
         vals.append(_fmt_metric(None if m is None else m.get(metric), fmt,
                                 empty="--"))
-        lines.append(f"    {str(rn).replace('_', chr(92)+'_')} & "
+        lines.append(f"    {_latex_escape(rn)} & "
                      + " & ".join(vals) + r" \\")
     lines.append(r"    \hline")
     vals = [_fmt_metric((table.col_margin.get(cn) or {}).get(metric), fmt,
@@ -2058,6 +2099,142 @@ def generate_validation_heatmap(table: CrossTable, path,
     fig.tight_layout()
     fig.savefig(str(path), bbox_inches="tight", dpi=150)
     plt.close(fig)
+
+
+def generate_latex_report(result: "RetrievalResult", path,
+                          medium_name: str = "",
+                          figures: Optional[Sequence[Tuple[str, str]]] = None,
+                          cross_tables: Optional[Sequence[Tuple[str, "CrossTable", str]]] = None,
+                          latex_mapping: Optional[Dict[str, str]] = None,
+                          stored: Optional[Dict[str, float]] = None,
+                          notes: Optional[Sequence[str]] = None,
+                          standalone: bool = True) -> None:
+    r"""One compilable document: the fit, the posterior, and whether to trust it.
+
+    The corner plot alone answers most of what a reader wants -- where the
+    optimum is, how wide each parameter is, and which pairs are degenerate --
+    but only alongside the numbers and the held-out performance.  This puts the
+    three together, which is the form the legacy pipeline delivered and the form
+    a reader can actually act on.
+
+    Args:
+        result: A completed :class:`RetrievalResult`.
+        path: Output ``.tex``.
+        figures: ``[(caption, filename), ...]`` included in order.  Filenames
+            are written as given, so keep them relative to the ``.tex``.
+        cross_tables: ``[(caption, table, metric), ...]`` for the validation
+            section.
+        stored: Previously published values, for a comparison column.
+        notes: Free-text caveats appended verbatim -- the place to record that a
+            chain is short or a stratum is out of domain.
+        standalone: Emit a full document; ``False`` gives a fragment to
+            ``\input`` into a larger one.
+    """
+    from pathlib import Path
+
+    L: List[str] = []
+    if standalone:
+        L += [r"\documentclass[11pt,a4paper]{article}",
+              r"\usepackage[margin=2.2cm]{geometry}",
+              r"\usepackage[T1]{fontenc}",   # else < and > become inverted marks
+              r"\usepackage{graphicx,booktabs,amsmath}",
+              r"\graphicspath{{./}}",
+              rf"\title{{GASFIR retrieval{': ' + medium_name if medium_name else ''}}}",
+              r"\date{}", r"\begin{document}", r"\maketitle"]
+
+    # --- the fit ---------------------------------------------------------
+    rms = np.sqrt(result.redchi) if result.redchi > 0 else float("nan")
+    L += [r"\section{Fit}", "",
+          rf"{result.ndata} points, {result.nvarys} free parameters, "
+          rf"phases \texttt{{{result.method.replace('_', '-')}}}. "
+          rf"$\chi^2 = {_latex_num(result.chisqr)}$, "
+          rf"$\chi^2_\nu = {_latex_num(result.redchi)}$",
+          rf"(RMS relative error {rms:.1f}\% when $\sigma$ is 1\% of target).",
+          ""]
+    if result.timings:
+        secs = ", ".join(f"{k} {v:.0f}\\,s" for k, v in result.timings.items())
+        L += [rf"Wall time: {secs}.", ""]
+
+    L += [r"\begin{tabular}{lrrr" + ("r" if stored else "") + "}", r"\toprule",
+          (r"Parameter & Value & $\sigma$ & Tidy"
+           + (r" & Stored" if stored else "") + r" \\"), r"\midrule"]
+    for k in result.var_names:
+        p_ = result.params[k]
+        e = "--" if p_.stderr is None else f"{p_.stderr:.3g}"
+        clean = result.snap.get(k, {}).get("clean", p_.value)
+        row = (f"{_latex_label(k, latex_mapping)} & {p_.value:.5g} & {e} "
+               f"& {clean:.5g}")
+        if stored:
+            sv = stored.get(k)
+            row += f" & {'--' if sv is None else f'{sv:.5g}'}"
+        L.append(row + r" \\")
+    L += [r"\bottomrule", r"\end{tabular}", ""]
+
+    # --- correlations: the reason to distrust a narrow error bar ---------
+    if result.covar is not None and len(result.var_names) > 1:
+        sd = np.sqrt(np.diag(result.covar))
+        C = result.covar / np.outer(sd, sd)
+        names = list(result.var_names)
+        L += [r"\subsection{Parameter correlations}", "",
+              r"\begin{tabular}{l" + "r" * len(names) + "}", r"\toprule",
+              " & " + " & ".join(_latex_label(n, latex_mapping)
+                                 for n in names) + r" \\", r"\midrule"]
+        for i, n in enumerate(names):
+            L.append(_latex_label(n, latex_mapping) + " & "
+                     + " & ".join(f"{C[i, j]:.3f}"
+                                  for j in range(len(names))) + r" \\")
+        L += [r"\bottomrule", r"\end{tabular}", ""]
+        iu = np.triu_indices(len(names), 1)
+        if iu[0].size:
+            w = int(np.argmax(np.abs(C[iu])))
+            a, b = names[iu[0][w]], names[iu[1][w]]
+            v = C[iu][w]
+            L += [rf"Strongest pair: {_latex_label(a, latex_mapping)}--"
+                  rf"{_latex_label(b, latex_mapping)} at ${v:+.3f}$."
+                  + (r"  A magnitude above 0.95 means the two are not "
+                     r"separately identifiable from this data: the quoted "
+                     r"uncertainties describe a valley, not a point."
+                     if abs(v) > 0.95 else ""), ""]
+
+    # --- posterior figures ------------------------------------------------
+    if figures:
+        L += [r"\section{Posterior}", ""]
+        for caption, fname in figures:
+            caption = _latex_escape(caption)
+            L += [r"\begin{figure}[htbp]", r"  \centering",
+                  rf"  \includegraphics[width=\linewidth]{{{fname}}}",
+                  rf"  \caption{{{caption}}}", r"\end{figure}", ""]
+        if result.acceptance_fraction is not None:
+            L += [rf"Acceptance fraction "
+                  rf"{result.acceptance_fraction:.3f}.", ""]
+
+    # --- held-out performance --------------------------------------------
+    if cross_tables:
+        L += [r"\section{Held-out validation}", ""]
+        for caption, table, metric in cross_tables:
+            tmp = Path(path).with_suffix(f".{metric}.tmp")
+            # Not escaped here: generate_validation_latex owns that, and
+            # escaping twice turns the "\" of "\%" into "\textbackslash{}".
+            generate_validation_latex(table, tmp, metric=metric,
+                                      caption=caption,
+                                      label=f"tab:val-{metric}")
+            L += [tmp.read_text(), ""]
+            tmp.unlink(missing_ok=True)
+    for name, st in (result.val_stats or {}).items():
+        if not isinstance(st, dict) or "redchi" not in st:
+            continue
+        L += [rf"\texttt{{{_latex_escape(str(name))}}}: $N = {st.get('N')}$, "
+              rf"$\chi^2_\nu = {st['redchi']:.4g}$, RMS relative error "
+              rf"{np.sqrt(st['redchi']):.1f}\%.", ""]
+
+    if notes:
+        L += [r"\section{Caveats}", r"\begin{itemize}"]
+        L += [rf"  \item {n}" for n in notes]   # notes are author-written LaTeX
+        L += [r"\end{itemize}", ""]
+
+    if standalone:
+        L.append(r"\end{document}")
+    Path(path).write_text("\n".join(L))
 
 
 def generate_corner_plot(result: "RetrievalResult", path,
