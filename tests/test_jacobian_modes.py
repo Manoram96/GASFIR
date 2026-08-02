@@ -155,3 +155,55 @@ def test_auto_without_grid_size_takes_the_safe_path():
         RetrievalConfig(lm_jacobian_mode="auto", max_grid_elements=None,
                         verbose=False))
     assert mode == "columnwise"
+
+
+# --- finite differences into non-finite regions -----------------------------
+#
+# Widening a box so a search can explore also lets it probe where the kernel
+# overflows.  A Jacobian column must not be abandoned because one side of the
+# difference landed there.
+
+
+def _cliff_problem(bad_above=2.5):
+    """Analytic, but returns NaN once p0 exceeds `bad_above`."""
+    rng = np.random.default_rng(0)
+    C = rng.normal(size=(6, 2))
+
+    def residual(values):
+        x = jnp.array([values["p0"], values["p1"]])
+        out = jnp.asarray(C) @ x
+        return jnp.where(x[0] > bad_above, jnp.nan, out)
+
+    def exact(x):
+        return C.copy()
+
+    p = Parameters()
+    p.add("p0", float(bad_above), vary=True, min=-10.0, max=10.0)
+    p.add("p1", 1.0, vary=True, min=-10.0, max=10.0)
+    return residual, exact, p
+
+
+def test_fd_falls_back_to_the_other_side_at_a_cliff():
+    """Forward step lands in NaN; the backward step must be used instead."""
+    residual, exact, params = _cliff_problem()
+    jac, _, _ = make_jacobian(
+        residual, params, RetrievalConfig(lm_jacobian_mode="fd", verbose=False))
+    J = jac(params.to_vector())
+    assert np.all(np.isfinite(J)), J
+    assert np.allclose(J, exact(params.to_vector()), rtol=1e-4, atol=1e-4)
+
+
+def test_fd_zeroes_a_column_that_is_non_finite_on_both_sides():
+    """Better a zero column than a NaN that poisons the whole linear system."""
+    def residual(values):
+        x = jnp.array([values["p0"], values["p1"]])
+        return jnp.where(jnp.abs(x[0]) > 1e-12, jnp.nan, x)
+
+    p = Parameters()
+    p.add("p0", 0.0, vary=True, min=-1.0, max=1.0)
+    p.add("p1", 0.0, vary=True, min=-1.0, max=1.0)
+    jac, _, _ = make_jacobian(
+        residual, p, RetrievalConfig(lm_jacobian_mode="fd", verbose=False))
+    J = jac(p.to_vector())
+    assert np.all(np.isfinite(J))
+    assert np.allclose(J[:, 0], 0.0)

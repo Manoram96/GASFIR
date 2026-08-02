@@ -107,7 +107,7 @@ MEDIA = {
 
 #: Boxes are as free as the kernel is finite, which was mapped rather than
 #: guessed (``probe_box_H`` / ``probe_a2a3_H``, results in the docstring below).
-BOUNDS = {"a0": (1.0e-6, 1.0e4), "a1": (1.0e-6, 20.0),
+BOUNDS = {"a0": (1.0e-6, 1.0e4), "a1": (1.0e-6, 100.0),
           "a2": (-5.0, 20.0), "a3": (-5.0, 20.0), "a4": (-1.5, 5.0)}
 #: Always fixed; media may fix more (see ``fixed`` in :data:`MEDIA`).
 COMMON_FIXED = {"a5": 1.0, "a6": 1.0}
@@ -147,9 +147,17 @@ COMMON_FIXED = {"a5": 1.0, "a6": 1.0}
 #          Below -1.5 is finite but chi2 climbs steeply (4.4e6 at -1.5 against
 #          3.4e4 at 0), so the cap costs the fit nothing it wanted.
 #
-# a1's *upper* bound stays at 20 rather than widening: the a1*a3 product is what
-# overflows, so raising a1 would force the a3 floor up.  The fitted a1 (~10) is
-# not near 20, so this is not binding.
+# a1's upper bound was 20 and is now 100.  Measured at the H optimum, chi2 has a
+# genuine interior minimum at a1 = 19.06 and rises on both sides (1.26x at 18,
+# 1.16x at 20, 2.44x at 22, 25x at 100), so the fit does not want to go past the
+# old bound and widening does not move it.  What widening fixes is the
+# *posterior*: 19.06 +/- 1.17 put the wall 0.8 sigma above the median, truncating
+# the right tail and understating the width.  The likelihood falls off steeply by
+# itself, so the bound was contributing nothing but that artefact.
+#
+# It does open more of the a1*a3 overflow region.  That is handled where it
+# belongs -- in the optimisers, which reject non-finite evaluations -- rather
+# than by a box drawn to avoid it.
 
 
 def to_fit(values):
@@ -420,6 +428,11 @@ def main() -> None:
     ap.add_argument("--val-buckets", dest="val_buckets", type=int, default=32)
     ap.add_argument("--chunk", default="auto")
     ap.add_argument("--cma-evals", type=int, default=600)
+    #: 0 disables the plateau stop, letting CMA-ES spend its whole budget.
+    ap.add_argument("--cma-plateau", type=float, default=None,
+                    help="plateau threshold; 0 disables the early stop")
+    ap.add_argument("--cma-plateau-window", type=int, default=None,
+                    help="plateau window in generations (default max(20, budget/100))")
     ap.add_argument("--phases", default="global,local,mcmc")
     ap.add_argument("--mcmc-steps", type=int, default=400)
     ap.add_argument("--mcmc-walkers", type=int, default=None)
@@ -563,6 +576,10 @@ def main() -> None:
     cfg = RetrievalConfig(medium_name=args.medium,
                           output_dir=str(out_dir),
                           cma_maxfevals=args.cma_evals, cma_seed=42,
+                          **({} if args.cma_plateau is None
+                             else {"cma_plateau_thr": args.cma_plateau}),
+                          **({} if args.cma_plateau_window is None
+                             else {"cma_plateau_window": args.cma_plateau_window}),
                           mcmc_nsteps=args.mcmc_steps,
                           mcmc_nwalkers=args.mcmc_walkers,
                           max_grid_elements=max(

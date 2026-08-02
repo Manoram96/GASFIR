@@ -194,3 +194,44 @@ def test_posterior_is_recovered():
     # Width within a factor of two of the true sigma.
     assert np.all(err > 0.4 * s) and np.all(err < 2.5 * s)
     assert 0.05 < info["acceptance_fraction"] < 0.95
+
+
+# --- unbounded sampling ----------------------------------------------------
+
+
+def test_unbounded_sampling_leaves_the_box():
+    """A bound is a prior to a sampler.  Where the likelihood already falls off,
+    the box only truncates the marginal and understates sigma."""
+    residual, params, mu, s = _gaussian_problem()
+    # Box the first parameter well below its true value, then unbox it.
+    params["p0"].min, params["p0"].max = -5.0, 0.1     # true mu[0] = 0.5
+    boxed, _ = run_mcmc(residual, params,
+                        _cfg(mcmc_nsteps=300, mcmc_nwalkers=16, verbose=False))
+    free_, _ = run_mcmc(residual, params,
+                        _cfg(mcmc_nsteps=300, mcmc_nwalkers=16, verbose=False,
+                             mcmc_unbounded=True))
+    # Boxed: pinned under the wall.  Unbounded: recovers the true value.
+    assert boxed["p0"].value <= 0.1
+    assert abs(free_["p0"].value - mu[0]) < 0.15
+    assert free_["p0"].value > 0.1
+
+
+def test_unbounded_still_rejects_non_finite():
+    """Removing the box must not admit regions that cannot be evaluated."""
+    def residual(values):
+        x = jnp.array([values["p0"]])
+        return jnp.where(x[0] > 1.0, jnp.nan, (x - 0.0) / 0.2)
+
+    p = Parameters()
+    p.add("p0", 0.0, vary=True, min=-5.0, max=5.0)
+    out, info = run_mcmc(residual, p,
+                         _cfg(mcmc_nsteps=200, mcmc_nwalkers=8, verbose=False,
+                              mcmc_unbounded=True))
+    assert np.all(np.isfinite(np.asarray(info["flat_samples"])))
+    assert np.max(np.asarray(info["flat_samples"])) <= 1.0 + 1e-9
+
+
+def test_header_states_whether_it_is_boxed(capsys):
+    residual, params, _, _ = _gaussian_problem()
+    run_mcmc(residual, params, _cfg(mcmc_unbounded=True))
+    assert "unbounded (likelihood only)" in capsys.readouterr().out

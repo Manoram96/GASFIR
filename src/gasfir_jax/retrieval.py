@@ -188,6 +188,21 @@ class RetrievalConfig:
     cma_sigma0: float = 0.3
     cma_maxfevals: int = 3000
     cma_seed: int = 42
+    #: Stop when the best chi2 improves by less than this fraction over
+    #: :attr:`cma_plateau_window` generations.  ``<= 0`` disables the rule and
+    #: lets the search spend its whole budget.
+    #:
+    #: Inherited from legacy unchanged, and worth questioning: with popsize 8 in
+    #: 5 dimensions the default window is 20 generations, which is about where
+    #: covariance adaptation has *begun*.  Progress is legitimately slow until
+    #: the covariance has learned the valley, and that is exactly the signature
+    #: this rule reads as convergence.
+    cma_plateau_thr: float = PLATEAU_THR
+    #: Plateau window in generations.  ``None`` uses legacy's
+    #: ``max(20, budget // 100)``.
+    cma_plateau_window: Optional[int] = None
+    #: Progress line every N generations.  ``None`` uses ``max(1, budget//50)``.
+    cma_progress_every: Optional[int] = None
     #: Optional evosax strategy *class*.  When given, phase 1 uses it and
     #: evaluates the whole population under one ``vmap``.  Left ``None`` the
     #: built-in driver runs, which is verified bit-identical to legacy CMA-ES
@@ -267,6 +282,14 @@ class RetrievalConfig:
     mcmc_burn_fraction: float = 0.3
     mcmc_thin: int = 10
     mcmc_seed: int = 0
+    #: Sample without the parameter box.  A bound is a *prior* to a sampler,
+    #: not a search constraint: a hard edge asserts the value is impossible
+    #: there, truncates the marginal and understates sigma.  Measured here,
+    #: a1 = 19.06 +/- 1.17 sat 0.8 sigma below a wall at 20.  Where the
+    #: likelihood already falls off -- it does for a1, 2.4x worse by 22 -- the
+    #: box contributes nothing but that artefact.  Non-finite evaluations are
+    #: still rejected, so genuinely unevaluable regions remain excluded.
+    mcmc_unbounded: bool = False
     #: Stretch-move scale ``a``; 2.0 is the Goodman & Weare / emcee default.
     mcmc_stretch_a: float = 2.0
     #: Emit a progress line every this many steps.  Sampling is the longest
@@ -446,18 +469,53 @@ def run_global_search(residual_fn: Callable, params: Parameters,
     # diverges from legacy's and the evaluation count stops matching what the
     # objective actually saw.  Measured: same seed and budget gave chi2 2.15e4
     # here against legacy's 9.57e3 until this was made a plain loop.
-    plateau_win = max(20, budget // 100)
+    plateau_win = int(config.cma_plateau_window or max(20, budget // 100))
+    every = int(config.cma_progress_every or max(1, budget // 50))
+    n_data = int(np.asarray(f(params.to_vector())).size)
     history: List[float] = []
+    stop_reason = "budget"
+    last_shown = [np.inf]
+    if config.verbose:
+        print(f"    [cma] popsize {opts['popsize']}, sigma0 "
+              f"{config.cma_sigma0:g}, budget {budget} evals; plateau "
+              + (f"< {config.cma_plateau_thr*100:.1f}% over {plateau_win} gens"
+                 if config.cma_plateau_thr > 0 else "DISABLED"), flush=True)
+        print(f"    [cma] {'gen':>4s} {'evals':>6s} {'budget':>7s} "
+              f"{'chi2':>12s} {'red-chi2':>11s}  note", flush=True)
     while not es.stop():
         X = es.ask()
         fit = [obj(x) for x in X]
         es.tell(X, fit)
-        history.append(float(es.result.fbest))
-        if len(history) >= plateau_win:
+        fbest = float(es.result.fbest)   # NB: `best` is obj()'s closure cell
+        history.append(fbest)
+        gen, ev = int(es.result.iterations), int(es.result.evaluations)
+        if config.verbose:
+            improved = fbest < last_shown[0] * 0.99
+            if gen == 1 or gen % every == 0 or improved:
+                note = (f"down {100*(1-fbest/last_shown[0]):.1f}%"
+                        if improved and np.isfinite(last_shown[0]) else "")
+                print(f"    [cma] {gen:>4d} {ev:>6d} {100*ev/budget:>6.1f}% "
+                      f"{fbest:>12.5e} {fbest/max(n_data,1):>11.4g}  {note}",
+                      flush=True)
+                if improved:
+                    last_shown[0] = fbest
+        if config.cma_plateau_thr > 0 and len(history) >= plateau_win:
             oldest = history[-plateau_win]
-            if (oldest - history[-1]) / max(abs(oldest), 1e-12) < PLATEAU_THR:
+            rel = (oldest - history[-1]) / max(abs(oldest), 1e-12)
+            if rel < config.cma_plateau_thr:
+                stop_reason = "plateau"
+                if config.verbose:
+                    print(f"    [cma] plateau: best improved {rel*100:.2f}% "
+                          f"over {plateau_win} generations "
+                          f"(threshold {config.cma_plateau_thr*100:.1f}%); "
+                          f"stopping at {ev}/{budget} evals "
+                          f"({100*ev/budget:.0f}% of budget)", flush=True)
                 break
     elapsed = time.perf_counter() - t0
+    if config.verbose:
+        print(f"    [cma] finished: {int(es.result.evaluations)} evals, "
+              f"best chi2 {float(es.result.fbest):.6e}, "
+              f"stop '{stop_reason}', {elapsed:.0f}s", flush=True)
 
     out = params.updated(to_x(es.result.xbest))
     if n_bad[0]:
@@ -465,6 +523,9 @@ def run_global_search(residual_fn: Callable, params: Parameters,
               f"({100*n_bad[0]/max(n_eval[0],1):.1f}%)", flush=True)
     info = dict(method="cma", n_eval=n_eval[0], chi2=float(es.result.fbest),
                 n_nonfinite=n_bad[0], seconds=elapsed,
+                stop_reason=stop_reason, n_generations=len(history),
+                plateau_window=plateau_win,
+                fbest_history=list(history),
                 trace=[(n, t - t0, c) for n, t, c in trace])
     return out, info
 
@@ -563,16 +624,37 @@ def make_jacobian(residual_fn: Callable, params: Parameters,
                     else np.asarray(r0))
             cols = []
             for j in range(n_free):
-                h = rel_step * max(1.0, abs(x[j]))
+                h0 = rel_step * max(1.0, abs(x[j]))
                 # Step inward if forward would leave the box, so a difference
                 # never straddles a bound and picks up the projection.
-                if x[j] + h > hi[j]:
-                    h = -h
-                xp = x.copy()
-                xp[j] = x[j] + h
-                # Recover the exact step actually taken, after rounding.
-                dh = xp[j] - x[j]
-                cols.append((np.asarray(res(jnp.asarray(xp))) - base) / dh)
+                if x[j] + h0 > hi[j]:
+                    h0 = -h0
+                col = None
+                # Try the chosen direction, then the other one.  Widening a box
+                # to let a search explore also lets it probe into regions where
+                # the kernel overflows; a Jacobian column must not be abandoned
+                # because one side of it happened to land there.
+                for h in (h0, -h0):
+                    if not (lo[j] <= x[j] + h <= hi[j]):
+                        continue
+                    xp = x.copy()
+                    xp[j] = x[j] + h
+                    dh = xp[j] - x[j]          # the step actually taken
+                    if dh == 0.0:
+                        continue
+                    trial = np.asarray(res(jnp.asarray(xp)))
+                    if np.all(np.isfinite(trial)):
+                        col = (trial - base) / dh
+                        break
+                if col is None:
+                    # Both sides non-finite: report zero sensitivity rather than
+                    # a NaN that would poison the whole linear system.
+                    col = np.zeros_like(base)
+                    if config.verbose:
+                        print(f"    [LM] non-finite on both sides of "
+                              f"{params.free_names[j]}; column set to zero",
+                              flush=True)
+                cols.append(col)
             return np.stack(cols, axis=1)
     elif mode == "columnwise":
         # n sequential JVPs.  Same total arithmetic as jacfwd -- forward mode
@@ -852,7 +934,11 @@ def run_mcmc(residual_fn: Callable, params: Parameters,
 
     def log_prob_one(x):
         r = f(x)
-        return -0.5 * inv_var * jnp.sum(r ** 2)
+        lp_ = -0.5 * inv_var * jnp.sum(r ** 2)
+        # A wider box lets walkers probe where the kernel overflows.  Mapping
+        # non-finite to -inf rejects those moves cleanly; leaving NaN would rely
+        # on every downstream comparison being False by accident.
+        return jnp.where(jnp.isfinite(lp_), lp_, -jnp.inf)
 
     n_walk = config.mcmc_nwalkers or max(32, 4 * d)
     if n_walk % 2:
@@ -875,7 +961,11 @@ def run_mcmc(residual_fn: Callable, params: Parameters,
 
     # --- initial ball: Laplace covariance if we have it -----------------
     rng = np.random.default_rng(config.mcmc_seed)
-    x0 = params.to_vector()
+    # Centre the ball inside the box even if the start point is outside it.
+    # Otherwise every walker clips to the same wall, the ensemble has zero
+    # spread in that coordinate, and a stretch move -- which proposes along
+    # differences between walkers -- can never move it again.
+    x0 = np.clip(params.to_vector(), lo, hi)
     if cov is not None and np.all(np.isfinite(cov)):
         try:
             start = rng.multivariate_normal(x0, cov, size=n_walk)
@@ -885,12 +975,17 @@ def run_mcmc(residual_fn: Callable, params: Parameters,
         scale = config.mcmc_init_scatter * np.where(
             np.isfinite(hi - lo), hi - lo, 1.0)
         start = x0 + rng.normal(size=(n_walk, d)) * scale
-    start = np.clip(start, lo, hi)
+    if not config.mcmc_unbounded:
+        start = np.clip(start, lo, hi)
 
     x = jnp.asarray(start)
     lp = log_prob_batch(x)
     key = jax.random.PRNGKey(config.mcmc_seed)
-    lo_j, hi_j = jnp.asarray(lo), jnp.asarray(hi)
+    if config.mcmc_unbounded:
+        lo_j = jnp.full_like(jnp.asarray(lo), -jnp.inf)
+        hi_j = jnp.full_like(jnp.asarray(hi), jnp.inf)
+    else:
+        lo_j, hi_j = jnp.asarray(lo), jnp.asarray(hi)
 
     chain = np.empty((n_steps, n_walk, d))
     lnp = np.empty((n_steps, n_walk))
@@ -909,9 +1004,10 @@ def run_mcmc(residual_fn: Callable, params: Parameters,
                              n_walk, d,
                              flush_every=max(1, config.mcmc_flush_every))
     if config.verbose:
-        where = (f"checkpointing to {writer.path} ({writer.backend})"
+        box = "unbounded (likelihood only)" if config.mcmc_unbounded else "boxed"
+        where = (f"{box}; checkpointing to {writer.path} ({writer.backend})"
                  if writer is not None
-                 else "not checkpointed (no output_dir)")
+                 else f"{box}; not checkpointed (no output_dir)")
         print(f"    [mcmc] {n_walk} walkers x {n_steps} steps, "
               f"walker chunk {chunk}; {where}", flush=True)
 
@@ -947,7 +1043,21 @@ def run_mcmc(residual_fn: Callable, params: Parameters,
     flat = chain[burn::thin].reshape(-1, d)
     flat_lnp = lnp[burn::thin].reshape(-1)
 
-    out = params.updated(np.median(flat, axis=0))
+    median = np.median(flat, axis=0)
+    if config.mcmc_unbounded:
+        # The box was not enforced, so it must not be enforced on the way out
+        # either: Parameters.updated clips, which would report the wall instead
+        # of the posterior.  Widen each bound to the range the chain actually
+        # visited -- that is the honest statement of what was explored, and it
+        # makes a posterior sitting outside the original box visible rather
+        # than silently flattened onto its edge.
+        relaxed = Parameters({k: replace(p_) for k, p_ in params.items()})
+        for j, k in enumerate(free):
+            relaxed[k].min = float(min(relaxed[k].min, flat[:, j].min()))
+            relaxed[k].max = float(max(relaxed[k].max, flat[:, j].max()))
+        out = relaxed.updated(median)
+    else:
+        out = params.updated(median)
     out.set_stderr(np.std(flat, axis=0))
     info = dict(method="ensemble-mcmc", n_walkers=n_walk, n_steps=n_steps,
                 sigma_scale=sigma_scale,
