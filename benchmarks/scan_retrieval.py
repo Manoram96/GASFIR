@@ -436,6 +436,10 @@ def main() -> None:
     ap.add_argument("--phases", default="global,local,mcmc")
     ap.add_argument("--mcmc-steps", type=int, default=400)
     ap.add_argument("--mcmc-walkers", type=int, default=None)
+    ap.add_argument("--mcmc-unbounded", dest="mcmc_unbounded",
+                    action="store_true",
+                    help="sample without the parameter box; the likelihood is "
+                         "the constraint and non-finite points are rejected")
     ap.add_argument("--size-only", action="store_true")
     #: Measure the per-element memory cost before committing to the run.
     #: Cheap (two probe evaluations on the smallest bucket) and worth it on
@@ -582,6 +586,7 @@ def main() -> None:
                              else {"cma_plateau_window": args.cma_plateau_window}),
                           mcmc_nsteps=args.mcmc_steps,
                           mcmc_nwalkers=args.mcmc_walkers,
+                          mcmc_unbounded=args.mcmc_unbounded,
                           max_grid_elements=max(
                               b.grid.n_T * b.grid.n_t for b in buckets),
                           verbose=True)
