@@ -107,7 +107,7 @@ MEDIA = {
 
 #: Boxes are as free as the kernel is finite, which was mapped rather than
 #: guessed (``probe_box_H`` / ``probe_a2a3_H``, results in the docstring below).
-BOUNDS = {"a0": (1.0e-6, 1.0e4), "a1": (1.0e-6, 100.0),
+BOUNDS = {"a0": (1.0e-6, 1.0e2), "a1": (1.0e-6, 100.0),
           "a2": (-5.0, 20.0), "a3": (-5.0, 20.0), "a4": (-1.5, 5.0)}
 #: Always fixed; media may fix more (see ``fixed`` in :data:`MEDIA`).
 COMMON_FIXED = {"a5": 1.0, "a6": 1.0}
@@ -115,9 +115,16 @@ COMMON_FIXED = {"a5": 1.0, "a6": 1.0}
 # Where the bounds come from, all measured on a 4-pulse H subset spanning
 # 200-1200 nm:
 #
-# a0 > 0   Strictly positive but otherwise unconstrained.  a0 = 0 is finite (the
-#          model just vanishes), so the floor is cosmetic; the log10 axis makes
-#          1e-6 cost nothing.
+# a0       (1e-6, 100].  The upper bound is a *physical* prior, not a search
+#          convenience: a0 is an overall normalisation and the published values
+#          are O(1-10) -- 3.38 for H, 16.4 for Ar.  Left free to 1e4 and sampled
+#          without a box, the posterior ran to a0 = 1.8e4 (68% interval
+#          [5.7e3, 6.2e4]), which is not a measurement of the amplitude but the
+#          fit sliding along the log10_a0-a4 ridge: the data determines
+#          0.483*log10(a0) - 0.876*a4 = 0.802 +/- 0.048 to 6%, and almost
+#          nothing about either alone.  Capping a0 picks a point on that ridge
+#          by prior rather than letting it drift; expect a0 to sit at the cap
+#          and a4 to follow it down to ~0.2.
 #
 # a1 > 0   ``term0 = (a1 + iT)/(T^2 + a1^2)`` and T = 0 *is* on the grid, so
 #          a1 = 0 exactly is 0/0 -> NaN.  Every a1 > 0 down to 1e-12 is finite,
