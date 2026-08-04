@@ -56,6 +56,13 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+#: How many taper widths past a bound the search may go, and therefore how far a
+#: reported value may sit outside it.  At 3 widths the penalty is 9 in chi2 --
+#: steep enough to be a real edge, shallow enough that the data can overrule it.
+#: Shared by ``Parameter.clipped`` and ``Parameters.search_bounds`` so that what
+#: the optimiser may explore and what may be reported never disagree.
+SOFT_BOUND_WIDTHS = 3.0
+
 #: Plateau rule from legacy ``retrieval.py:818-859``.
 PLATEAU_THR = 0.005
 
@@ -72,6 +79,9 @@ __all__ = [
     "cleanest_value",
     "clean_report",
     "setup_parameters",
+    "SOFT_BOUND_WIDTHS",
+    "apply_bound_taper",
+    "bound_penalty_rows",
     "cold_start_params",
     "compare_to_stored",
     "autocorr_time",
@@ -113,6 +123,15 @@ class Parameter:
         min: Lower bound (``-inf`` for unbounded).
         max: Upper bound.
         stderr: 1-sigma uncertainty, filled in by the Laplace step or by MCMC.
+        taper: How strictly the bounds are obeyed, in this parameter's own
+            units.  ``0`` is a hard wall.  A positive width ``w`` turns the
+            bound into a penalty: going ``w`` past it costs 1 in chi2, ``2w``
+            costs 4, ``3w`` costs 9.  ``inf`` ignores the bound entirely.
+
+            A hard bound asserts a value is *impossible*, which is rarely what
+            is meant.  Where a limit is physical (a1 > 0 is 0/0 at T=0) keep it
+            hard; where it is a guess about a plausible range, a taper lets the
+            data argue with it and lets the posterior show that it did.
     """
 
     value: float
@@ -120,8 +139,21 @@ class Parameter:
     min: float = -np.inf
     max: float = np.inf
     stderr: Optional[float] = None
+    taper: float = 0.0
 
     def clipped(self, v: float) -> float:
+        """Project into the bounds the search was actually allowed to use.
+
+        With a taper the box is soft, so clipping to the *nominal* bound would
+        report the wall instead of the optimum the data preferred -- exactly the
+        bug that made an unbounded chain report its boundary while its samples
+        sat well past it.
+        """
+        if not np.isfinite(self.taper):
+            return float(v)            # bound ignored entirely
+        if self.taper > 0:
+            pad = SOFT_BOUND_WIDTHS * self.taper
+            return float(np.clip(v, self.min - pad, self.max + pad))
         return float(np.clip(v, self.min, self.max))
 
 
@@ -135,8 +167,10 @@ class Parameters(dict):
     """
 
     def add(self, name: str, value: float, vary: bool = True,
-            min: float = -np.inf, max: float = np.inf) -> None:
-        self[name] = Parameter(float(value), bool(vary), float(min), float(max))
+            min: float = -np.inf, max: float = np.inf,
+            taper: float = 0.0) -> None:
+        self[name] = Parameter(float(value), bool(vary), float(min), float(max),
+                               taper=float(taper))
 
     # -- free-parameter views -------------------------------------------
     @property
@@ -153,6 +187,30 @@ class Parameters(dict):
     def bounds(self) -> Tuple[np.ndarray, np.ndarray]:
         lo = np.array([self[k].min for k in self.free_names], dtype=float)
         hi = np.array([self[k].max for k in self.free_names], dtype=float)
+        return lo, hi
+
+    def tapers(self) -> np.ndarray:
+        """Per-parameter taper widths, in each parameter's own units."""
+        return np.array([self[k].taper for k in self.free_names], dtype=float)
+
+    def search_bounds(self, k: Optional[float] = None
+                      ) -> Tuple[np.ndarray, np.ndarray]:
+        """Bounds an optimiser may explore, widened by ``k`` taper widths.
+
+        A tapered bound is useless if the search cannot cross it, so the box
+        handed to CMA-ES and to the projection in LM is the *soft* box.  Three
+        taper widths out the penalty is 9 in chi2, which is steep enough to be a
+        real edge and shallow enough that the data can overrule it.
+        """
+        k = SOFT_BOUND_WIDTHS if k is None else k
+        lo, hi = self.bounds()
+        t = np.where(np.isfinite(self.tapers()), self.tapers(), 0.0)
+        lo = np.where(t > 0, lo - k * t, lo)
+        hi = np.where(t > 0, hi + k * t, hi)
+        # An infinite taper means the bound is not enforced at all.
+        free_ = ~np.isfinite(self.tapers())
+        lo = np.where(free_, -np.inf, lo)
+        hi = np.where(free_, np.inf, hi)
         return lo, hi
 
     def updated(self, x: Sequence[float]) -> "Parameters":
@@ -211,7 +269,11 @@ class RetrievalConfig:
     evosax_strategy: Optional[object] = field(default=None, repr=False)
 
     # --- phase 2: local polish (Levenberg-Marquardt, forward-mode Jacobian) ---
-    lm_max_iter: int = 60
+    #: 120, doubled from 60.  Measured: with a good CMA start the polish
+    #: converged at iteration 40 (rel 6.6e-8), but from a worse start it was
+    #: still improving 1.6% per iteration when it hit 60 -- the cap, not the
+    #: tolerance, was the binding constraint and the fit was truncated.
+    lm_max_iter: int = 120
     lm_lambda0: float = 1e-3
     #: Relative cost improvement below which the polish stops.  1e-8 matches
     #: ``scipy.optimize.least_squares``'s ``ftol`` default, which is what legacy
@@ -271,6 +333,13 @@ class RetrievalConfig:
     #: buckets -- has to supply it for ``"auto"`` to make a memory-based
     #: decision instead of a conservative guess.
     max_grid_elements: Optional[int] = None
+    #: Default taper as a fraction of each parameter's box width, applied to any
+    #: free parameter that does not set its own ``Parameter.taper``.
+    #:
+    #: ``0.0`` (default) keeps every bound hard, i.e. today's behaviour.  ``0.05``
+    #: says "5% of the box past the edge costs 1 in chi2", which lets the data
+    #: argue with a bound that was a guess.  Use :func:`apply_bound_taper`.
+    bound_taper_fraction: float = 0.0
     #: Scale the covariance by reduced chi2, as lmfit and ``curve_fit``
     #: (``absolute_sigma=False``) do.  Appropriate when ``sigma`` is a relative
     #: guess rather than a calibrated uncertainty, which it is here.
@@ -363,17 +432,59 @@ class RetrievalResult:
 # ---------------------------------------------------------------------------
 
 
-def _free_residual(residual_fn: Callable, params: Parameters) -> Callable:
-    """Wrap ``residual_fn(values_dict) -> (n,)`` as ``f(x_free) -> (n,)``."""
+def bound_penalty_rows(x, lo, hi, taper):
+    """Extra residual rows penalising excursions past a tapered bound.
+
+    Zero inside the bounds, ``(excursion / taper)`` outside, so appending them
+    to the residual adds ``(excursion/taper)**2`` to chi2 -- a Gaussian prior of
+    width ``taper`` beyond each edge.  Added as *residual rows* rather than as a
+    separate objective term so that every phase optimises and samples the same
+    function: CMA-ES sees it in chi2, LM sees it in the Jacobian, the sampler
+    sees it in the log-probability, with no chance of the three disagreeing.
+
+    Parameters with ``taper <= 0`` (hard) or non-finite (ignored) contribute
+    nothing here; those are handled by the box itself.
+    """
+    t = np.asarray(taper, dtype=float)
+    active = np.isfinite(t) & (t > 0)
+    if not np.any(active):
+        return jnp.zeros(0)
+    # Static index set, so this composes with jit/vmap: only the arithmetic is
+    # traced.  Using numpy here would call __array__ on a tracer.
+    idx = np.flatnonzero(active)
+    xi = jnp.asarray(x)[idx]
+    over = jnp.maximum(0.0, xi - jnp.asarray(np.asarray(hi, float)[idx]))
+    under = jnp.maximum(0.0, jnp.asarray(np.asarray(lo, float)[idx]) - xi)
+    return (over + under) / jnp.asarray(t[idx])
+
+
+def _free_residual(residual_fn: Callable, params: Parameters,
+                   penalise: bool = False) -> Callable:
+    """Wrap ``residual_fn(values_dict) -> (n,)`` as ``f(x_free) -> (n,)``.
+
+    With ``penalise``, tapered-bound rows are appended (see
+    :func:`bound_penalty_rows`), so chi2 carries the soft-bound cost.
+    """
     free = params.free_names
     fixed = {k: p.value for k, p in params.items() if not p.vary}
+    lo, hi = params.bounds()
+    tap = params.tapers()
+    n_pen = int(np.sum(np.isfinite(tap) & (tap > 0)))
 
     def f(x):
         d = dict(fixed)
         d.update({k: x[i] for i, k in enumerate(free)})
         return residual_fn(d)
 
-    return f
+    if not penalise or n_pen == 0:
+        return f
+
+    def f_pen(x):
+        r = f(x)
+        pen = bound_penalty_rows(x, lo, hi, tap)
+        return jnp.concatenate([jnp.asarray(r), jnp.asarray(pen)])
+
+    return f_pen
 
 
 def _normalise_maps(params: Parameters):
@@ -383,10 +494,10 @@ def _normalise_maps(params: Parameters):
     leave the wide directions unexplored.  Legacy normalises for the same
     reason (``retrieval.py:725``).
     """
-    lo, hi = params.bounds()
+    lo, hi = params.search_bounds()
     if not np.all(np.isfinite(lo)) or not np.all(np.isfinite(hi)):
         raise ValueError("global search needs finite bounds on every free "
-                         "parameter")
+                         "parameter (a taper of inf leaves one unbounded)")
     width = hi - lo
     return (lambda t: (np.asarray(t) - lo) / width,
             lambda u: lo + np.asarray(u) * width)
@@ -413,7 +524,9 @@ def run_global_search(residual_fn: Callable, params: Parameters,
 
     free = params.free_names
     to_u, to_x = _normalise_maps(params)
-    f = _free_residual(residual_fn, params)
+    # Penalised: the soft box lets the search cross a tapered bound, and this is
+    # what makes crossing it cost something.
+    f = _free_residual(residual_fn, params, penalise=True)
     chi2 = jax.jit(lambda x: jnp.sum(f(x) ** 2))
 
     n_eval = [0]
@@ -604,8 +717,10 @@ def make_jacobian(residual_fn: Callable, params: Parameters,
     set_tangent_width(0 if mode == "fd" else
                       (1 if mode == "columnwise" else n_free))
 
-    lo, hi = params.bounds()
-    f = _free_residual(residual_fn, params)
+    # The soft box, so a tapered bound can be crossed; the penalty rows below
+    # are what make it expensive.
+    lo, hi = params.search_bounds()
+    f = _free_residual(residual_fn, params, penalise=True)
     res = jax.jit(f)
     if mode == "fd":
         # n_free plain residual evaluations, which is what legacy did (lmfit ->
@@ -692,7 +807,10 @@ def run_local_polish(residual_fn: Callable, params: Parameters,
     """
     n_free = len(params.free_names)
     jac, mode, res = make_jacobian(residual_fn, params, config)
-    lo, hi = params.bounds()
+    # The soft box: trial steps are projected into what the search is
+    # allowed to explore, not into the nominal bound, or a tapered bound
+    # would be uncrossable however shallow its penalty.
+    lo, hi = params.search_bounds()
 
     x = params.to_vector()
     r = np.asarray(res(jnp.asarray(x)))
@@ -927,8 +1045,8 @@ def run_mcmc(residual_fn: Callable, params: Parameters,
     """
     free = params.free_names
     d = len(free)
-    lo, hi = params.bounds()
-    f = _free_residual(residual_fn, params)
+    lo, hi = params.search_bounds()
+    f = _free_residual(residual_fn, params, penalise=True)
 
     inv_var = 1.0 / (sigma_scale ** 2)
 
@@ -1274,6 +1392,34 @@ def retrieve(residual_fn: Callable, params: Parameters,
 # ---------------------------------------------------------------------------
 # Building parameters from a stored set
 # ---------------------------------------------------------------------------
+
+
+def apply_bound_taper(params: Parameters, fraction: float,
+                      only: Optional[Sequence[str]] = None) -> Parameters:
+    """Give every free parameter a taper of ``fraction`` x its box width.
+
+    Args:
+        params: Parameters to copy and modify.
+        fraction: Taper width as a fraction of ``max - min``.  ``0`` restores
+            hard bounds; ``inf`` drops the bounds entirely.
+        only: Restrict to these names; others keep whatever they had.  Use it to
+            keep a physical limit hard while softening the guesses -- ``a1 > 0``
+            is 0/0 at ``T = 0`` and must stay hard however loose the rest is.
+
+    Returns:
+        A copy with ``taper`` set.
+    """
+    out = Parameters({k: replace(v) for k, v in params.items()})
+    for k in out.free_names:
+        if only is not None and k not in only:
+            continue
+        pk = out[k]
+        if not np.isfinite(fraction):
+            pk.taper = np.inf
+        else:
+            width = pk.max - pk.min
+            pk.taper = float(fraction * width) if np.isfinite(width) else 0.0
+    return out
 
 
 def setup_parameters(params_dict: Dict[str, float], relative_bound: float = 5.0,

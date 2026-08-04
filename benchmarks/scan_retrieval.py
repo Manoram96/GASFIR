@@ -51,6 +51,7 @@ from gasfir_jax.resources import (  # noqa: E402
 )
 from gasfir_jax.retrieval import (  # noqa: E402
     METRIC_SPECS,
+    apply_bound_taper,
     generate_corner_plot,
     generate_latex_report,
     generate_trace_plot,
@@ -111,6 +112,23 @@ BOUNDS = {"a0": (1.0e-6, 1.0e2), "a1": (1.0e-6, 100.0),
           "a2": (-5.0, 20.0), "a3": (-5.0, 20.0), "a4": (-1.5, 5.0)}
 #: Always fixed; media may fix more (see ``fixed`` in :data:`MEDIA`).
 COMMON_FIXED = {"a5": 1.0, "a6": 1.0}
+
+#: Never softened by --bound-taper: these are physical or numerical limits, not
+#: guesses about a plausible range.
+#:   a1  ``term0 = (a1 + iT)/(T^2 + a1^2)`` and T = 0 is on the grid, so a1 = 0
+#:       is 0/0 -> NaN.  There is nothing to evaluate below it.
+#:   a4  the pre-exponential goes as ``T**-(1.5 + a4)``, so below -1.5 it *grows*
+#:       with T and the integral is held together by phase damping alone.
+#:   a3  the damping carries ``-a1*a3*xi2*T/(T + i a1)``, so a3 below about -5
+#:       turns decay into growth and exp() overflows.  Measured: softening this
+#:       edge sent 56% of CMA evaluations non-finite, because the search
+#:       immediately went to a3 ~ -8.7 with a1 ~ 50.
+#:
+#: A taper is symmetric, so a parameter whose *floor* is numerical but whose
+#: ceiling is a guess has to be listed here wholesale.  Per-edge tapers would fix
+#: that; nothing currently needs it, since the fit sits near no upper edge except
+#: a0's, which is softenable.
+HARD_BOUNDS = ("a1", "a3", "a4")
 
 # Where the bounds come from, all measured on a 4-pulse H subset spanning
 # 200-1200 nm:
@@ -461,6 +479,12 @@ def main() -> None:
                     help="randomly subsample the held-out set to N pulses")
     ap.add_argument("--validate-only", dest="validate_only",
                     action="store_true")
+    #: How strictly bounds are obeyed.  0 = hard walls (default).  A fraction f
+    #: makes f x the box width past an edge cost 1 in chi2; inf drops the bounds.
+    #: HARD_BOUNDS below are exempt -- they are physical, not guesses.
+    ap.add_argument("--bound-taper", dest="bound_taper", type=float, default=0.0,
+                    help="soften bounds: taper width as a fraction of each box "
+                         "(0 = hard, inf = ignore bounds)")
     ap.add_argument("--min-photon-order", dest="min_photon_order", type=float,
                     default=MIN_PHOTON_ORDER,
                     help="drop pulses needing <= this many photons "
@@ -579,6 +603,16 @@ def main() -> None:
     for k, v in start_vals.items():
         lo, hi = FB[k]
         params.add(k, v, vary=True, min=lo, max=hi)
+    if args.bound_taper:
+        soft = [k for k in params.free_names
+                if not any(k.endswith(h) for h in HARD_BOUNDS)]
+        params = apply_bound_taper(params, args.bound_taper, only=soft)
+        print(f"  bound taper {args.bound_taper:g} x box width on "
+              f"{soft}; hard on {list(HARD_BOUNDS)}")
+        for k in soft:
+            print(f"    {k:10s} box [{params[k].min:g}, {params[k].max:g}] "
+                  f"taper {params[k].taper:.4g} -> may reach "
+                  f"{params[k].max + 3*params[k].taper:.4g} at chi2 cost 9")
 
     # Give the sampler somewhere to checkpoint: it is the longest phase, and a
     # crash near the end would otherwise discard the whole chain.
