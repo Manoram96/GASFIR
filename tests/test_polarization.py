@@ -20,14 +20,14 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from conftest import GOLDEN_PARAMS, kernel_params
+from conftest import PARAM_SETS, kernel_params
 
 from gasfir_jax.grids import Grid
 from gasfir_jax.kernel import gasfir_M, kernel_matrices
 from gasfir_jax.observables import ionization_probability, prepare
 from gasfir_jax.pulses import create_pulse
 
-PARAMS = kernel_params(GOLDEN_PARAMS["H_SFA"][0])
+PARAMS = kernel_params(PARAM_SETS["H_SFA"][0])
 
 
 def _case(n_pol, ellipticity=0.0, intensity=1e14):

@@ -12,7 +12,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from conftest import GOLDEN_PARAMS, build_case, kernel_params
+from conftest import PARAM_SETS, build_case, kernel_params
 
 from gasfir_jax.grids import Grid
 from gasfir_jax.observables import (
@@ -97,7 +97,7 @@ def test_jacfwd_over_a_pulse_batch():
     labels = ["w800_i1e14_cep0_fw1", "w800_i5e13_cepPi4_fw1"]
     pulse0, grid = build_case(labels[0])
     batch = stack_fields([prepare(build_case(lb)[0], grid) for lb in labels])
-    params = kernel_params(GOLDEN_PARAMS["H_SFA"][0])
+    params = kernel_params(PARAM_SETS["H_SFA"][0])
 
     J = jax.jacfwd(lambda p: ionization_probability_batch(batch, grid, p))(params)
     for name in PARAM_NAMES:
@@ -117,7 +117,7 @@ def test_gradient_finite_at_zero_intensity():
     t_min, t_max = pulse.time_interval()
     grid = Grid(t_min=t_min, t_max=t_max, dt=2.0, dT=0.25)
     fields = prepare(pulse, grid)
-    params = kernel_params(GOLDEN_PARAMS["H_SFA"][0])
+    params = kernel_params(PARAM_SETS["H_SFA"][0])
 
     p = ionization_probability(fields, grid, params)
     assert float(p) == pytest.approx(0.0, abs=1e-30)
@@ -155,7 +155,7 @@ def test_gradient_wrt_pulse_parameters():
     pulse = create_pulse(800, 1e14, 0.0, 1.0)
     t_min, t_max = pulse.time_interval()
     grid = Grid(t_min=t_min, t_max=t_max, dt=2.0, dT=0.25)
-    params = kernel_params(GOLDEN_PARAMS["H_SFA"][0])
+    params = kernel_params(PARAM_SETS["H_SFA"][0])
 
     g = jax.grad(lambda pl: probability_from_pulse(pl, grid, params))(pulse)
     for name in ("A0", "B0", "w0", "tau", "cep", "t0"):
@@ -169,7 +169,7 @@ def test_gradient_wrt_cep_matches_finite_difference():
     grid_pulse = create_pulse(800, 1e14, 0.3, 1.0)
     t_min, t_max = grid_pulse.time_interval()
     grid = Grid(t_min=t_min, t_max=t_max, dt=2.0, dT=0.25)
-    params = kernel_params(GOLDEN_PARAMS["H_SFA"][0])
+    params = kernel_params(PARAM_SETS["H_SFA"][0])
 
     def P_of_cep(cep):
         return probability_from_pulse(

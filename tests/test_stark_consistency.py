@@ -6,8 +6,10 @@ parameter set.  These tests make it visible: they run at ``alpha_pol != 0`` and
 compare the full grid kernel against the closed-form quasi-static moments on a
 field whose integrals are known exactly.
 
-This replaces the ``with_alphaPol`` golden comparisons, which are now xfail --
-legacy's ``kernels.py`` uses the convention this port deliberately rejects.
+This is now the only Stark coverage, and it is the stronger kind: a comparison
+against a closed form cannot be wrong in the way a frozen reference can.  The
+golden comparisons it replaced were generated from legacy's ``kernels.py``, whose
+convention this port deliberately rejects, so they could never have passed.
 """
 
 from __future__ import annotations

@@ -29,3 +29,4 @@ nohup.out
 benchmarks/results_*.json
 *_output.txt
 benchmarks/validation_*/
+tests/golden/*.npz
