@@ -27,13 +27,18 @@ from gasfir_jax.retrieval import (
 )
 
 
-def _pulled_problem(target=3.0, lo=-5.0, hi=1.0):
-    """A least-squares problem whose optimum lies *outside* the upper bound."""
+def _pulled_problem(target=3.0, lo=-5.0, hi=1.0, n=1):
+    """A least-squares problem whose optimum lies *outside* the upper bound.
+
+    ``n=2`` is needed for anything going through CMA-ES, which requires at least
+    two free parameters -- see run_global_search.
+    """
     def residual(v):
-        return jnp.array([(v["p0"] - target) / 0.1])
+        return jnp.array([(v[f"p{i}"] - target) / 0.1 for i in range(n)])
 
     p = Parameters()
-    p.add("p0", 0.0, vary=True, min=lo, max=hi)
+    for i in range(n):
+        p.add(f"p{i}", 0.0, vary=True, min=lo, max=hi)
     return residual, p, target
 
 
@@ -153,12 +158,33 @@ def test_a_stricter_taper_stays_closer_to_the_bound():
 
 
 def test_global_search_can_cross_a_tapered_bound():
-    residual, params, target = _pulled_problem()
+    residual, params, target = _pulled_problem(n=2)
     soft = apply_bound_taper(params, 0.5)
+    # Seed 1, not 0: cma documents "None and 0 equate to time", so a 0 here
+    # made this test fail about one run in three.
     out, _ = run_global_search(residual, soft,
-                               RetrievalConfig(cma_maxfevals=300, cma_seed=0,
+                               RetrievalConfig(cma_maxfevals=300, cma_seed=1,
                                                verbose=False))
     assert out["p0"].value > 1.0
+
+
+def test_zero_cma_seed_is_reported_as_irreproducible(capsys):
+    """cma silently treats seed 0 as a time seed; that must not pass unremarked."""
+    residual, params, _ = _pulled_problem(n=2)
+    run_global_search(residual, params,
+                      RetrievalConfig(cma_maxfevals=32, cma_seed=0,
+                                      verbose=True))
+    assert "NOT reproducible" in capsys.readouterr().out
+
+
+def test_global_search_refuses_a_single_parameter():
+    """Measured: at n_free = 1, cma raised "not yet initialized" in 3 of 15 runs
+    and succeeded in the rest.  An intermittent failure deep in a dependency is
+    worse than a clear refusal, and LM handles 1-D perfectly well."""
+    residual, params, _ = _pulled_problem(n=1)
+    with pytest.raises(ValueError, match="at least 2 free parameters"):
+        run_global_search(residual, params,
+                          RetrievalConfig(cma_maxfevals=32, verbose=False))
 
 
 def test_sampler_posterior_extends_past_a_tapered_bound():

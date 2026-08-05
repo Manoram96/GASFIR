@@ -62,6 +62,39 @@ target-version = ["py311"]
 profile = "black"
 line_length = 88
 
+[tool.mypy]
+# No python_version pin: numpy's bundled stubs use 3.12 type-statement syntax, so
+# pinning 3.11 fails to parse them before reaching our code.  mypy then checks
+# against the running interpreter, which CI sets per matrix entry.
+files = ["src/gasfir_jax"]
+warn_unused_ignores = true
+warn_redundant_casts = true
+# Not strict: this package is numerical, and annotating every JAX array shape
+# would cost more than it catches.  What mypy is here for is the boring class of
+# error -- an Optional used without narrowing, a wrong dict value type -- which it
+# does catch.
+disallow_untyped_defs = false
+check_untyped_defs = true
+
+# Third-party numerical libraries without stubs or a py.typed marker.  Not our
+# problem to annotate, and `ignore_missing_imports` per module is narrower than
+# a global switch: a genuinely mistyped import still fails.
+[[tool.mypy.overrides]]
+module = ["psutil", "cma", "evosax", "h5py", "corner", "pandas",
+          "matplotlib.*", "scipy.*"]
+ignore_missing_imports = true
+
+[tool.coverage.run]
+source = ["src/gasfir_jax"]
+branch = true
+
+[tool.coverage.report]
+exclude_also = [
+    "if TYPE_CHECKING:",
+    "raise NotImplementedError",
+    "pragma: no cover",
+]
+
 [tool.pytest.ini_options]
 minversion = "7.0"
 addopts = "-ra -q"

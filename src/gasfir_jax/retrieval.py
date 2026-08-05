@@ -50,7 +50,7 @@ from __future__ import annotations
 import re
 import time
 from dataclasses import dataclass, field, replace
-from typing import Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 import jax
 import jax.numpy as jnp
@@ -213,15 +213,15 @@ class Parameters(dict):
         hi = np.where(free_, np.inf, hi)
         return lo, hi
 
-    def updated(self, x: Sequence[float]) -> "Parameters":
+    def updated(self, x: "np.typing.ArrayLike") -> "Parameters":
         """Copy with the free parameters set from ``x`` (bounds respected)."""
         out = Parameters({k: replace(p) for k, p in self.items()})
         for k, v in zip(self.free_names, np.asarray(x, dtype=float)):
             out[k].value = out[k].clipped(v)
         return out
 
-    def set_stderr(self, errs: Sequence[float]) -> None:
-        for k, e in zip(self.free_names, errs):
+    def set_stderr(self, errs: "np.typing.ArrayLike") -> None:
+        for k, e in zip(self.free_names, np.asarray(errs, dtype=float)):
             self[k].stderr = None if e is None or not np.isfinite(e) else float(e)
 
 
@@ -245,6 +245,11 @@ class RetrievalConfig:
     global_method: str = "cma"
     cma_sigma0: float = 0.3
     cma_maxfevals: int = 3000
+    #: CMA-ES seed.  **Must be non-zero.**  ``cma`` documents "``None`` and ``0``
+    #: equate to ``time``", so a seed of 0 silently makes the run irreproducible
+    #: -- the opposite of what setting a seed is for.  Legacy set no seed at all,
+    #: which is why its runs cannot be reproduced and why the parity harness needs
+    #: a ``pin_cma_seed`` shim.  Passing 0 here warns.
     cma_seed: int = 42
     #: Stop when the best chi2 improves by less than this fraction over
     #: :attr:`cma_plateau_window` generations.  ``<= 0`` disables the rule and
@@ -376,7 +381,7 @@ class RetrievalConfig:
     #: saturates every core, so batching walkers there costs memory and buys
     #: nothing -- and widens it on an accelerator, where the outer axis is also
     #: what gets sharded across devices.
-    mcmc_walker_chunk: object = "auto"
+    mcmc_walker_chunk: Union[int, str] = "auto"
     #: Initial ball around the phase-2 optimum, as a fraction of each bound
     #: width.  Used only if no Laplace covariance is available.
     mcmc_init_scatter: float = 1e-3
@@ -558,6 +563,19 @@ def run_global_search(residual_fn: Callable, params: Parameters,
     if config.evosax_strategy is not None:
         return _global_search_evosax(chi2, params, config, to_u, to_x)
 
+    if len(free) < 2:
+        # cma adapts a covariance matrix, which needs at least two directions to
+        # mean anything.  At n = 1 its bound-transform initialisation is also
+        # unreliable: measured, 3 of 15 runs raised "not yet initialized
+        # (dimension needed)" from cma.transformations, intermittently, which is
+        # far worse than failing outright.
+        raise ValueError(
+            f"CMA-ES needs at least 2 free parameters; got {len(free)} "
+            f"({free}).  For a single parameter use phases='local' -- "
+            f"Levenberg-Marquardt handles 1-D fine.")
+    if not config.cma_seed:
+        print("    [cma] WARNING: cma_seed is 0/None, which cma treats as "
+              "'time' -- this run is NOT reproducible", flush=True)
     budget = 100 if config.trial_run else config.cma_maxfevals
     opts = cma.CMAOptions()
     opts["bounds"] = [[0.0] * len(free), [1.0] * len(free)]
@@ -980,7 +998,7 @@ def _stretch_step(log_prob_batch, x, lp, key, a, lo, hi):
     """
     n, d = x.shape
     half = n // 2
-    n_acc = 0
+    n_acc = jnp.asarray(0, dtype=jnp.int32)   # traced; stays an array
 
     for first in (True, False):
         # `first` is a Python bool, so these slices are static and only the
@@ -1061,7 +1079,7 @@ def run_mcmc(residual_fn: Callable, params: Parameters,
     n_walk = config.mcmc_nwalkers or max(32, 4 * d)
     if n_walk % 2:
         n_walk += 1
-    chunk = config.mcmc_walker_chunk
+    chunk: Union[int, str] = config.mcmc_walker_chunk
     if chunk == "auto":
         from .resources import detect, plan_kernel
 
@@ -1279,7 +1297,7 @@ def clean_report(params: Parameters,
             "clean": cleanest_value(p.value, e, init),
             "initial": init,
             "initial_ok": (init is not None and lo is not None
-                           and lo <= init <= hi),
+                           and hi is not None and lo <= init <= hi),
         }
     return out
 
@@ -1447,14 +1465,14 @@ def setup_parameters(params_dict: Dict[str, float], relative_bound: float = 5.0,
     param_bounds = dict(param_bounds or {})
     if fixed_params is None:
         fixed_params = () if is_crystal else ("E_g", "m_eff")
-    fixed_params = set(fixed_params)
+    fixed_names = set(fixed_params)
     positive = {"E_g", "a0", "a1"}
 
     out = Parameters()
     for name, val in params_dict.items():
         if name == "lattice_constant_au":
             continue
-        if name in fixed_params:
+        if name in fixed_names:
             out.add(name, val, vary=False)
             continue
 
@@ -1968,7 +1986,7 @@ def generate_latex_summary(result: "RetrievalResult", path,
 
 #: Metrics offered by :func:`residual_metrics`, with a display format and
 #: whether larger is worse.  ``None`` format means "choose adaptively".
-METRIC_SPECS: Dict[str, Tuple[str, str]] = {
+METRIC_SPECS: Dict[str, Tuple[str, Optional[str]]] = {
     "N": ("count", "d"),
     "chisqr": (r"chi2", None),
     "redchi": (r"reduced chi2", None),
@@ -2175,9 +2193,9 @@ def format_cross_table(table: CrossTable, metric: str = "redchi",
                 for cn in table.cols]
         last.append(_fmt_metric((table.total or {}).get(metric), fmt))
 
-    heads = list(table.cols) + ([tot] if margins else [])
+    heads: List[str] = list(table.cols) + ([tot] if margins and tot else [])
     w_lab = max([len(table.row_label)] + [len(r) for r in table.rows]
-                + ([len(tot)] if margins else []))
+                + ([len(tot)] if margins and tot else []))
     widths = []
     for j, h in enumerate(heads):
         col = [len(row[j]) for row in body] + [len(h)]
@@ -2556,7 +2574,7 @@ def generate_trace_plot(chain: np.ndarray, var_names: Sequence[str], path,
             f"per-walker trajectory to draw.")
     n_dim = chain.shape[2]
     fig, axes = plt.subplots(n_dim, 1, figsize=(9, 2.0 * n_dim), sharex=True)
-    axes = np.atleast_1d(axes)
+    axes = np.atleast_1d(axes)  # type: ignore[call-overload]
     for j in range(n_dim):
         axes[j].plot(chain[:, :, j], alpha=0.25, lw=0.5)
         axes[j].set_ylabel(_latex_label(var_names[j], latex_mapping))

@@ -152,10 +152,14 @@ def build_dataset(
     if dT == "auto":
         from .grids import dT_for_pulses
 
-        dT = dT_for_pulses(pulses, dt, target=dT_target)
+        # A spectral dT need not land on the integer lattice, so exact_window has
+        # to come with it -- see Grid.
+        dT_value = float(dT_for_pulses(pulses, dt, target=dT_target))
         exact_window = True
+    else:
+        dT_value = float(dT)
     grid = Grid.covering(
-        [p.time_interval() for p in pulses], dt=dt, dT=dT, n_pol=n_pol,
+        [p.time_interval() for p in pulses], dt=dt, dT=dT_value, n_pol=n_pol,
         exact_window=exact_window,
     )
 
