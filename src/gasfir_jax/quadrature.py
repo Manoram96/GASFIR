@@ -38,7 +38,7 @@ def integrate_oscillating(
         phi: Complex phase, same shape as ``f``.  The legacy convention is that
             the *stored* phase is ``-1j`` times the phase used in the formula;
             that factor is applied here, exactly as legacy does.
-        phase_step_threshold: Below this |Re dphi| the Taylor branch is used.
+        phase_step_threshold: Below this ``|Re dphi|`` the Taylor branch is used.
 
     Returns:
         Shape ``(m,)`` for 2-D input, scalar for 1-D input.

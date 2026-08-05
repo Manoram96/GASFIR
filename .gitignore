@@ -30,3 +30,7 @@ benchmarks/results_*.json
 *_output.txt
 benchmarks/validation_*/
 tests/golden/*.npz
+
+# Built documentation -- sources only in version control.  Legacy commits its
+# _build/html tree, which is why its docs/ directory looks enormous.
+docs/_build/
