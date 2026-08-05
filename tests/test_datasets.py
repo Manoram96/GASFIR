@@ -30,13 +30,15 @@ from gasfir_jax.units import optical_cycles_to_au  # noqa: E402
 def _table(n=3, wavel=None, **cols):
     """A minimal well-formed pulse table."""
     wavel = wavel if wavel is not None else np.linspace(400.0, 800.0, n)
-    df = pd.DataFrame({
-        "wavel": wavel,
-        "intens": np.full(n, 1e14),
-        "cep": np.zeros(n),
-        "FWHM_OC": np.full(n, 2.0),
-        "Y": np.linspace(1e-3, 5e-3, n),
-    })
+    df = pd.DataFrame(
+        {
+            "wavel": wavel,
+            "intens": np.full(n, 1e14),
+            "cep": np.zeros(n),
+            "FWHM_OC": np.full(n, 2.0),
+            "Y": np.linspace(1e-3, 5e-3, n),
+        }
+    )
     for k, v in cols.items():
         df[k] = v
     return df
@@ -48,7 +50,8 @@ def _table(n=3, wavel=None, **cols):
 def test_fwhm_from_optical_cycles():
     row = _table(1).iloc[0]
     assert fwhm_au_from_row(row) == pytest.approx(
-        float(optical_cycles_to_au(2.0, row["wavel"])))
+        float(optical_cycles_to_au(2.0, row["wavel"]))
+    )
 
 
 def test_fwhmau_column_takes_precedence():
@@ -62,7 +65,8 @@ def test_nan_fwhmau_falls_back_to_cycles():
     df = _table(1)
     df["fwhmau"] = np.nan
     assert fwhm_au_from_row(df.iloc[0]) == pytest.approx(
-        float(optical_cycles_to_au(2.0, df.iloc[0]["wavel"])))
+        float(optical_cycles_to_au(2.0, df.iloc[0]["wavel"]))
+    )
 
 
 def test_missing_duration_is_an_error():
@@ -117,8 +121,7 @@ def test_target_comes_from_the_Y_column():
 def test_sigma_is_a_fraction_of_the_target():
     df = _table(3)
     ds = build_dataset(df, dt=2.0, dT=0.25, relative_sigma=0.05)
-    assert np.allclose(np.asarray(ds.sigma),
-                       0.05 * df["Y"].to_numpy(), rtol=1e-12)
+    assert np.allclose(np.asarray(ds.sigma), 0.05 * df["Y"].to_numpy(), rtol=1e-12)
 
 
 def test_sigma_never_reaches_zero():
@@ -173,8 +176,7 @@ def test_fields_are_stacked_with_a_leading_batch_axis():
     ds = build_dataset(df, dt=2.0, dT=0.25)
     leaves = jax.tree.leaves(ds.fields)
     assert leaves, "no field arrays produced"
-    assert all(leaf.shape[0] == 3 for leaf in leaves), [
-        leaf.shape for leaf in leaves]
+    assert all(leaf.shape[0] == 3 for leaf in leaves), [leaf.shape for leaf in leaves]
 
 
 def test_progress_output_is_opt_in(capsys):

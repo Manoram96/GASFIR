@@ -30,8 +30,12 @@ from gasfir_jax._compilation_cache import (
 def _restore():
     """Put the real cache back however the test leaves things."""
     yield
-    for var in ("GASFIR_JAX_NO_CACHE", "GASFIR_JAX_CACHE_DIR",
-                "GASFIR_JAX_CACHE", "GASFIR_JAX_CACHE_MAX_BYTES"):
+    for var in (
+        "GASFIR_JAX_NO_CACHE",
+        "GASFIR_JAX_CACHE_DIR",
+        "GASFIR_JAX_CACHE",
+        "GASFIR_JAX_CACHE_MAX_BYTES",
+    ):
         os.environ.pop(var, None)
     configure_compilation_cache(force=True)
 
@@ -44,8 +48,7 @@ def test_disabled_by_default(monkeypatch):
     and filled the boot volume.  The design had been measured at 166 MB on
     /dev/shm, where it self-limits and evaporates at reboot.
     """
-    for var in ("GASFIR_JAX_CACHE", "GASFIR_JAX_CACHE_DIR",
-                "GASFIR_JAX_NO_CACHE"):
+    for var in ("GASFIR_JAX_CACHE", "GASFIR_JAX_CACHE_DIR", "GASFIR_JAX_NO_CACHE"):
         monkeypatch.delenv(var, raising=False)
     assert configure_compilation_cache(force=True) is None
     assert cache_dir_in_use() is None
@@ -91,7 +94,7 @@ def test_default_bound_is_applied(monkeypatch, tmp_path):
     monkeypatch.delenv("GASFIR_JAX_NO_CACHE", raising=False)
     configure_compilation_cache(force=True)
     assert jax.config.jax_compilation_cache_max_size == DEFAULT_MAX_BYTES
-    assert DEFAULT_MAX_BYTES < 5 * 1024 ** 3      # far below the 40 GB reached
+    assert DEFAULT_MAX_BYTES < 5 * 1024**3  # far below the 40 GB reached
 
 
 def test_location_is_node_local_never_home(monkeypatch):
@@ -106,12 +109,15 @@ def test_location_is_node_local_never_home(monkeypatch):
     got = configure_compilation_cache(force=True)
     assert got is not None
     resolved = Path(got).resolve()
-    assert Path.home().resolve() not in resolved.parents, (
-        f"cache landed under $HOME ({got}) -- would be a shared FS on a cluster"
-    )
-    assert cache_kind() in {"ram (/dev/shm)", "node-local (SLURM_TMPDIR)",
-                            "node-local (JOB_SCRATCH_DIR)",
-                            "node-local (TMPDIR)"}
+    assert (
+        Path.home().resolve() not in resolved.parents
+    ), f"cache landed under $HOME ({got}) -- would be a shared FS on a cluster"
+    assert cache_kind() in {
+        "ram (/dev/shm)",
+        "node-local (SLURM_TMPDIR)",
+        "node-local (JOB_SCRATCH_DIR)",
+        "node-local (TMPDIR)",
+    }
 
 
 def test_prefers_ram_when_dev_shm_exists(monkeypatch, tmp_path):

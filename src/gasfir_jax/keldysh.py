@@ -72,7 +72,6 @@ import jax
 import jax.numpy as jnp
 
 from .kernel import KernelParams
-from .quadrature import simpson
 from .quasistatic import (
     f_from_moments,
     monochromatic_moments,
@@ -148,8 +147,14 @@ def sfa_saddle_seed(E0, omega, Ip):
 
 
 def monochromatic_saddle(
-    E0, omega, params: KernelParams, t=0.0, m_eff=1.0, alpha_pol=0.0,
-    cep=0.0, n_newton=12
+    E0,
+    omega,
+    params: KernelParams,
+    t=0.0,
+    m_eff=1.0,
+    alpha_pol=0.0,
+    cep=0.0,
+    n_newton=12,
 ):
     """Saddle time ``T_s`` of the monochromatic GASFIR phase at moment ``t``.
 
@@ -162,16 +167,18 @@ def monochromatic_saddle(
         Complex ``T_s``.  At the exact field zero this is ``nan`` -- the saddle
         genuinely runs off to infinity there; callers mask that region.
     """
-    phi = lambda T: phase_from_moments(
-        monochromatic_moments(E0, omega, t, T, m_eff, alpha_pol, cep), T, params
-    )
+
+    def phi(T):
+        return phase_from_moments(
+            monochromatic_moments(E0, omega, t, T, m_eff, alpha_pol, cep), T, params
+        )
+
     E_inst = jnp.abs(E0 * jnp.cos(omega * t + cep))
     return solve_saddle(phi, sfa_saddle_seed(E_inst, omega, params.E_g), n_newton)
 
 
 @jax.jit
-def gasfir_keldysh_f(E0, omega, params: KernelParams, m_eff=1.0,
-                     alpha_pol=0.0):
+def gasfir_keldysh_f(E0, omega, params: KernelParams, m_eff=1.0, alpha_pol=0.0):
     r"""GASFIR's effective Keldysh function, directly comparable to :func:`keldysh_f`.
 
     Defined so that the two coincide when GASFIR reduces to SFA:
@@ -346,9 +353,13 @@ def instantaneous_rate(
     E_safe = jnp.where(alive, E_inst, jnp.abs(E0))  # keep 1/E finite when masked
 
     def one(ti, Ei):
-        phi = lambda T: phase_from_moments(
-            monochromatic_moments(E0, omega, ti, T, m_eff, alpha_pol, cep), T, params
-        )
+        def phi(T):
+            return phase_from_moments(
+                monochromatic_moments(E0, omega, ti, T, m_eff, alpha_pol, cep),
+                T,
+                params,
+            )
+
         T_s = solve_saddle(phi, sfa_saddle_seed(Ei, omega, params.E_g), n_newton)
         mom = monochromatic_moments(E0, omega, ti, T_s, m_eff, alpha_pol, cep)
         d2 = jax.grad(jax.grad(phi, holomorphic=True), holomorphic=True)(T_s)
@@ -359,9 +370,7 @@ def instantaneous_rate(
     return jnp.where(alive, jax.vmap(one)(t, E_safe), 0.0)
 
 
-@functools.partial(
-    jax.jit, static_argnames=("n_theta", "theta_max", "tol", "n_newton")
-)
+@functools.partial(jax.jit, static_argnames=("n_theta", "theta_max", "tol", "n_newton"))
 def rate_vs_theta(
     E0,
     omega,
@@ -394,9 +403,14 @@ def rate_vs_theta(
 
     def body(T_prev, th):
         t = th / omega
-        phi = lambda T: phase_from_moments(
-            monochromatic_moments(E0, omega, t, T, m_eff, alpha_pol, 0.0), T, params
-        )
+
+        def phi(T):
+            return phase_from_moments(
+                monochromatic_moments(E0, omega, t, T, m_eff, alpha_pol, 0.0),
+                T,
+                params,
+            )
+
         T_s = solve_saddle(phi, T_prev, n_newton=n_newton, trust=0.9)
         resid = saddle_residual(phi, T_s)
         ok = (resid < tol) & (jnp.imag(T_s) > 0.0)
@@ -469,9 +483,7 @@ def cycle_averaged_rate(
     Args:
         n_t: Samples across the half cycle in :math:`\theta`.
     """
-    mean, _ = cycle_averaged_rate_with_bound(
-        E0, omega, params, m_eff, alpha_pol, n_t
-    )
+    mean, _ = cycle_averaged_rate_with_bound(E0, omega, params, m_eff, alpha_pol, n_t)
     return mean
 
 
@@ -486,9 +498,7 @@ def cycle_averaged_rate_with_bound(
         ``tail_bound`` is not small -- it grows with
         :math:`\\beta = a_1a_2\\omega`, i.e. towards short wavelengths.
     """
-    theta, rate, resid = rate_vs_theta(
-        E0, omega, params, m_eff, alpha_pol, n_theta=n_t
-    )
+    theta, rate, resid = rate_vs_theta(E0, omega, params, m_eff, alpha_pol, n_theta=n_t)
     return cycle_average_from_theta(theta, rate, resid)
 
 
@@ -497,9 +507,7 @@ def cycle_averaged_rate_with_bound(
 # ---------------------------------------------------------------------------
 
 
-def prefactor_field_power(
-    E0, omega, params: KernelParams, m_eff=1.0, alpha_pol=0.0
-):
+def prefactor_field_power(E0, omega, params: KernelParams, m_eff=1.0, alpha_pol=0.0):
     r"""Effective power of :math:`E_0` carried by GASFIR's pre-exponential.
 
     Splits the crest rate into exponent and prefactor,
@@ -513,29 +521,27 @@ def prefactor_field_power(
     comparing against :func:`adk_prefactor_field_power` says what ``a4`` would
     have to be for GASFIR to carry an ADK-like Coulomb tail.
     """
-    log_rate = lambda lnE: jnp.log(
-        jnp.abs(
-            instantaneous_rate(
-                jnp.exp(lnE), omega, jnp.array([0.0]), params, m_eff, alpha_pol
-            )[0]
+
+    def log_rate(lnE):
+        return jnp.log(
+            jnp.abs(
+                instantaneous_rate(
+                    jnp.exp(lnE), omega, jnp.array([0.0]), params, m_eff, alpha_pol
+                )[0]
+            )
         )
-    )
-    exponent = lambda lnE: jnp.real(
-        phase_from_moments(
-            monochromatic_moments(
-                jnp.exp(lnE),
-                omega,
-                0.0,
-                monochromatic_saddle(
-                    jnp.exp(lnE), omega, params, 0.0, m_eff, alpha_pol
-                ),
-                m_eff,
-                alpha_pol,
-            ),
-            monochromatic_saddle(jnp.exp(lnE), omega, params, 0.0, m_eff, alpha_pol),
-            params,
+
+    def exponent(lnE):
+        E = jnp.exp(lnE)
+        T_s = monochromatic_saddle(E, omega, params, 0.0, m_eff, alpha_pol)
+        return jnp.real(
+            phase_from_moments(
+                monochromatic_moments(E, omega, 0.0, T_s, m_eff, alpha_pol),
+                T_s,
+                params,
+            )
         )
-    )
+
     lnE = jnp.log(jnp.asarray(E0, dtype=jnp.float64))
     return jax.grad(log_rate)(lnE) - jax.grad(exponent)(lnE)
 

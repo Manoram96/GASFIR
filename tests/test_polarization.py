@@ -31,9 +31,7 @@ PARAMS = kernel_params(PARAM_SETS["H_SFA"][0])
 
 
 def _case(n_pol, ellipticity=0.0, intensity=1e14):
-    pulse = create_pulse(
-        800, intensity, 0.0, 1.0, n_pol=n_pol, ellipticity=ellipticity
-    )
+    pulse = create_pulse(800, intensity, 0.0, 1.0, n_pol=n_pol, ellipticity=ellipticity)
     t_min, t_max = pulse.time_interval()
     grid = Grid(t_min=t_min, t_max=t_max, dt=2.0, dT=0.25, n_pol=n_pol)
     return pulse, grid, prepare(pulse, grid)
@@ -78,9 +76,7 @@ def test_M_diagonal_reproduces_the_scalar_kernel():
     xi1 = float(u[0, 0, 0]) ** 2 / 4.0
     xi2 = (float(v[0, 0, 0]) / 2.0) ** 2
     t0, TT = complex(term0[0, 0]), float(T[0, 0])
-    want = (
-        2 * t0 - 4 * PARAMS.a6 * xi1 - 4 * PARAMS.a5 * xi2 * t0**2 * TT**2
-    )
+    want = 2 * t0 - 4 * PARAMS.a6 * xi1 - 4 * PARAMS.a5 * xi2 * t0**2 * TT**2
     assert abs(got - want) < 1e-14 * abs(want)
 
 
@@ -178,17 +174,17 @@ def test_1d_hlo_has_no_polarization_reduction():
     the "free generality" claim no longer holds.
     """
     _, grid, fields = _case(1)
-    lowered = jax.jit(
-        lambda f, p: ionization_probability(f, grid, p)
-    ).lower(fields, PARAMS)
+    lowered = jax.jit(lambda f, p: ionization_probability(f, grid, p)).lower(
+        fields, PARAMS
+    )
     hlo = lowered.compile().as_text()
 
     # No tensor in the optimised module may carry a trailing size-1 pol axis
     # paired with a matching contraction; the cheap, robust proxy is that no
     # 2x2-or-larger dot/reduce over the pol dimension survives.
-    assert "dot(" not in hlo or "x1x1" not in hlo, (
-        "a size-1 polarization contraction survived into the compiled HLO"
-    )
+    assert (
+        "dot(" not in hlo or "x1x1" not in hlo
+    ), "a size-1 polarization contraction survived into the compiled HLO"
 
 
 @pytest.mark.slow
@@ -245,6 +241,6 @@ def test_helicity_weight_is_consistent_with_the_diagonal():
                 want = -(uu[i] - c * vv[i]) * (uu[j] + c * vv[j])
                 if i == j:
                     want += 2.0 * complex(term0[0, 0])
-                assert abs(M[i, j] - want) < 1e-12 * max(abs(want), 1.0), (
-                    f"a5={a5} a6={a6} M[{i},{j}]: {M[i,j]} vs {want}"
-                )
+                assert abs(M[i, j] - want) < 1e-12 * max(
+                    abs(want), 1.0
+                ), f"a5={a5} a6={a6} M[{i},{j}]: {M[i, j]} vs {want}"

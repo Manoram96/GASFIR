@@ -22,9 +22,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 import argon_config as cfg  # noqa: E402
-from argon_step1_legacy import pin_cma_seed  # noqa: E402
-
 import lmfit  # noqa: E402
+from argon_step1_legacy import pin_cma_seed  # noqa: E402
 from gasfir.retrieval import run_global_search  # noqa: E402
 
 # A rough, non-separable surrogate for the real chi2 surface: 20 "data points",
@@ -55,8 +54,11 @@ def main() -> None:
         params.add(k, value=cfg.START[k], min=lo, max=hi, vary=True)
 
     p_out, es_result = run_global_search(
-        residual_fn, params, method="cma",
-        cma_sigma0=cfg.CMA_SIGMA0, cma_maxiter=cfg.CMA_MAXFEVALS,
+        residual_fn,
+        params,
+        method="cma",
+        cma_sigma0=cfg.CMA_SIGMA0,
+        cma_maxiter=cfg.CMA_MAXFEVALS,
     )
     x_legacy = np.array([p_out[k].value for k in cfg.VARY])
     f_legacy = float(es_result.fbest)
@@ -68,18 +70,26 @@ def main() -> None:
         return float(np.sum(residual_vector(theta) ** 2))
 
     x_local, f_local, n_local, _ = cfg.run_cma(
-        objective, np.array([cfg.START[k] for k in cfg.VARY]),
-        n_data=60 - 3, verbose=False,
+        objective,
+        np.array([cfg.START[k] for k in cfg.VARY]),
+        n_data=60 - 3,
+        verbose=False,
     )
 
-    print(f"legacy run_global_search: {n_eval_legacy[0]:4d} evals  "
-          f"f={f_legacy:.10g}  x={np.round(x_legacy, 8)}")
-    print(f"argon_config.run_cma:     {n_eval_local[0]:4d} evals  "
-          f"f={f_local:.10g}  x={np.round(x_local, 8)}")
+    print(
+        f"legacy run_global_search: {n_eval_legacy[0]:4d} evals  "
+        f"f={f_legacy:.10g}  x={np.round(x_legacy, 8)}"
+    )
+    print(
+        f"argon_config.run_cma:     {n_eval_local[0]:4d} evals  "
+        f"f={f_local:.10g}  x={np.round(x_local, 8)}"
+    )
 
-    ok = (n_eval_legacy[0] == n_eval_local[0]
-          and np.allclose(x_legacy, x_local, rtol=0, atol=0)
-          and f_legacy == f_local)
+    ok = (
+        n_eval_legacy[0] == n_eval_local[0]
+        and np.allclose(x_legacy, x_local, rtol=0, atol=0)
+        and f_legacy == f_local
+    )
     print("\nPARITY OK" if ok else "\nPARITY MISMATCH")
     sys.exit(0 if ok else 1)
 

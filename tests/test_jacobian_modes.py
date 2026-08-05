@@ -35,8 +35,11 @@ def _problem(lo=-10.0, hi=10.0, start=(0.7, -1.3, 2.1)):
 
     def residual(values):
         x = jnp.array([values["p0"], values["p1"], values["p2"]])
-        return (jnp.asarray(C) @ x + jnp.asarray(s) * x[0] * x[1]
-                + jnp.asarray(q) * x[2] ** 3)
+        return (
+            jnp.asarray(C) @ x
+            + jnp.asarray(s) * x[0] * x[1]
+            + jnp.asarray(q) * x[2] ** 3
+        )
 
     def exact(x):
         J = C.copy()
@@ -75,21 +78,20 @@ def test_modes_agree_with_each_other():
     out = {}
     for mode in MODES:
         jac, _, _ = make_jacobian(
-            residual, params, RetrievalConfig(lm_jacobian_mode=mode,
-                                              verbose=False))
+            residual, params, RetrievalConfig(lm_jacobian_mode=mode, verbose=False)
+        )
         out[mode] = jac(params.to_vector())
-    assert np.allclose(out["columnwise"], out["batched"], rtol=1e-12,
-                       atol=1e-12)
+    assert np.allclose(out["columnwise"], out["batched"], rtol=1e-12, atol=1e-12)
     assert np.allclose(out["fd"], out["batched"], rtol=1e-4, atol=1e-4)
 
 
-@pytest.mark.parametrize("mode,width", [("fd", 0), ("columnwise", 1),
-                                        ("batched", 3)])
+@pytest.mark.parametrize("mode,width", [("fd", 0), ("columnwise", 1), ("batched", 3)])
 def test_tangent_width_is_declared_per_mode(mode, width):
     """The width drives the pulse chunk, so getting it wrong costs memory."""
     residual, _, params = _problem()
-    make_jacobian(residual, params,
-                  RetrievalConfig(lm_jacobian_mode=mode, verbose=False))
+    make_jacobian(
+        residual, params, RetrievalConfig(lm_jacobian_mode=mode, verbose=False)
+    )
     assert R.get_tangent_width() == width
 
 
@@ -97,7 +99,8 @@ def test_fd_reuses_the_supplied_base_residual():
     """LM passes the residual it already has; that must not change the answer."""
     residual, _, params = _problem()
     jac, _, res = make_jacobian(
-        residual, params, RetrievalConfig(lm_jacobian_mode="fd", verbose=False))
+        residual, params, RetrievalConfig(lm_jacobian_mode="fd", verbose=False)
+    )
     x = params.to_vector()
     r0 = np.asarray(res(jnp.asarray(x)))
     assert np.allclose(jac(x, r0), jac(x, None), rtol=0, atol=0)
@@ -108,11 +111,13 @@ def test_fd_steps_inward_at_an_upper_bound():
     residual, exact, _ = _problem()
     p = Parameters()
     # p0 sits exactly on its upper bound.
-    for i, (v, lo, hi) in enumerate([(2.0, -10.0, 2.0), (-1.3, -10.0, 10.0),
-                                     (2.1, -10.0, 10.0)]):
+    for i, (v, lo, hi) in enumerate(
+        [(2.0, -10.0, 2.0), (-1.3, -10.0, 10.0), (2.1, -10.0, 10.0)]
+    ):
         p.add(f"p{i}", v, vary=True, min=lo, max=hi)
     jac, _, _ = make_jacobian(
-        residual, p, RetrievalConfig(lm_jacobian_mode="fd", verbose=False))
+        residual, p, RetrievalConfig(lm_jacobian_mode="fd", verbose=False)
+    )
     got = jac(p.to_vector())
     assert np.all(np.isfinite(got))
     assert np.allclose(got, exact(p.to_vector()), rtol=1e-4, atol=1e-4)
@@ -126,8 +131,10 @@ def test_fd_step_size_is_configurable():
 
     def err(h):
         jac, _, _ = make_jacobian(
-            residual, params,
-            RetrievalConfig(lm_jacobian_mode="fd", lm_fd_step=h, verbose=False))
+            residual,
+            params,
+            RetrievalConfig(lm_jacobian_mode="fd", lm_fd_step=h, verbose=False),
+        )
         return np.abs(jac(x) - want).max()
 
     # Truncation ~ h*|f''|/2 from the cubic term, so a huge step is
@@ -139,8 +146,9 @@ def test_auto_avoids_ad_when_memory_is_tight():
     residual, _, params = _problem()
     R.set_bytes_per_element(256.0)
     try:
-        cfg = RetrievalConfig(lm_jacobian_mode="auto", verbose=False,
-                              max_grid_elements=6_340_000)
+        cfg = RetrievalConfig(
+            lm_jacobian_mode="auto", verbose=False, max_grid_elements=6_340_000
+        )
         _, mode, _ = make_jacobian(residual, params, cfg)
         # 6.34M x 256 x (1 + 3) = 6.5 GB batched; only a large node takes it.
         assert mode in {"columnwise", "batched"}
@@ -151,9 +159,10 @@ def test_auto_avoids_ad_when_memory_is_tight():
 def test_auto_without_grid_size_takes_the_safe_path():
     residual, _, params = _problem()
     _, mode, _ = make_jacobian(
-        residual, params,
-        RetrievalConfig(lm_jacobian_mode="auto", max_grid_elements=None,
-                        verbose=False))
+        residual,
+        params,
+        RetrievalConfig(lm_jacobian_mode="auto", max_grid_elements=None, verbose=False),
+    )
     assert mode == "columnwise"
 
 
@@ -187,7 +196,8 @@ def test_fd_falls_back_to_the_other_side_at_a_cliff():
     """Forward step lands in NaN; the backward step must be used instead."""
     residual, exact, params = _cliff_problem()
     jac, _, _ = make_jacobian(
-        residual, params, RetrievalConfig(lm_jacobian_mode="fd", verbose=False))
+        residual, params, RetrievalConfig(lm_jacobian_mode="fd", verbose=False)
+    )
     J = jac(params.to_vector())
     assert np.all(np.isfinite(J)), J
     assert np.allclose(J, exact(params.to_vector()), rtol=1e-4, atol=1e-4)
@@ -195,6 +205,7 @@ def test_fd_falls_back_to_the_other_side_at_a_cliff():
 
 def test_fd_zeroes_a_column_that_is_non_finite_on_both_sides():
     """Better a zero column than a NaN that poisons the whole linear system."""
+
     def residual(values):
         x = jnp.array([values["p0"], values["p1"]])
         return jnp.where(jnp.abs(x[0]) > 1e-12, jnp.nan, x)
@@ -203,7 +214,8 @@ def test_fd_zeroes_a_column_that_is_non_finite_on_both_sides():
     p.add("p0", 0.0, vary=True, min=-1.0, max=1.0)
     p.add("p1", 0.0, vary=True, min=-1.0, max=1.0)
     jac, _, _ = make_jacobian(
-        residual, p, RetrievalConfig(lm_jacobian_mode="fd", verbose=False))
+        residual, p, RetrievalConfig(lm_jacobian_mode="fd", verbose=False)
+    )
     J = jac(p.to_vector())
     assert np.all(np.isfinite(J))
     assert np.allclose(J[:, 0], 0.0)

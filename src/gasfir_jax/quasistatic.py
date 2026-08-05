@@ -221,10 +221,14 @@ def f_from_moments(mom: Moments, T, params: KernelParams):
     """``f(T)`` -- the pre-exponential, matching ``kernel.gasfir_bilinear``."""
     a1 = params.a1
     term0 = 1j / (T + 1j * a1)
-    bilinear = mom.Ep * mom.Em * (
-        2.0 * term0
-        - 4.0 * params.a6 * mom.xi1
-        - 4.0 * params.a5 * mom.xi2 * term0 * term0 * T * T
+    bilinear = (
+        mom.Ep
+        * mom.Em
+        * (
+            2.0 * term0
+            - 4.0 * params.a6 * mom.xi1
+            - 4.0 * params.a5 * mom.xi2 * term0 * term0 * T * T
+        )
     )
     return (1j * jnp.pi) ** 1.5 * params.a0 * term0 ** (1.5 + params.a4) * bilinear
 
@@ -327,13 +331,18 @@ def saddle_point_rate(moments_fn: Callable, params: KernelParams, T0):
     Returns:
         Real scalar rate.
     """
-    phi = lambda T: phase_from_moments(moments_fn(T), T, params)
+
+    def phi(T):
+        return phase_from_moments(moments_fn(T), T, params)
+
     T_s = solve_saddle(phi, T0)
 
     d2phi = jax.grad(jax.grad(phi, holomorphic=True), holomorphic=True)
     width = jnp.sqrt(2.0 * jnp.pi / (-d2phi(T_s)))
 
-    return jnp.real(f_from_moments(moments_fn(T_s), T_s, params) * jnp.exp(phi(T_s)) * width)
+    return jnp.real(
+        f_from_moments(moments_fn(T_s), T_s, params) * jnp.exp(phi(T_s)) * width
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -362,15 +371,17 @@ def quasistatic_rate(field, params: KernelParams, m_eff=None, alpha_pol=None):
 
     def one(E):
         T0 = analytic_static_saddle(E, params, m_eff, alpha_pol)
-        mom = lambda T: static_moments(E, T, m_eff, alpha_pol)
+
+        def mom(T):
+            return static_moments(E, T, m_eff, alpha_pol)
+
         return saddle_point_rate(mom, params, T0)
 
     return jnp.where(nonzero, jax.vmap(one)(safe_E), 0.0)
 
 
 @jax.jit
-def monochromatic_rate(E0, omega, t, params: KernelParams, m_eff=None,
-                       alpha_pol=None):
+def monochromatic_rate(E0, omega, t, params: KernelParams, m_eff=None, alpha_pol=None):
     r"""Saddle-point rate for :math:`E_0\cos(\omega t)`, at ionization moment(s) ``t``.
 
     This is the *non-adiabatic* counterpart of :func:`quasistatic_rate`: the
@@ -399,7 +410,10 @@ def monochromatic_rate(E0, omega, t, params: KernelParams, m_eff=None,
     def one(ti, Ei):
         # start from the static saddle at the instantaneous field
         T0 = analytic_static_saddle(Ei, params, m_eff, alpha_pol)
-        mom = lambda T: monochromatic_moments(E0, omega, ti, T, m_eff, alpha_pol)
+
+        def mom(T):
+            return monochromatic_moments(E0, omega, ti, T, m_eff, alpha_pol)
+
         return saddle_point_rate(mom, params, T0)
 
     return jnp.where(nonzero, jax.vmap(one)(t, safe_E), 0.0)
@@ -465,8 +479,14 @@ def adk_rate(field, Ip, Z: float = 1.0, l: int = 0, m: int | None = None):
 TONG_LIN_ALPHA = {0.5: 6.0, 0.90: 7.0, 0.58: 9.0, 0.79: 9.0}  # H, He, Ar, Ne
 
 
-def tong_lin_rate(field, Ip, Z: float = 1.0, l: int = 0, m: int | None = None,
-                  alpha: float | None = None):
+def tong_lin_rate(
+    field,
+    Ip,
+    Z: float = 1.0,
+    l: int = 0,
+    m: int | None = None,
+    alpha: float | None = None,
+):
     """ADK with the Tong--Lin Coulomb correction ``exp(-alpha F / (kappa^3 Ip))``.
 
     Args:

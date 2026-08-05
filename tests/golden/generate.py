@@ -17,10 +17,9 @@ import platform
 import subprocess
 from pathlib import Path
 
-import numpy as np
-
 import gasfir
-from gasfir.kernels import KernelParams, Kernel_jit
+import numpy as np
+from gasfir.kernels import Kernel_jit, KernelParams
 from gasfir.pulse import create_pulse
 from gasfir.utils import integrate_oscillating_function_jit as IOF
 
@@ -38,16 +37,37 @@ PULSES = [
 # Parameter sets exercised.  H_SFA/H_diabatic are atomic (m_eff == 1);
 # SiO2_Ulmic is a solid and is the only path that touches m_eff != 1.
 PARAM_SETS = {
-    "H_SFA": dict(a0=3.376633520215513, a1=3.5, a2=2.035789354025642,
-                  E_g=0.5, a3=0.27574597131861167, a4=0.0),
-    "H_diabatic": dict(a0=6.5145636716865285, a1=3.5, a2=3.412961064100051,
-                       E_g=0.5, a3=3.1901975961759295, a4=-0.5),
-    "custom_a4pos": dict(a0=1.0, a1=1.0, a2=1.0, E_g=0.5, a3=0.0, a4=1.0,
-                         a5=1.0, a6=1.0),
-    "SiO2_like": dict(a0=0.0194, a1=1.5, a2=0.8, E_g=0.347, a3=-5.68,
-                      a4=0.0, m_eff=0.235),
-    "with_alphaPol": dict(a0=3.376633520215513, a1=3.5, a2=2.035789354025642,
-                          E_g=0.5, a3=0.27574597131861167, a4=0.0, αPol=0.7),
+    "H_SFA": dict(
+        a0=3.376633520215513,
+        a1=3.5,
+        a2=2.035789354025642,
+        E_g=0.5,
+        a3=0.27574597131861167,
+        a4=0.0,
+    ),
+    "H_diabatic": dict(
+        a0=6.5145636716865285,
+        a1=3.5,
+        a2=3.412961064100051,
+        E_g=0.5,
+        a3=3.1901975961759295,
+        a4=-0.5,
+    ),
+    "custom_a4pos": dict(
+        a0=1.0, a1=1.0, a2=1.0, E_g=0.5, a3=0.0, a4=1.0, a5=1.0, a6=1.0
+    ),
+    "SiO2_like": dict(
+        a0=0.0194, a1=1.5, a2=0.8, E_g=0.347, a3=-5.68, a4=0.0, m_eff=0.235
+    ),
+    "with_alphaPol": dict(
+        a0=3.376633520215513,
+        a1=3.5,
+        a2=2.035789354025642,
+        E_g=0.5,
+        a3=0.27574597131861167,
+        a4=0.0,
+        αPol=0.7,
+    ),
 }
 
 DT, DTT = 2.0, 0.25
@@ -111,7 +131,9 @@ def main() -> None:
 
     try:
         commit = subprocess.check_output(
-            ["git", "rev-parse", "HEAD"], cwd=Path(gasfir.__file__).parents[2], text=True
+            ["git", "rev-parse", "HEAD"],
+            cwd=Path(gasfir.__file__).parents[2],
+            text=True,
         ).strip()
     except Exception:
         commit = "unknown"
@@ -125,8 +147,9 @@ def main() -> None:
         "dt": DT,
         "dT": DTT,
         "pulses": [list(p) for p in PULSES],
-        "param_sets": {k: {kk: float(vv) for kk, vv in v.items()}
-                       for k, v in PARAM_SETS.items()},
+        "param_sets": {
+            k: {kk: float(vv) for kk, vv in v.items()} for k, v in PARAM_SETS.items()
+        },
     }
     (HERE / "MANIFEST.json").write_text(json.dumps(manifest, indent=2))
     print(f"\nwrote golden data to {HERE}")

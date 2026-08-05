@@ -47,10 +47,17 @@ def result(chain):
     for k, v in zip(NAMES, flat.mean(0)):
         p.add(k, float(v), vary=True, min=-10.0, max=30.0)
     p.set_stderr(flat.std(0))
-    r = RetrievalResult(params=p, var_names=list(NAMES), chisqr=6.7e4,
-                        redchi=1462.1, ndata=51, nvarys=5,
-                        flat_samples=flat, covar=np.cov(flat.T),
-                        method="global,local,mcmc")
+    r = RetrievalResult(
+        params=p,
+        var_names=list(NAMES),
+        chisqr=6.7e4,
+        redchi=1462.1,
+        ndata=51,
+        nvarys=5,
+        flat_samples=flat,
+        covar=np.cov(flat.T),
+        method="global,local,mcmc",
+    )
     r.snap = clean_report(r.params)
     return r
 
@@ -71,8 +78,7 @@ def test_latex_summary_contains_every_parameter(tmp_path, result):
 
 
 def test_latex_summary_reports_validation(tmp_path, result):
-    result.val_stats = {"held_out": {"N": 2303, "redchi": 3.2e3,
-                                     "rmse": 1.4e-3}}
+    result.val_stats = {"held_out": {"N": 2303, "redchi": 3.2e3, "rmse": 1.4e-3}}
     p = tmp_path / "s.tex"
     generate_latex_summary(result, p)
     assert "2303" in p.read_text()
@@ -157,20 +163,27 @@ def _cross():
     g = rng.uniform(0.5, 12, n)
     oc = rng.choice([1.0, 2.0, 3.0], n)
     return cross_tabulate(
-        rng.normal(0, 30, n), np.full(n, 1e-2), np.full(n, 2e-2),
+        rng.normal(0, 30, n),
+        np.full(n, 1e-2),
+        np.full(n, 2e-2),
         [(f"{c:.0f}-cycle", oc == c) for c in (1.0, 2.0, 3.0)],
         [("<1", g < 1), ("1-5", (g >= 1) & (g < 5)), (">5", g >= 5)],
-        row_label="duration", col_label="Keldysh gamma")
+        row_label="duration",
+        col_label="Keldysh gamma",
+    )
 
 
-@pytest.mark.parametrize("raw,want", [
-    ("RMS relative error (%)", r"RMS relative error (\%)"),
-    ("a_b", r"a\_b"),
-    ("x & y", r"x \& y"),
-    ("50$", r"50\$"),
-    ("#1", r"\#1"),
-    ("I >= 1e14", "I >= 1e14"),          # < and > need fontenc, not escaping
-])
+@pytest.mark.parametrize(
+    "raw,want",
+    [
+        ("RMS relative error (%)", r"RMS relative error (\%)"),
+        ("a_b", r"a\_b"),
+        ("x & y", r"x \& y"),
+        ("50$", r"50\$"),
+        ("#1", r"\#1"),
+        ("I >= 1e14", "I >= 1e14"),  # < and > need fontenc, not escaping
+    ],
+)
 def test_latex_escape(raw, want):
     assert _latex_escape(raw) == want
 
@@ -197,9 +210,13 @@ def test_report_escapes_the_percent_in_a_metric_caption(tmp_path, result):
     caption swallowed the \label that followed it."""
     p = tmp_path / "r.tex"
     generate_latex_report(
-        result, p, medium_name="H", cross_tables=[
-            (f"Held-out {METRIC_SPECS['rms_rel_pct'][0]}.", _cross(),
-             "rms_rel_pct")])
+        result,
+        p,
+        medium_name="H",
+        cross_tables=[
+            (f"Held-out {METRIC_SPECS['rms_rel_pct'][0]}.", _cross(), "rms_rel_pct")
+        ],
+    )
     text = p.read_text()
     assert r"error (\%)" in text
     # Regression the other way: escaped once, not twice.
@@ -231,9 +248,16 @@ def test_report_flags_a_degenerate_pair(tmp_path):
     for i in range(2):
         p_.add(f"p{i}", float(flat[:, i].mean()), vary=True, min=-9, max=9)
     p_.set_stderr(flat.std(0))
-    res = RetrievalResult(params=p_, var_names=["p0", "p1"], chisqr=1.0,
-                          redchi=1.0, ndata=9, nvarys=2, flat_samples=flat,
-                          covar=np.cov(flat.T))
+    res = RetrievalResult(
+        params=p_,
+        var_names=["p0", "p1"],
+        chisqr=1.0,
+        redchi=1.0,
+        ndata=9,
+        nvarys=2,
+        flat_samples=flat,
+        covar=np.cov(flat.T),
+    )
     res.snap = clean_report(res.params)
     out = tmp_path / "r.tex"
     generate_latex_report(res, out)
@@ -241,8 +265,9 @@ def test_report_flags_a_degenerate_pair(tmp_path):
 
 
 def test_report_leaves_no_temporary_files(tmp_path, result):
-    generate_latex_report(result, tmp_path / "r.tex",
-                          cross_tables=[("c", _cross(), "redchi")])
+    generate_latex_report(
+        result, tmp_path / "r.tex", cross_tables=[("c", _cross(), "redchi")]
+    )
     assert not list(tmp_path.glob("*.tmp"))
 
 
@@ -256,13 +281,21 @@ def test_report_actually_compiles(tmp_path, result, chain):
     generate_trace_plot(chain, NAMES, tmp_path / "trace.png")
     tex = tmp_path / "report.tex"
     generate_latex_report(
-        result, tex, medium_name="H",
+        result,
+        tex,
+        medium_name="H",
         figures=[("Corner.", "corner.png"), ("Traces.", "trace.png")],
-        cross_tables=[(f"Held-out {METRIC_SPECS[m][0]}.", _cross(), m)
-                      for m in ("rms_rel_pct", "bias_rel")],
-        notes=[r"Chain is short; widths are provisional."])
-    r = subprocess.run(["pdflatex", "-interaction=nonstopmode",
-                        "-halt-on-error", tex.name],
-                       cwd=tmp_path, capture_output=True, text=True)
+        cross_tables=[
+            (f"Held-out {METRIC_SPECS[m][0]}.", _cross(), m)
+            for m in ("rms_rel_pct", "bias_rel")
+        ],
+        notes=[r"Chain is short; widths are provisional."],
+    )
+    r = subprocess.run(
+        ["pdflatex", "-interaction=nonstopmode", "-halt-on-error", tex.name],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+    )
     assert r.returncode == 0, r.stdout[-2500:]
     assert (tmp_path / "report.pdf").stat().st_size > 0

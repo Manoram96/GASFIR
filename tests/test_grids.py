@@ -136,8 +136,7 @@ def test_grid_is_hashable_and_usable_as_a_static_argument():
 def test_exact_window_allows_off_lattice_dT():
     """Spectral dT need not sit on the integer lattice, which is what
     exact_window exists for."""
-    g = Grid(t_min=-100.0, t_max=100.0, dt=2.0, dT=2.0 / 7.0,
-             exact_window=True)
+    g = Grid(t_min=-100.0, t_max=100.0, dt=2.0, dT=2.0 / 7.0, exact_window=True)
     assert g.n_T > 0
     assert np.isfinite(g.T_grid).all()
 
@@ -218,7 +217,6 @@ def test_a_tighter_target_asks_for_a_finer_grid():
 
 def test_mixed_wavelengths_take_the_shortest():
     """One grid serves the whole bucket, so it must satisfy the bluest pulse."""
-    mixed = [create_pulse(200.0, 1e14, 0.0, 2.0),
-             create_pulse(1200.0, 1e14, 0.0, 2.0)]
+    mixed = [create_pulse(200.0, 1e14, 0.0, 2.0), create_pulse(1200.0, 1e14, 0.0, 2.0)]
     only_red = [create_pulse(1200.0, 1e14, 0.0, 2.0)]
     assert dT_for_pulses(mixed, dt=2.0) <= dT_for_pulses(only_red, dt=2.0)

@@ -116,9 +116,7 @@ def _forward_subintegrals(y: jnp.ndarray, d) -> jnp.ndarray:
     return (d / 3.0) * (1.25 * y[:-2] + 2.0 * y[1:-1] - 0.25 * y[2:])
 
 
-def cumulative_simpson(
-    y: jnp.ndarray, x: jnp.ndarray, axis: int = 0
-) -> jnp.ndarray:
+def cumulative_simpson(y: jnp.ndarray, x: jnp.ndarray, axis: int = 0) -> jnp.ndarray:
     """Cumulative Simpson integral with a leading zero, on a **uniform** grid.
 
     Reproduces ``scipy.integrate.cumulative_simpson(y, x=x, initial=0.0)``:
@@ -171,9 +169,7 @@ def cumulative_simpson(
     steps = steps.at[odd].set(h2[odd - 1])
     steps = steps.at[-1].set(h2[-1])  # last interval: backward stencil only
 
-    out = jnp.concatenate(
-        [jnp.zeros_like(y[:1]), jnp.cumsum(steps, axis=0)], axis=0
-    )
+    out = jnp.concatenate([jnp.zeros_like(y[:1]), jnp.cumsum(steps, axis=0)], axis=0)
     return jnp.moveaxis(out, 0, axis)
 
 

@@ -33,6 +33,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 import scan_retrieval as S  # noqa: E402
+
 from gasfir_jax import resources as R  # noqa: E402
 from gasfir_jax.retrieval import (  # noqa: E402
     Parameters,
@@ -69,18 +70,21 @@ def time_one_jacobian(mode, spec, buckets, params):
     compile, i.e. it timed the compiler.  With the persistent cache off there is
     nothing to absorb that, so the distinction is the whole measurement.
     """
-    R.set_tangent_width(0 if mode == "fd" else
-                        (1 if mode == "columnwise" else len(params.free_names)))
+    R.set_tangent_width(
+        0 if mode == "fd" else (1 if mode == "columnwise" else len(params.free_names))
+    )
     residual = S.make_residual(buckets, "auto", spec["E_g"])
-    cfg = RetrievalConfig(lm_jacobian_mode=mode, verbose=False,
-                          max_grid_elements=max(b.grid.n_T * b.grid.n_t
-                                                for b in buckets))
+    cfg = RetrievalConfig(
+        lm_jacobian_mode=mode,
+        verbose=False,
+        max_grid_elements=max(b.grid.n_T * b.grid.n_t for b in buckets),
+    )
     jac, resolved, res = make_jacobian(residual, params, cfg)
     x0 = params.to_vector()
 
     t0 = time.perf_counter()
     r0 = np.asarray(res(jnp.asarray(x0)))
-    J = jac(x0, r0)                          # first call: compiles
+    J = jac(x0, r0)  # first call: compiles
     t_compile = time.perf_counter() - t0
 
     ts = []
@@ -88,17 +92,20 @@ def time_one_jacobian(mode, spec, buckets, params):
         t0 = time.perf_counter()
         jac(x0, r0)
         ts.append(time.perf_counter() - t0)
-    chunk = R.plan_kernel(max(b.grid.n_T * b.grid.n_t for b in buckets),
-                          max(len(b) for b in buckets)).pulse_chunk
+    chunk = R.plan_kernel(
+        max(b.grid.n_T * b.grid.n_t for b in buckets), max(len(b) for b in buckets)
+    ).pulse_chunk
     return float(np.median(ts)), np.asarray(J), chunk, t_compile
 
 
 def main():
     spec, table, buckets, params = build()
     n_free = len(params.free_names)
-    print(f"H fit set: {len(table)} pulses, {n_free} free params, "
-          f"{sum(len(b)*b.grid.n_T*b.grid.n_t for b in buckets)/1e6:.0f}M "
-          f"kernel elements")
+    print(
+        f"H fit set: {len(table)} pulses, {n_free} free params, "
+        f"{sum(len(b)*b.grid.n_T*b.grid.n_t for b in buckets)/1e6:.0f}M "
+        f"kernel elements"
+    )
     print(f"  {R.detect().describe()}")
 
     # One plain residual for reference, at tangent width 0.
@@ -124,9 +131,11 @@ def main():
     if peak_batched <= R.detect().memory_bytes:
         modes.append("batched")
     else:
-        print(f"  skipping 'batched': estimated peak "
-              f"{peak_batched/1e9:.1f} GB exceeds the "
-              f"{R.detect().memory_bytes/1e9:.1f} GB budget\n")
+        print(
+            f"  skipping 'batched': estimated peak "
+            f"{peak_batched/1e9:.1f} GB exceeds the "
+            f"{R.detect().memory_bytes/1e9:.1f} GB budget\n"
+        )
 
     # Interleave the modes so a drifting machine cannot favour one of them.
     order = modes * 2
@@ -134,7 +143,7 @@ def main():
     for mode in order:
         try:
             t, J, chunk, first = time_one_jacobian(mode, spec, buckets, params)
-        except Exception as e:                            # noqa: BLE001
+        except Exception as e:  # noqa: BLE001
             print(f"  {mode:11s} FAILED: {type(e).__name__}: {e}")
             seen.add(mode)
             continue
@@ -144,20 +153,25 @@ def main():
         if mode not in seen:
             seen.add(mode)
 
-    print(f"  {'mode':12s}{'per Jacobian':>14s}{'x residual':>12s}"
-          f"{'pulse chunk':>13s}{'compile':>17s}")
+    print(
+        f"  {'mode':12s}{'per Jacobian':>14s}{'x residual':>12s}"
+        f"{'pulse chunk':>13s}{'compile':>17s}"
+    )
     print("  " + "-" * 68)
     for mode in ("fd", "columnwise", "batched"):
         if mode not in results:
             continue
         t, J, chunk, first = results[mode]
-        print(f"  {mode:12s}{t*1e3:11.0f} ms{t/t_res:12.2f}{chunk:13d}"
-              f"{first:14.1f} s")
+        print(
+            f"  {mode:12s}{t*1e3:11.0f} ms{t/t_res:12.2f}{chunk:13d}" f"{first:14.1f} s"
+        )
 
     if "fd" in results and "columnwise" in results:
         tf, tc = results["fd"][0], results["columnwise"][0]
-        print(f"\n  fd vs columnwise: {tc/tf:.2f}x "
-              f"({'fd faster' if tf < tc else 'columnwise faster'})")
+        print(
+            f"\n  fd vs columnwise: {tc/tf:.2f}x "
+            f"({'fd faster' if tf < tc else 'columnwise faster'})"
+        )
 
     # Which FD step is actually right?  scipy's sqrt(eps) assumes a residual
     # accurate to machine epsilon; with fast-math on, this one is not.  Error
@@ -171,12 +185,15 @@ def main():
         for h in (1e-9, 1.5e-8, 1e-7, 1e-6, 1e-5, 1e-4, 1e-3):
             R.set_tangent_width(0)
             resid = S.make_residual(buckets, "auto", spec["E_g"])
-            cfg = RetrievalConfig(lm_jacobian_mode="fd", lm_max_iter=0,
-                                  lm_fd_step=h, verbose=False)
+            cfg = RetrievalConfig(
+                lm_jacobian_mode="fd", lm_max_iter=0, lm_fd_step=h, verbose=False
+            )
             _, inf = run_local_polish(resid, params, cfg)
             rel = np.abs(np.asarray(inf["jacobian"]) - Jad) / scale
-            print(f"    h={h:8.1e}   max {rel.max():.3e}   "
-                  f"median {np.median(rel):.3e}")
+            print(
+                f"    h={h:8.1e}   max {rel.max():.3e}   "
+                f"median {np.median(rel):.3e}"
+            )
 
     # Accuracy: FD against forward-mode AD, which is exact to rounding.
     ref = results.get("batched", results.get("columnwise"))
@@ -184,13 +201,17 @@ def main():
         Jfd, Jad = results["fd"][1], ref[1]
         scale = np.maximum(np.abs(Jad).max(axis=0), 1e-300)
         rel = np.abs(Jfd - Jad) / scale
-        print(f"\n  FD vs AD Jacobian: max column-relative deviation "
-              f"{rel.max():.2e}, median {np.median(rel):.2e}")
+        print(
+            f"\n  FD vs AD Jacobian: max column-relative deviation "
+            f"{rel.max():.2e}, median {np.median(rel):.2e}"
+        )
         print("  per parameter:")
         for j, k in enumerate(params.free_names):
             print(f"    {k:10s} max {rel[:, j].max():.2e}")
-        print("\n  (reduced chi2 is O(1e3) here, so anything below ~1e-3 is "
-              "irrelevant to the fit)")
+        print(
+            "\n  (reduced chi2 is O(1e3) here, so anything below ~1e-3 is "
+            "irrelevant to the fit)"
+        )
 
 
 if __name__ == "__main__":

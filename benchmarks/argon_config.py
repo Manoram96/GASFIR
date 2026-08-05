@@ -39,6 +39,7 @@ def results_path(name: str) -> Path:
         tag += f"_dT{DTT:g}"
     return Path(__file__).resolve().parent / f"results_{name}_{tag}.json"
 
+
 #: All 2-cycle pulses below 1000 nm.
 FILTER = "FWHM_OC == 2 and wavel < 1000"
 
@@ -142,8 +143,15 @@ def cma_options(n_vars, maxfevals=CMA_MAXFEVALS, seed=SEED):
     return opts
 
 
-def run_cma(objective, x0_phys, n_data=1, maxfevals=CMA_MAXFEVALS,
-            sigma0=CMA_SIGMA0, seed=SEED, verbose=True):
+def run_cma(
+    objective,
+    x0_phys,
+    n_data=1,
+    maxfevals=CMA_MAXFEVALS,
+    sigma0=CMA_SIGMA0,
+    seed=SEED,
+    verbose=True,
+):
     """CMA-ES in normalised space, mirroring legacy's ``run_global_search``.
 
     Args:
@@ -176,8 +184,11 @@ def run_cma(objective, x0_phys, n_data=1, maxfevals=CMA_MAXFEVALS,
         return objective(denormalise(np.clip(u, 0.0, 1.0)))
 
     if verbose:
-        print(f"\n  {'Gen':>5s}  {'Evals':>6s}  {'Budget':>7s}  "
-              f"{'red-chi2 (best)':>16s}", flush=True)
+        print(
+            f"\n  {'Gen':>5s}  {'Evals':>6s}  {'Budget':>7s}  "
+            f"{'red-chi2 (best)':>16s}",
+            flush=True,
+        )
         print(f"  {'-'*5}  {'-'*6}  {'-'*7}  {'-'*16}", flush=True)
 
     plateau_win = max(20, maxfevals // 100)
@@ -194,30 +205,34 @@ def run_cma(objective, x0_phys, n_data=1, maxfevals=CMA_MAXFEVALS,
 
         chi2 = es.result.fbest
         gen = es.result.iterations
-        trace.append((int(es.result.evaluations), time.perf_counter() - t0,
-                      float(chi2)))
+        trace.append(
+            (int(es.result.evaluations), time.perf_counter() - t0, float(chi2))
+        )
         if verbose and (gen == 1 or gen % print_every == 0):
-            print(f"  {gen:5d}  {es.result.evaluations:6d}  "
-                  f"{100.0*es.result.evaluations/maxfevals:6.1f}%  "
-                  f"{chi2/n_data:16.4g}", flush=True)
+            print(
+                f"  {gen:5d}  {es.result.evaluations:6d}  "
+                f"{100.0*es.result.evaluations/maxfevals:6.1f}%  "
+                f"{chi2/n_data:16.4g}",
+                flush=True,
+            )
 
         history.append(chi2 / n_data)
         if len(history) >= plateau_win:
             oldest = history[-plateau_win]
             if (oldest - history[-1]) / max(oldest, 1e-12) < PLATEAU_THR:
                 if verbose:
-                    print(f"\n  [CMA-ES] Plateau -- improvement < "
-                          f"{PLATEAU_THR*100:.1f}% over {plateau_win} gens. "
-                          f"Stopping at {es.result.evaluations} evals.",
-                          flush=True)
+                    print(
+                        f"\n  [CMA-ES] Plateau -- improvement < "
+                        f"{PLATEAU_THR*100:.1f}% over {plateau_win} gens. "
+                        f"Stopping at {es.result.evaluations} evals.",
+                        flush=True,
+                    )
                 break
 
-    return (denormalise(es.result.xbest), float(es.result.fbest), n_eval[0],
-            trace)
+    return (denormalise(es.result.xbest), float(es.result.fbest), n_eval[0], trace)
 
 
-def run_de(objective, maxiter=DE_MAXITER, popsize=DE_POPSIZE, seed=SEED,
-           verbose=True):
+def run_de(objective, maxiter=DE_MAXITER, popsize=DE_POPSIZE, seed=SEED, verbose=True):
     """Differential evolution over the physical box.
 
     Legacy's DE branch is not usable as a reference: ``retrieval.py:763`` hands
@@ -261,6 +276,5 @@ def run_de(objective, maxiter=DE_MAXITER, popsize=DE_POPSIZE, seed=SEED,
         init="sobol",
     )
     if verbose:
-        print(f"  DE finished: {n_eval[0]} evaluations, best {res.fun:.6e}",
-              flush=True)
+        print(f"  DE finished: {n_eval[0]} evaluations, best {res.fun:.6e}", flush=True)
     return np.asarray(res.x), float(res.fun), n_eval[0], trace

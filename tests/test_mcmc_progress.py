@@ -40,8 +40,14 @@ def _gaussian_problem(d=3):
 
 
 def _cfg(**kw):
-    base = dict(mcmc_nsteps=20, mcmc_nwalkers=8, mcmc_seed=0,
-                mcmc_burn_fraction=0.25, mcmc_thin=1, verbose=True)
+    base = dict(
+        mcmc_nsteps=20,
+        mcmc_nwalkers=8,
+        mcmc_seed=0,
+        mcmc_burn_fraction=0.25,
+        mcmc_thin=1,
+        verbose=True,
+    )
     base.update(kw)
     return RetrievalConfig(**base)
 
@@ -77,8 +83,7 @@ def test_quiet_when_not_verbose(capsys):
 
 def test_header_says_where_the_chain_goes(capsys, tmp_path):
     residual, params, _, _ = _gaussian_problem()
-    run_mcmc(residual, params, _cfg(output_dir=str(tmp_path),
-                                    medium_name="X"))
+    run_mcmc(residual, params, _cfg(output_dir=str(tmp_path), medium_name="X"))
     out = capsys.readouterr().out
     assert "checkpointing to" in out and "walkers x" in out
 
@@ -94,9 +99,13 @@ def test_header_says_when_it_is_not_checkpointing(capsys):
 
 def test_chain_is_written_to_disk(tmp_path):
     residual, params, _, _ = _gaussian_problem()
-    _, info = run_mcmc(residual, params,
-                       _cfg(output_dir=str(tmp_path), medium_name="H",
-                            mcmc_flush_every=3, verbose=False))
+    _, info = run_mcmc(
+        residual,
+        params,
+        _cfg(
+            output_dir=str(tmp_path), medium_name="H", mcmc_flush_every=3, verbose=False
+        ),
+    )
     written = list(tmp_path.glob("chain_H.*"))
     assert written, list(tmp_path.iterdir())
     assert written[0].stat().st_size > 0
@@ -105,8 +114,14 @@ def test_chain_is_written_to_disk(tmp_path):
 
 def test_checkpoint_contents_match_the_returned_chain(tmp_path):
     residual, params, _, _ = _gaussian_problem()
-    cfg = _cfg(output_dir=str(tmp_path), medium_name="H", mcmc_flush_every=3,
-               verbose=False, mcmc_burn_fraction=0.0, mcmc_thin=1)
+    cfg = _cfg(
+        output_dir=str(tmp_path),
+        medium_name="H",
+        mcmc_flush_every=3,
+        verbose=False,
+        mcmc_burn_fraction=0.0,
+        mcmc_thin=1,
+    )
     _, info = run_mcmc(residual, params, cfg)
     path = next(iter(tmp_path.glob("chain_H.*")))
     if path.suffix == ".npz":
@@ -119,8 +134,10 @@ def test_checkpoint_contents_match_the_returned_chain(tmp_path):
             chain = h["chain"][...]
     assert chain.shape == (cfg.mcmc_nsteps, cfg.mcmc_nwalkers, 3)
     # The flattened samples the run returned are the same rows.
-    assert np.allclose(np.sort(chain.reshape(-1, 3), axis=0),
-                       np.sort(np.asarray(info["flat_samples"]), axis=0))
+    assert np.allclose(
+        np.sort(chain.reshape(-1, 3), axis=0),
+        np.sort(np.asarray(info["flat_samples"]), axis=0),
+    )
 
 
 def test_partial_chain_survives_a_crash(tmp_path):
@@ -138,9 +155,16 @@ def test_partial_chain_survives_a_crash(tmp_path):
     run_mcmc.__globals__["_stretch_step"] = exploding
     try:
         with pytest.raises(RuntimeError, match="simulated crash"):
-            run_mcmc(residual, params,
-                     _cfg(output_dir=str(tmp_path), medium_name="H",
-                          mcmc_flush_every=2, verbose=False))
+            run_mcmc(
+                residual,
+                params,
+                _cfg(
+                    output_dir=str(tmp_path),
+                    medium_name="H",
+                    mcmc_flush_every=2,
+                    verbose=False,
+                ),
+            )
     finally:
         run_mcmc.__globals__["_stretch_step"] = real
     written = list(tmp_path.glob("chain_H.*"))
@@ -184,10 +208,17 @@ def test_writer_roundtrip(tmp_path):
 def test_posterior_is_recovered():
     """Guards against the logging changes perturbing the sampler itself."""
     residual, params, mu, s = _gaussian_problem()
-    out, info = run_mcmc(residual, params,
-                         _cfg(mcmc_nsteps=400, mcmc_nwalkers=16,
-                              mcmc_burn_fraction=0.3, mcmc_thin=1,
-                              verbose=False))
+    out, info = run_mcmc(
+        residual,
+        params,
+        _cfg(
+            mcmc_nsteps=400,
+            mcmc_nwalkers=16,
+            mcmc_burn_fraction=0.3,
+            mcmc_thin=1,
+            verbose=False,
+        ),
+    )
     got = np.array([out[f"p{i}"].value for i in range(3)])
     err = np.array([out[f"p{i}"].stderr for i in range(3)])
     assert np.allclose(got, mu, atol=0.15 * s.max() + 0.05)
@@ -204,12 +235,15 @@ def test_unbounded_sampling_leaves_the_box():
     the box only truncates the marginal and understates sigma."""
     residual, params, mu, s = _gaussian_problem()
     # Box the first parameter well below its true value, then unbox it.
-    params["p0"].min, params["p0"].max = -5.0, 0.1     # true mu[0] = 0.5
-    boxed, _ = run_mcmc(residual, params,
-                        _cfg(mcmc_nsteps=300, mcmc_nwalkers=16, verbose=False))
-    free_, _ = run_mcmc(residual, params,
-                        _cfg(mcmc_nsteps=300, mcmc_nwalkers=16, verbose=False,
-                             mcmc_unbounded=True))
+    params["p0"].min, params["p0"].max = -5.0, 0.1  # true mu[0] = 0.5
+    boxed, _ = run_mcmc(
+        residual, params, _cfg(mcmc_nsteps=300, mcmc_nwalkers=16, verbose=False)
+    )
+    free_, _ = run_mcmc(
+        residual,
+        params,
+        _cfg(mcmc_nsteps=300, mcmc_nwalkers=16, verbose=False, mcmc_unbounded=True),
+    )
     # Boxed: pinned under the wall.  Unbounded: recovers the true value.
     assert boxed["p0"].value <= 0.1
     assert abs(free_["p0"].value - mu[0]) < 0.15
@@ -218,15 +252,18 @@ def test_unbounded_sampling_leaves_the_box():
 
 def test_unbounded_still_rejects_non_finite():
     """Removing the box must not admit regions that cannot be evaluated."""
+
     def residual(values):
         x = jnp.array([values["p0"]])
         return jnp.where(x[0] > 1.0, jnp.nan, (x - 0.0) / 0.2)
 
     p = Parameters()
     p.add("p0", 0.0, vary=True, min=-5.0, max=5.0)
-    out, info = run_mcmc(residual, p,
-                         _cfg(mcmc_nsteps=200, mcmc_nwalkers=8, verbose=False,
-                              mcmc_unbounded=True))
+    out, info = run_mcmc(
+        residual,
+        p,
+        _cfg(mcmc_nsteps=200, mcmc_nwalkers=8, verbose=False, mcmc_unbounded=True),
+    )
     assert np.all(np.isfinite(np.asarray(info["flat_samples"])))
     assert np.max(np.asarray(info["flat_samples"])) <= 1.0 + 1e-9
 

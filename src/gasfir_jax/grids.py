@@ -199,14 +199,16 @@ class Grid:
         t_min = min(float(a) for a, _ in intervals)
         t_max = max(float(b) for _, b in intervals)
         return cls(
-            t_min=t_min, t_max=t_max, dt=dt, dT=dT, n_pol=n_pol,
+            t_min=t_min,
+            t_max=t_max,
+            dt=dt,
+            dT=dT,
+            n_pol=n_pol,
             exact_window=exact_window,
         )
 
     def with_n_pol(self, n_pol: int) -> "Grid":
-        return Grid(
-            self.t_min, self.t_max, self.dt, self.dT, n_pol, self.exact_window
-        )
+        return Grid(self.t_min, self.t_max, self.dt, self.dT, n_pol, self.exact_window)
 
 
 # ---------------------------------------------------------------------------
@@ -233,8 +235,9 @@ DT_LAW_A, DT_LAW_B = 0.0164, 0.409
 DT_SPECTRAL_PERCENTILE = 90.0
 
 
-def spectral_wavelength_nm(pulse, percentile: float = DT_SPECTRAL_PERCENTILE,
-                           n_fft: int = 8192) -> float:
+def spectral_wavelength_nm(
+    pulse, percentile: float = DT_SPECTRAL_PERCENTILE, n_fft: int = 8192
+) -> float:
     r"""Effective wavelength from the pulse's own spectrum, in nm.
 
     Computed from ``E(t) = -dA/dt`` by FFT, so it is defined for *any* pulse --
@@ -253,7 +256,7 @@ def spectral_wavelength_nm(pulse, percentile: float = DT_SPECTRAL_PERCENTILE,
     A = np.asarray(jax.vmap(pulse.vector_potential)(jnp.asarray(t)))
     A = A[:, 0] if A.ndim > 1 else A
     w = 2.0 * np.pi * np.fft.rfftfreq(int(n_fft), d=dt)
-    power = np.abs(w * np.fft.rfft(A)) ** 2       # |E(w)|^2, since E = -dA/dt
+    power = np.abs(w * np.fft.rfft(A)) ** 2  # |E(w)|^2, since E = -dA/dt
     c = np.cumsum(power)
     if c[-1] <= 0:
         raise ValueError("pulse has no spectral power")
@@ -261,8 +264,9 @@ def spectral_wavelength_nm(pulse, percentile: float = DT_SPECTRAL_PERCENTILE,
     return float(AtomicUnits.wavelength_nm_to_omega_au(1.0) / w_p)
 
 
-def dT_for_pulses(pulses, dt: float, target: float = 1e-3,
-                  percentile: float = DT_SPECTRAL_PERCENTILE) -> float:
+def dT_for_pulses(
+    pulses, dt: float, target: float = 1e-3, percentile: float = DT_SPECTRAL_PERCENTILE
+) -> float:
     r"""Largest ``dT`` meeting ``target`` for every pulse, given ``dt``.
 
     Keyed to the shortest effective wavelength in the batch, because that pulse
@@ -287,6 +291,6 @@ def dT_for_pulses(pulses, dt: float, target: float = 1e-3,
     if not pulses:
         raise ValueError("need at least one pulse")
     lam = min(spectral_wavelength_nm(p, percentile) for p in pulses)
-    want = DT_LAW_A * lam ** DT_LAW_B * np.sqrt(target / 1e-3)
+    want = DT_LAW_A * lam**DT_LAW_B * np.sqrt(target / 1e-3)
     m = max(1, int(np.floor(dt / want)))
     return dt / m

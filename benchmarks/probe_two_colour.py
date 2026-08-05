@@ -19,7 +19,6 @@ import sys
 from pathlib import Path
 
 import jax
-import jax.numpy as jnp
 import numpy as np
 import pandas as pd
 
@@ -52,8 +51,9 @@ def params():
 
 
 def one_colour(wavel, intens, cycles=2.0):
-    row = pd.DataFrame([{"wavel": wavel, "intens": intens, "cep": 0.0,
-                         "FWHM_OC": cycles, "Y": 1e-3}])
+    row = pd.DataFrame(
+        [{"wavel": wavel, "intens": intens, "cep": 0.0, "FWHM_OC": cycles, "Y": 1e-3}]
+    )
     return pulses_from_table(row)[0]
 
 
@@ -88,15 +88,17 @@ def report(name, pulse):
     p50 = omega_percentile(w, Ew, 50.0)
     p90 = omega_percentile(w, Ew, 90.0)
     order, dreq, errs = required_dT(pulse)
-    c = AtomicUnits.wavelength_nm_to_omega_au(1.0)      # omega for lambda=1 nm
+    c = AtomicUnits.wavelength_nm_to_omega_au(1.0)  # omega for lambda=1 nm
     lam = lambda om: c / om
     print(f"\n{name}")
     print(f"  order {order:.2f}   dT required {dreq:.4f}")
     for label, om in (("peak", pk), ("centroid", ct), ("p50", p50), ("p90", p90)):
         pred = K * lam(om) ** ALPHA
-        print(f"    {label:9s} lambda_eff {lam(om):7.1f} nm -> dT {pred:.4f}"
-              f"   ({'under-resolves' if pred > dreq else 'safe'}, "
-              f"{pred/dreq:.2f}x)")
+        print(
+            f"    {label:9s} lambda_eff {lam(om):7.1f} nm -> dT {pred:.4f}"
+            f"   ({'under-resolves' if pred > dreq else 'safe'}, "
+            f"{pred/dreq:.2f}x)"
+        )
     return dreq
 
 
@@ -131,8 +133,10 @@ def main() -> None:
     print(f"  P(analytic) {prob(two, 0.125):.10e}")
     print(f"  P(DataPulse) {prob(dp, 0.125):.10e}")
     pa, pd_ = prob(two, 0.125), prob(dp, 0.125)
-    print(f"  relative difference in ionization probability: "
-          f"{abs(pa-pd_)/abs(pa):.3e}")
+    print(
+        f"  relative difference in ionization probability: "
+        f"{abs(pa-pd_)/abs(pa):.3e}"
+    )
 
 
 if __name__ == "__main__":

@@ -144,8 +144,7 @@ def test_oscillating_gradient_matches_finite_difference():
         ad = float(jax.grad(_scalar_through_iof)(jnp.asarray(w0), x))
         h = 1e-6 * max(abs(w0), 1.0)
         fd = float(
-            (_scalar_through_iof(w0 + h, x) - _scalar_through_iof(w0 - h, x))
-            / (2 * h)
+            (_scalar_through_iof(w0 + h, x) - _scalar_through_iof(w0 - h, x)) / (2 * h)
         )
         assert abs(ad - fd) <= 1e-5 * max(abs(fd), 1e-8), f"w0={w0}"
 
@@ -170,8 +169,7 @@ def test_taylor_branch_is_second_order():
     def exact(s):
         p1, p2 = phim + s / 2, phim - s / 2
         return (1 / (s * s)) * (
-            np.exp(1j * p1) * (df - 1j * f2 * s)
-            - (df - 1j * f1 * s) * np.exp(1j * p2)
+            np.exp(1j * p1) * (df - 1j * f2 * s) - (df - 1j * f1 * s) * np.exp(1j * p2)
         )
 
     def taylor(s):

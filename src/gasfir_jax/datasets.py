@@ -31,17 +31,40 @@ from .units import AtomicUnits, optical_cycles_to_au
 
 # Ionization potentials in eV, from legacy scratch/research/Argon.py
 IP_EV = {
-    "H": 13.6057, "He": 24.587, "He_Hacc5": 24.59, "Ne": 21.564, "Kr": 14.0,
-    "Xe": 12.13, "Ar": 15.7596, "H2_Hacc5": 15.439, "CO_Hacc5": 14.3,
-    "N2_Hacc5": 14.531, "Rb": 4.1771, "Cs": 3.8939, "Fr": 4.0727,
-    "K": 4.3407, "SiO2": 8.96,
+    "H": 13.6057,
+    "He": 24.587,
+    "He_Hacc5": 24.59,
+    "Ne": 21.564,
+    "Kr": 14.0,
+    "Xe": 12.13,
+    "Ar": 15.7596,
+    "H2_Hacc5": 15.439,
+    "CO_Hacc5": 14.3,
+    "N2_Hacc5": 14.531,
+    "Rb": 4.1771,
+    "Cs": 3.8939,
+    "Fr": 4.0727,
+    "K": 4.3407,
+    "SiO2": 8.96,
 }
 
 # Static dipole polarisabilities (a.u.), same source
 ALPHA_POL = {
-    "H": 4.51, "He": 1.38, "Ne": 2.66, "Kr": 16.8, "Xe": 27.3, "Ar": 11.1,
-    "He_Hacc5": 1.38, "H2_Hacc5": 0.0, "CO_Hacc5": 13.08, "N2_Hacc5": 11.5,
-    "Rb": 320.0, "Cs": 401.0, "Fr": 318.0, "K": 290.0, "SiO2": 6.16,
+    "H": 4.51,
+    "He": 1.38,
+    "Ne": 2.66,
+    "Kr": 16.8,
+    "Xe": 27.3,
+    "Ar": 11.1,
+    "He_Hacc5": 1.38,
+    "H2_Hacc5": 0.0,
+    "CO_Hacc5": 13.08,
+    "N2_Hacc5": 11.5,
+    "Rb": 320.0,
+    "Cs": 401.0,
+    "Fr": 318.0,
+    "K": 290.0,
+    "SiO2": 6.16,
 }
 
 
@@ -159,15 +182,16 @@ def build_dataset(
     else:
         dT_value = float(dT)
     grid = Grid.covering(
-        [p.time_interval() for p in pulses], dt=dt, dT=dT_value, n_pol=n_pol,
+        [p.time_interval() for p in pulses],
+        dt=dt,
+        dT=dT_value,
+        n_pol=n_pol,
         exact_window=exact_window,
     )
 
     per_pulse = []
     for i, p in enumerate(pulses):
-        per_pulse.append(
-            prepare(p, grid, refine=refine)
-        )
+        per_pulse.append(prepare(p, grid, refine=refine))
         if progress and (i + 1) % 20 == 0:
             print(f"    precomputed {i+1}/{len(pulses)} pulses", flush=True)
 

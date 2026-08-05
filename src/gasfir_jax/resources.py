@@ -156,9 +156,11 @@ class SystemProfile:
 
     def describe(self) -> str:
         gb = self.memory_bytes / 1e9
-        return (f"{self.platform}: {self.n_devices} device(s) x "
-                f"{self.n_processes} process(es), {self.cores} cores, "
-                f"{gb:.1f} GB budget ({self.source})")
+        return (
+            f"{self.platform}: {self.n_devices} device(s) x "
+            f"{self.n_processes} process(es), {self.cores} cores, "
+            f"{gb:.1f} GB budget ({self.source})"
+        )
 
 
 def _detect_cores() -> int:
@@ -176,9 +178,9 @@ def _detect_cores() -> int:
     return os.cpu_count() or 1
 
 
-def _cgroup_memory_limit(root: str = "/sys/fs/cgroup",
-                         self_cgroup: str = "/proc/self/cgroup"
-                         ) -> Optional[int]:
+def _cgroup_memory_limit(
+    root: str = "/sys/fs/cgroup", self_cgroup: str = "/proc/self/cgroup"
+) -> Optional[int]:
     """Hard memory ceiling imposed on this process by cgroups, if any.
 
     This matters far more on a cluster than the node's free memory.  SLURM often
@@ -209,8 +211,11 @@ def _cgroup_memory_limit(root: str = "/sys/fs/cgroup",
                         node = node.parent
     except OSError:
         pass
-    candidates += [base / "memory.max", base / "memory.high",
-                   base / "memory" / "memory.limit_in_bytes"]
+    candidates += [
+        base / "memory.max",
+        base / "memory.high",
+        base / "memory" / "memory.limit_in_bytes",
+    ]
 
     limits = []
     for p in candidates:
@@ -226,7 +231,7 @@ def _cgroup_memory_limit(root: str = "/sys/fs/cgroup",
             continue
         # v1 signals "unlimited" with a value near 2**63; anything at or above
         # physical RAM is not a real constraint either.
-        if 0 < v < 2 ** 62:
+        if 0 < v < 2**62:
             limits.append(v)
     return min(limits) if limits else None
 
@@ -236,8 +241,7 @@ def _detect_memory(platform: str, devices, n_local: int) -> tuple[int, str]:
     if forced:
         return forced, "GASFIR_JAX_MEM_BUDGET"
 
-    frac = float(os.environ.get("GASFIR_JAX_MEM_FRACTION",
-                                DEFAULT_MEMORY_FRACTION))
+    frac = float(os.environ.get("GASFIR_JAX_MEM_FRACTION", DEFAULT_MEMORY_FRACTION))
 
     if platform in ("gpu", "tpu") and devices:
         try:
@@ -271,15 +275,21 @@ def _detect_memory(platform: str, devices, n_local: int) -> tuple[int, str]:
         avail = psutil.virtual_memory().available
         if cgroup is not None and cgroup < avail:
             # The cgroup binds: node-wide free memory is irrelevant inside it.
-            return (int(cgroup * AVAILABLE_FRACTION / max(n_local, 1)),
-                    "cgroup memory limit")
-        return (int(avail * AVAILABLE_FRACTION / max(n_local, 1)),
-                "psutil available memory")
+            return (
+                int(cgroup * AVAILABLE_FRACTION / max(n_local, 1)),
+                "cgroup memory limit",
+            )
+        return (
+            int(avail * AVAILABLE_FRACTION / max(n_local, 1)),
+            "psutil available memory",
+        )
     except Exception:
         pass
     if cgroup is not None:
-        return (int(cgroup * AVAILABLE_FRACTION / max(n_local, 1)),
-                "cgroup memory limit")
+        return (
+            int(cgroup * AVAILABLE_FRACTION / max(n_local, 1)),
+            "cgroup memory limit",
+        )
 
     try:
         total = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
@@ -301,9 +311,14 @@ def detect() -> SystemProfile:
     except Exception:
         n_proc = 1
     mem, source = _detect_memory(platform, devices, n_local)
-    return SystemProfile(platform=platform, n_devices=n_local,
-                         n_processes=n_proc, cores=_detect_cores(),
-                         memory_bytes=mem, source=source)
+    return SystemProfile(
+        platform=platform,
+        n_devices=n_local,
+        n_processes=n_proc,
+        cores=_detect_cores(),
+        memory_bytes=mem,
+        source=source,
+    )
 
 
 @dataclass(frozen=True)
@@ -326,9 +341,13 @@ class ExecutionPlan:
     note: str
 
 
-def plan_kernel(grid_elements: int, n_pulses: int, n_outer: int = 1,
-                profile: Optional[SystemProfile] = None,
-                n_tangents: Optional[int] = None) -> ExecutionPlan:
+def plan_kernel(
+    grid_elements: int,
+    n_pulses: int,
+    n_outer: int = 1,
+    profile: Optional[SystemProfile] = None,
+    n_tangents: Optional[int] = None,
+) -> ExecutionPlan:
     """Choose chunk widths for a bucket of ``n_pulses`` on a given grid.
 
     Args:
@@ -366,25 +385,33 @@ def plan_kernel(grid_elements: int, n_pulses: int, n_outer: int = 1,
         # the pulse axis, which at least shares the grid and the executable.
         pulse_chunk = min(n_pulses, slots)
         outer_chunk = 1
-        note = (f"cpu: {slots} slots (x{1+tang} for AD), all to pulses; "
-                f"outer axis serial (one grid saturates {p.cores} cores)")
+        note = (
+            f"cpu: {slots} slots (x{1+tang} for AD), all to pulses; "
+            f"outer axis serial (one grid saturates {p.cores} cores)"
+        )
     else:
         # Fill pulses first -- they share the grid, the index arrays and the
         # compiled executable, so they are the cheaper way to spend a slot.
         pulse_chunk = max(1, min(n_pulses, slots))
         remaining = max(1, slots // pulse_chunk)
         outer_chunk = max(1, min(outer_per_device, remaining))
-        note = (f"{p.platform}: {slots} slots -> {pulse_chunk} pulses x "
-                f"{outer_chunk} outer, sharded over {outer_devices} device(s)")
+        note = (
+            f"{p.platform}: {slots} slots -> {pulse_chunk} pulses x "
+            f"{outer_chunk} outer, sharded over {outer_devices} device(s)"
+        )
 
     if forced_pulse:
         pulse_chunk, note = forced_pulse, note + " [pulse chunk forced]"
     if forced_outer:
         outer_chunk, note = forced_outer, note + " [outer chunk forced]"
 
-    return ExecutionPlan(pulse_chunk=max(1, int(pulse_chunk)),
-                         outer_chunk=max(1, int(outer_chunk)),
-                         outer_devices=outer_devices, slots=slots, note=note)
+    return ExecutionPlan(
+        pulse_chunk=max(1, int(pulse_chunk)),
+        outer_chunk=max(1, int(outer_chunk)),
+        outer_devices=outer_devices,
+        slots=slots,
+        note=note,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -437,14 +464,15 @@ class Calibration:
 
     def describe(self) -> str:
         ratio = self.bytes_per_element / max(self.previous, 1e-30)
-        return (f"calibrated {self.bytes_per_element:.0f} B/element "
-                f"(was {self.previous:.0f}, x{ratio:.2f}) from a "
-                f"{self.grid_elements/1e6:.2f}M-element probe with "
-                f"{self.n_tangents} tangent(s): peak RSS "
-                f"{self.peak_bytes/1e9:.2f} GB over a "
-                f"{self.baseline_bytes/1e9:.2f} GB baseline, "
-                f"safety x{self.safety:g}"
-                + ("" if self.applied else " [not applied]"))
+        return (
+            f"calibrated {self.bytes_per_element:.0f} B/element "
+            f"(was {self.previous:.0f}, x{ratio:.2f}) from a "
+            f"{self.grid_elements/1e6:.2f}M-element probe with "
+            f"{self.n_tangents} tangent(s): peak RSS "
+            f"{self.peak_bytes/1e9:.2f} GB over a "
+            f"{self.baseline_bytes/1e9:.2f} GB baseline, "
+            f"safety x{self.safety:g}" + ("" if self.applied else " [not applied]")
+        )
 
 
 def _current_rss() -> int:
@@ -492,10 +520,14 @@ def peak_rss_while(fn: Callable, poll_s: float = 0.005):
     return result, max(peak[0], _current_rss())
 
 
-def calibrate_bytes_per_element(compiled_probes, n_tangents: int = 0,
-                                safety: float = 1.25, min_bytes: float = 16.0,
-                                apply: bool = True,
-                                verbose: bool = True) -> Calibration:
+def calibrate_bytes_per_element(
+    compiled_probes,
+    n_tangents: int = 0,
+    safety: float = 1.25,
+    min_bytes: float = 16.0,
+    apply: bool = True,
+    verbose: bool = True,
+) -> Calibration:
     """Measure the per-element footprint from XLA's own accounting.
 
     Args:
@@ -534,52 +566,68 @@ def calibrate_bytes_per_element(compiled_probes, n_tangents: int = 0,
     for grid_elements, pulses, compiled in compiled_probes:
         try:
             ma = compiled.memory_analysis()
-        except Exception:                                   # noqa: BLE001
+        except Exception:  # noqa: BLE001
             continue
         total = 0
-        for attr in ("temp_size_in_bytes", "argument_size_in_bytes",
-                     "output_size_in_bytes",
-                     "generated_code_size_in_bytes"):
+        for attr in (
+            "temp_size_in_bytes",
+            "argument_size_in_bytes",
+            "output_size_in_bytes",
+            "generated_code_size_in_bytes",
+        ):
             total += int(getattr(ma, attr, 0) or 0)
-        denom = max(1, int(grid_elements)) * max(1, int(pulses)) * (
-            1 + max(0, int(n_tangents)))
+        denom = (
+            max(1, int(grid_elements))
+            * max(1, int(pulses))
+            * (1 + max(0, int(n_tangents)))
+        )
         per_element.append(total / denom)
 
     measured = max(per_element) * safety if per_element else 0.0
-    ok = (bool(per_element) and math.isfinite(measured)
-          and measured >= min_bytes)
+    ok = bool(per_element) and math.isfinite(measured) and measured >= min_bytes
     # One-sided: only ever raise.
     value = max(measured, previous) if ok else previous
-    cal = Calibration(bytes_per_element=float(value), previous=float(previous),
-                      baseline_bytes=0, peak_bytes=int(max(per_element) * 1
-                                                       ) if per_element else 0,
-                      grid_elements=int(compiled_probes[0][0])
-                      if compiled_probes else 0,
-                      n_tangents=int(n_tangents), safety=float(safety),
-                      applied=bool(apply and value != previous))
+    cal = Calibration(
+        bytes_per_element=float(value),
+        previous=float(previous),
+        baseline_bytes=0,
+        peak_bytes=int(max(per_element) * 1) if per_element else 0,
+        grid_elements=int(compiled_probes[0][0]) if compiled_probes else 0,
+        n_tangents=int(n_tangents),
+        safety=float(safety),
+        applied=bool(apply and value != previous),
+    )
     if apply and value != previous:
         set_bytes_per_element(value)
     if verbose:
         raw = f"{max(per_element):.1f}" if per_element else "n/a"
-        print(f"  calibrated: measured {raw} B/element from "
-              f"{len(per_element)} probe(s) with {n_tangents} tangent(s); "
-              f"x{safety:g} safety -> {measured:.1f}", flush=True)
+        print(
+            f"  calibrated: measured {raw} B/element from "
+            f"{len(per_element)} probe(s) with {n_tangents} tangent(s); "
+            f"x{safety:g} safety -> {measured:.1f}",
+            flush=True,
+        )
         if not ok:
-            print(f"    rejected (below the {min_bytes:g} B/element floor or "
-                  f"unavailable); keeping {previous:.0f}", flush=True)
+            print(
+                f"    rejected (below the {min_bytes:g} B/element floor or "
+                f"unavailable); keeping {previous:.0f}",
+                flush=True,
+            )
         elif value == previous:
-            print(f"    keeping {previous:.0f} B/element: calibration only "
-                  f"raises, never lowers (memory_analysis covers one "
-                  f"executable, the planner predicts the whole process)",
-                  flush=True)
+            print(
+                f"    keeping {previous:.0f} B/element: calibration only "
+                f"raises, never lowers (memory_analysis covers one "
+                f"executable, the planner predicts the whole process)",
+                flush=True,
+            )
         else:
-            print(f"    raised {previous:.0f} -> {value:.0f} B/element",
-                  flush=True)
+            print(f"    raised {previous:.0f} -> {value:.0f} B/element", flush=True)
     return cal
 
 
-def jacobian_mode(grid_elements: int, n_free: int,
-                  profile: Optional[SystemProfile] = None) -> tuple[str, str]:
+def jacobian_mode(
+    grid_elements: int, n_free: int, profile: Optional[SystemProfile] = None
+) -> tuple[str, str]:
     """Choose between a batched and a column-by-column Jacobian.
 
     Forward mode costs one pass per parameter either way, so this is purely
@@ -614,13 +662,17 @@ def jacobian_mode(grid_elements: int, n_free: int,
     fits = peak_batched <= p.memory_bytes
     gb = 1e9
     if fits:
-        return ("batched",
-                f"batched peak {peak_batched/gb:.1f} GB fits the "
-                f"{p.memory_bytes/gb:.1f} GB budget")
-    return ("columnwise",
-            f"batched peak {peak_batched/gb:.1f} GB exceeds the "
-            f"{p.memory_bytes/gb:.1f} GB budget; columnwise peaks at "
-            f"{peak_column/gb:.1f} GB over {n_free} passes")
+        return (
+            "batched",
+            f"batched peak {peak_batched/gb:.1f} GB fits the "
+            f"{p.memory_bytes/gb:.1f} GB budget",
+        )
+    return (
+        "columnwise",
+        f"batched peak {peak_batched/gb:.1f} GB exceeds the "
+        f"{p.memory_bytes/gb:.1f} GB budget; columnwise peaks at "
+        f"{peak_column/gb:.1f} GB over {n_free} passes",
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -696,7 +748,8 @@ def enable_fast_math(safe: bool = False, force: bool = False) -> Optional[str]:
                     "gasfir_jax: XLA backend already initialised, so fast-math "
                     "flags will not take effect.  Import gasfir_jax before "
                     "running any JAX computation, or set XLA_FLAGS yourself.",
-                    RuntimeWarning, stacklevel=2,
+                    RuntimeWarning,
+                    stacklevel=2,
                 )
                 return None
         except Exception:

@@ -43,10 +43,10 @@ def make_params():
 
 
 def prob(row, dT):
-    ds = build_dataset(row, dt=cfg.DT, dT=dT, refine=cfg.REFINE,
-                       relative_sigma=cfg.RELATIVE_SIGMA)
-    P = ionization_probability_batch(ds.fields, ds.grid, make_params(),
-                                     chunk_size=1)
+    ds = build_dataset(
+        row, dt=cfg.DT, dT=dT, refine=cfg.REFINE, relative_sigma=cfg.RELATIVE_SIGMA
+    )
+    P = ionization_probability_batch(ds.fields, ds.grid, make_params(), chunk_size=1)
     return float(np.asarray(jax.block_until_ready(P))[0]), ds
 
 
@@ -63,9 +63,10 @@ def phase_rate(ds, T_lim):
 
 def main() -> None:
     table = cfg.load_sample()
-    idx = sorted({int((table.wavel - w).abs().idxmin())
-                  for w in (200.0, 400.0, 700.0, 990.0)},
-                 key=lambda j: table.wavel.iloc[j])
+    idx = sorted(
+        {int((table.wavel - w).abs().idxmin()) for w in (200.0, 400.0, 700.0, 990.0)},
+        key=lambda j: table.wavel.iloc[j],
+    )
 
     print(f"reference: uniform dT = {REF_DT};  target rel err <= {TARGET:g}")
     print(f"intensities: {[f'{table.intens.iloc[j]:.1e}' for j in idx]}\n")
@@ -87,8 +88,10 @@ def main() -> None:
             errs.append(e)
             if e <= TARGET and ok is None:
                 ok = c
-        line = (f"{table.wavel.iloc[j]:6.0f}n {fwhm_au_from_row(table.iloc[j]):7.1f} "
-                f"{rate:13.1f} ")
+        line = (
+            f"{table.wavel.iloc[j]:6.0f}n {fwhm_au_from_row(table.iloc[j]):7.1f} "
+            f"{rate:13.1f} "
+        )
         line += " ".join(f"{e:11.3e}" for e in errs)
         line += f" {str(ok):>11s}"
         print(line)

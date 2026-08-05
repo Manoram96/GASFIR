@@ -23,9 +23,8 @@ whole precompute valid across an entire optimisation run.
 
 from __future__ import annotations
 
-from typing import Sequence
-
 import functools
+from typing import Sequence
 
 import jax
 import jax.numpy as jnp
@@ -216,9 +215,7 @@ class DataPulse:
         spacing = jnp.diff(t)
         dt = float(spacing[0])
         if not bool(jnp.all(jnp.abs(spacing - dt) < 1e-9 * abs(dt))):
-            raise ValueError(
-                "t must be uniformly spaced; resample the data first"
-            )
+            raise ValueError("t must be uniformly spaced; resample the data first")
 
         if E is not None:
             E = jnp.atleast_2d(jnp.asarray(E, dtype=jnp.float64).T).T
@@ -277,8 +274,10 @@ class DataPulse:
 
     def time_interval(self):
         t0 = float(self.t0)
-        return (self.t_start + t0,
-                self.t_start + (self.n_samples - 1) * self.dt_sample + t0)
+        return (
+            self.t_start + t0,
+            self.t_start + (self.n_samples - 1) * self.dt_sample + t0,
+        )
 
 
 # --------------------------------------------------------------------------
@@ -352,9 +351,7 @@ limiting term.
 """
 
 
-def precompute_fields(
-    pulse, grid: Grid, refine: int = DEFAULT_REFINE
-) -> PulseFields:
+def precompute_fields(pulse, grid: Grid, refine: int = DEFAULT_REFINE) -> PulseFields:
     """Validate, then dispatch to the jitted implementation.
 
     The argument checks stay out here so they raise ordinary Python errors
@@ -399,9 +396,7 @@ def _precompute_fields(pulse, grid: Grid, refine: int) -> PulseFields:
         t_int, A_int, E_int = t, A, E
     else:
         n_fine = (grid.n_dense - 1) * refine + 1
-        t_int = jnp.asarray(
-            (jnp.arange(n_fine) - grid.N * refine) * (grid.dT / refine)
-        )
+        t_int = jnp.asarray((jnp.arange(n_fine) - grid.N * refine) * (grid.dT / refine))
         A_int = jax.vmap(pulse.vector_potential)(t_int)
         E_int = -jax.vmap(jax.jacfwd(pulse.vector_potential))(t_int)
 

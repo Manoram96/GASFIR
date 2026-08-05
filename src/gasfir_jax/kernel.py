@@ -188,15 +188,9 @@ def gasfir_bilinear(Ep, Em, term0, u, v, T, params: KernelParams):
     epv, vem = dot(Ep, v), dot(v, Em)
 
     c = term0 * T
-    out = (
-        2.0 * term0 * epem
-        - params.a6 * epu * uem
-        - params.a5 * (c * c) * epv * vem
-    )
+    out = 2.0 * term0 * epem - params.a6 * epu * uem - params.a5 * (c * c) * epv * vem
     if u.shape[-1] > 1:  # helicity term; structurally zero in 1-D
-        out = out - 1j * _helicity_weight(params) * c * (
-            epu * vem - epv * uem
-        )
+        out = out - 1j * _helicity_weight(params) * c * (epu * vem - epv * uem)
     return out
 
 
@@ -212,9 +206,7 @@ def _apply_medium(fields, params: KernelParams):
 
     if isinstance(fields, ContractedFields):
         return fields
-    inv_mass, alpha = isotropic_tensors(
-        fields.n_pol, params.m_eff, params.alpha_pol
-    )
+    inv_mass, alpha = isotropic_tensors(fields.n_pol, params.m_eff, params.alpha_pol)
     return contract_medium(fields, inv_mass, alpha)
 
 
@@ -239,7 +231,7 @@ def kernel_matrices(fields, grid, params: KernelParams):
     fields = _apply_medium(fields, params)
 
     T = jnp.asarray(grid.T_grid)[:, None]  # (n_T, 1)
-    is_zero = (T == 0.0)
+    is_zero = T == 0.0
 
     # Index arrays as baked numpy constants, not rebuilt from ``arange`` inside
     # the trace.  Building them in-trace was tried (to shrink the HLO) and is a
@@ -253,8 +245,9 @@ def kernel_matrices(fields, grid, params: KernelParams):
     # be cheaper: no measurable gain (118.9 vs 114.1 ms), so int64 stays.
     hi = grid.n_dense - 1
     mode = _os.environ.get("GASFIR_JAX_INDEX_MODE", "auto")
-    if mode == "baked" or (mode == "auto"
-                           and grid.n_T * grid.n_t <= BAKE_INDEX_MAX_ELEMENTS):
+    if mode == "baked" or (
+        mode == "auto" and grid.n_T * grid.n_t <= BAKE_INDEX_MAX_ELEMENTS
+    ):
         tp_np, tm_np, valid_np = grid.indices()
         tp, tm = jnp.asarray(tp_np), jnp.asarray(tm_np)
         valid = jnp.asarray(valid_np)

@@ -50,7 +50,10 @@ def test_gradient_matches_central_differences(name, small_case):
     base = float(getattr(params, name))
     h = 1e-6 * max(abs(base), 1.0)
     fd = float(
-        (fn(params._replace(**{name: base + h})) - fn(params._replace(**{name: base - h})))
+        (
+            fn(params._replace(**{name: base + h}))
+            - fn(params._replace(**{name: base - h}))
+        )
         / (2 * h)
     )
     if abs(fd) < 1e-18:  # parameter genuinely has no influence here
@@ -172,9 +175,7 @@ def test_gradient_wrt_cep_matches_finite_difference():
     params = kernel_params(PARAM_SETS["H_SFA"][0])
 
     def P_of_cep(cep):
-        return probability_from_pulse(
-            create_pulse(800, 1e14, cep, 1.0), grid, params
-        )
+        return probability_from_pulse(create_pulse(800, 1e14, cep, 1.0), grid, params)
 
     ad = float(jax.grad(P_of_cep)(jnp.asarray(0.3)))
     h = 1e-6
@@ -208,8 +209,11 @@ def test_medium_parameters_are_differentiable(name, small_case):
     base = float(getattr(params, name))
     h = 1e-6 * max(abs(base), 1.0)
     fd = float(
-        (fn(params._replace(**{name: base + h}))
-         - fn(params._replace(**{name: base - h}))) / (2 * h)
+        (
+            fn(params._replace(**{name: base + h}))
+            - fn(params._replace(**{name: base - h}))
+        )
+        / (2 * h)
     )
     assert abs(fd) > 0.0, f"{name} has no effect on the observable"
     assert abs(ad - fd) <= 1e-4 * abs(fd), f"d/d{name}: AD={ad:.6e} FD={fd:.6e}"

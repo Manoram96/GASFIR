@@ -17,21 +17,24 @@ from gasfir_jax.units import optical_cycles_to_au
 # --- round trips -----------------------------------------------------------
 
 
-@pytest.mark.parametrize("fwd,back,value", [
-    (AU.au_to_nm, AU.nm_to_au, 1.0),
-    (AU.nm_to_au, AU.au_to_nm, 800.0),
-    (AU.au_to_fs, AU.fs_to_au, 41.34),
-    (AU.fs_to_au, AU.au_to_fs, 2.5),
-    (AU.au_to_eV, AU.eV_to_au, 0.5),
-    (AU.eV_to_au, AU.au_to_eV, 27.211),
-    (AU.au_to_VA, AU.VA_to_au, 0.05),
-    (AU.VA_to_au, AU.au_to_VA, 2.5),
-    (AU.wavelength_nm_to_omega_au, AU.omega_au_to_wavelength_nm, 800.0),
-    (AU.omega_au_to_wavelength_nm, AU.wavelength_nm_to_omega_au, 0.057),
-    (AU.photon_energy_eV_to_omega_au, AU.omega_au_to_photon_energy_eV, 1.55),
-    (AU.intensity_Wcm2_to_field_au, AU.field_au_to_intensity_Wcm2, 1e14),
-    (AU.field_au_to_intensity_Wcm2, AU.intensity_Wcm2_to_field_au, 0.0534),
-])
+@pytest.mark.parametrize(
+    "fwd,back,value",
+    [
+        (AU.au_to_nm, AU.nm_to_au, 1.0),
+        (AU.nm_to_au, AU.au_to_nm, 800.0),
+        (AU.au_to_fs, AU.fs_to_au, 41.34),
+        (AU.fs_to_au, AU.au_to_fs, 2.5),
+        (AU.au_to_eV, AU.eV_to_au, 0.5),
+        (AU.eV_to_au, AU.au_to_eV, 27.211),
+        (AU.au_to_VA, AU.VA_to_au, 0.05),
+        (AU.VA_to_au, AU.au_to_VA, 2.5),
+        (AU.wavelength_nm_to_omega_au, AU.omega_au_to_wavelength_nm, 800.0),
+        (AU.omega_au_to_wavelength_nm, AU.wavelength_nm_to_omega_au, 0.057),
+        (AU.photon_energy_eV_to_omega_au, AU.omega_au_to_photon_energy_eV, 1.55),
+        (AU.intensity_Wcm2_to_field_au, AU.field_au_to_intensity_Wcm2, 1e14),
+        (AU.field_au_to_intensity_Wcm2, AU.intensity_Wcm2_to_field_au, 0.0534),
+    ],
+)
 def test_round_trip(fwd, back, value):
     assert float(back(fwd(value))) == pytest.approx(value, rel=1e-12)
 
@@ -58,7 +61,8 @@ def test_800nm_photon_energy():
     """800 nm is 1.55 eV, the number every ultrafast paper quotes."""
     omega = AU.wavelength_nm_to_omega_au(800.0)
     assert float(AU.omega_au_to_photon_energy_eV(omega)) == pytest.approx(
-        1.5498, rel=1e-3)
+        1.5498, rel=1e-3
+    )
     assert float(omega) == pytest.approx(0.05695, rel=1e-3)
 
 
@@ -123,7 +127,8 @@ def test_optical_cycles_to_au_matches_the_period():
     lam, n = 800.0, 2.0
     omega = float(AU.wavelength_nm_to_omega_au(lam))
     assert float(optical_cycles_to_au(n, lam)) == pytest.approx(
-        n * 2 * np.pi / omega, rel=1e-12)
+        n * 2 * np.pi / omega, rel=1e-12
+    )
 
 
 def test_one_cycle_at_800nm_is_2p67_fs():
@@ -134,9 +139,11 @@ def test_one_cycle_at_800nm_is_2p67_fs():
 
 def test_duration_scales_linearly_in_cycles_and_wavelength():
     assert float(optical_cycles_to_au(4.0, 800.0)) == pytest.approx(
-        2.0 * float(optical_cycles_to_au(2.0, 800.0)), rel=1e-12)
+        2.0 * float(optical_cycles_to_au(2.0, 800.0)), rel=1e-12
+    )
     assert float(optical_cycles_to_au(2.0, 1600.0)) == pytest.approx(
-        2.0 * float(optical_cycles_to_au(2.0, 800.0)), rel=1e-12)
+        2.0 * float(optical_cycles_to_au(2.0, 800.0)), rel=1e-12
+    )
 
 
 # --- vectorisation ---------------------------------------------------------
@@ -147,6 +154,6 @@ def test_conversions_accept_arrays():
     lam = np.array([200.0, 800.0, 1200.0])
     omega = np.asarray(AU.wavelength_nm_to_omega_au(lam))
     assert omega.shape == (3,)
-    assert np.all(np.diff(omega) < 0)         # shorter wavelength, higher omega
+    assert np.all(np.diff(omega) < 0)  # shorter wavelength, higher omega
     back = np.asarray(AU.omega_au_to_wavelength_nm(omega))
     assert np.allclose(back, lam, rtol=1e-12)

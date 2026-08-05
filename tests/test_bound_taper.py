@@ -33,6 +33,7 @@ def _pulled_problem(target=3.0, lo=-5.0, hi=1.0, n=1):
     ``n=2`` is needed for anything going through CMA-ES, which requires at least
     two free parameters -- see run_global_search.
     """
+
     def residual(v):
         return jnp.array([(v[f"p{i}"] - target) / 0.1 for i in range(n)])
 
@@ -56,7 +57,7 @@ def test_penalty_grows_linearly_in_units_of_the_taper():
     for k in (1.0, 2.0, 3.0):
         row = bound_penalty_rows(np.array([10.0 + k * 2.0]), lo, hi, t)
         assert row[0] == pytest.approx(k)
-        assert float(row[0] ** 2) == pytest.approx(k ** 2)
+        assert float(row[0] ** 2) == pytest.approx(k**2)
 
 
 def test_penalty_applies_below_the_lower_bound_too():
@@ -67,8 +68,9 @@ def test_penalty_applies_below_the_lower_bound_too():
 @pytest.mark.parametrize("taper", [0.0, np.inf, -1.0])
 def test_no_rows_for_hard_or_ignored_bounds(taper):
     """taper 0 is a wall and inf is no bound; neither contributes a penalty."""
-    rows = bound_penalty_rows(np.array([99.0]), np.array([0.0]),
-                              np.array([1.0]), np.array([taper]))
+    rows = bound_penalty_rows(
+        np.array([99.0]), np.array([0.0]), np.array([1.0]), np.array([taper])
+    )
     assert rows.size == 0
 
 
@@ -111,9 +113,9 @@ def test_apply_taper_as_a_fraction_of_the_box():
     p.add("a", 0.0, vary=True, min=-5.0, max=5.0)
     p.add("b", 0.0, vary=True, min=0.0, max=1.0)
     out = apply_bound_taper(p, 0.1)
-    assert out["a"].taper == pytest.approx(1.0)     # 10% of 10
-    assert out["b"].taper == pytest.approx(0.1)     # 10% of 1
-    assert p["a"].taper == 0.0                      # original untouched
+    assert out["a"].taper == pytest.approx(1.0)  # 10% of 10
+    assert out["b"].taper == pytest.approx(0.1)  # 10% of 1
+    assert p["a"].taper == 0.0  # original untouched
 
 
 def test_apply_taper_can_spare_a_physical_limit():
@@ -131,14 +133,13 @@ def test_apply_taper_can_spare_a_physical_limit():
 
 def test_hard_bound_pins_the_optimum_at_the_wall():
     residual, params, target = _pulled_problem()
-    out, _ = run_local_polish(residual, params,
-                             RetrievalConfig(verbose=False))
-    assert out["p0"].value == pytest.approx(1.0, abs=1e-6)      # the bound
+    out, _ = run_local_polish(residual, params, RetrievalConfig(verbose=False))
+    assert out["p0"].value == pytest.approx(1.0, abs=1e-6)  # the bound
 
 
 def test_tapered_bound_lets_the_data_pull_past_it():
     residual, params, target = _pulled_problem()
-    soft = apply_bound_taper(params, 0.5)        # taper = 0.5 * 6 = 3.0
+    soft = apply_bound_taper(params, 0.5)  # taper = 0.5 * 6 = 3.0
     out, _ = run_local_polish(residual, soft, RetrievalConfig(verbose=False))
     # Balance: data pulls to 3.0 with weight 1/0.1, prior to 1.0 with 1/3.0.
     assert out["p0"].value > 1.0 + 1e-3, "taper did not let it past the bound"
@@ -150,9 +151,9 @@ def test_a_stricter_taper_stays_closer_to_the_bound():
     residual, params, _ = _pulled_problem()
     vals = []
     for frac in (0.05, 0.2, 1.0):
-        out, _ = run_local_polish(residual,
-                                  apply_bound_taper(params, frac),
-                                  RetrievalConfig(verbose=False))
+        out, _ = run_local_polish(
+            residual, apply_bound_taper(params, frac), RetrievalConfig(verbose=False)
+        )
         vals.append(out["p0"].value)
     assert vals[0] < vals[1] < vals[2], vals
 
@@ -162,18 +163,18 @@ def test_global_search_can_cross_a_tapered_bound():
     soft = apply_bound_taper(params, 0.5)
     # Seed 1, not 0: cma documents "None and 0 equate to time", so a 0 here
     # made this test fail about one run in three.
-    out, _ = run_global_search(residual, soft,
-                               RetrievalConfig(cma_maxfevals=300, cma_seed=1,
-                                               verbose=False))
+    out, _ = run_global_search(
+        residual, soft, RetrievalConfig(cma_maxfevals=300, cma_seed=1, verbose=False)
+    )
     assert out["p0"].value > 1.0
 
 
 def test_zero_cma_seed_is_reported_as_irreproducible(capsys):
     """cma silently treats seed 0 as a time seed; that must not pass unremarked."""
     residual, params, _ = _pulled_problem(n=2)
-    run_global_search(residual, params,
-                      RetrievalConfig(cma_maxfevals=32, cma_seed=0,
-                                      verbose=True))
+    run_global_search(
+        residual, params, RetrievalConfig(cma_maxfevals=32, cma_seed=0, verbose=True)
+    )
     assert "NOT reproducible" in capsys.readouterr().out
 
 
@@ -183,17 +184,21 @@ def test_global_search_refuses_a_single_parameter():
     worse than a clear refusal, and LM handles 1-D perfectly well."""
     residual, params, _ = _pulled_problem(n=1)
     with pytest.raises(ValueError, match="at least 2 free parameters"):
-        run_global_search(residual, params,
-                          RetrievalConfig(cma_maxfevals=32, verbose=False))
+        run_global_search(
+            residual, params, RetrievalConfig(cma_maxfevals=32, verbose=False)
+        )
 
 
 def test_sampler_posterior_extends_past_a_tapered_bound():
     residual, params, target = _pulled_problem()
     soft = apply_bound_taper(params, 0.5)
-    _, info = run_mcmc(residual, soft,
-                       RetrievalConfig(mcmc_nsteps=300, mcmc_nwalkers=12,
-                                       mcmc_seed=0, mcmc_thin=1,
-                                       verbose=False))
+    _, info = run_mcmc(
+        residual,
+        soft,
+        RetrievalConfig(
+            mcmc_nsteps=300, mcmc_nwalkers=12, mcmc_seed=0, mcmc_thin=1, verbose=False
+        ),
+    )
     flat = np.asarray(info["flat_samples"])[:, 0]
     assert np.mean(flat > 1.0) > 0.5, "posterior did not cross the bound"
 
@@ -202,6 +207,7 @@ def test_zero_taper_reproduces_hard_bound_behaviour():
     """The default must be exactly what it was before this feature existed."""
     residual, params, _ = _pulled_problem()
     a, _ = run_local_polish(residual, params, RetrievalConfig(verbose=False))
-    b, _ = run_local_polish(residual, apply_bound_taper(params, 0.0),
-                            RetrievalConfig(verbose=False))
+    b, _ = run_local_polish(
+        residual, apply_bound_taper(params, 0.0), RetrievalConfig(verbose=False)
+    )
     assert a["p0"].value == pytest.approx(b["p0"].value)

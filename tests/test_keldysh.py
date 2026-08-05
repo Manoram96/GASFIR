@@ -18,7 +18,6 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from gasfir_jax.kernel import KernelParams
 from gasfir_jax.keldysh import (
     adk_matching_a4,
     gasfir_beta,
@@ -32,6 +31,7 @@ from gasfir_jax.keldysh import (
     keldysh_gamma,
     sfa_params,
 )
+from gasfir_jax.kernel import KernelParams
 from gasfir_jax.units import AtomicUnits as AU
 
 jax.config.update("jax_enable_x64", True)
@@ -43,13 +43,14 @@ jax.config.update("jax_enable_x64", True)
 def test_gamma_definition():
     """gamma = omega sqrt(2 Ip) / E0."""
     assert float(keldysh_gamma(0.05, 0.057, 0.5)) == pytest.approx(
-        0.057 * np.sqrt(1.0) / 0.05, rel=1e-12)
+        0.057 * np.sqrt(1.0) / 0.05, rel=1e-12
+    )
 
 
 def test_gamma_falls_with_intensity_and_rises_with_frequency():
     g_weak = float(keldysh_gamma(0.03, 0.057, 0.5))
     g_strong = float(keldysh_gamma(0.09, 0.057, 0.5))
-    assert g_strong < g_weak                      # stronger field -> tunnelling
+    assert g_strong < g_weak  # stronger field -> tunnelling
     g_blue = float(keldysh_gamma(0.05, 0.114, 0.5))
     assert g_blue > float(keldysh_gamma(0.05, 0.057, 0.5))
 
@@ -61,7 +62,8 @@ def test_gamma_falls_with_intensity_and_rises_with_frequency():
 def test_tunnelling_limit(gamma):
     """f -> 2g/3 as g -> 0, which is what makes the exponent ADK's."""
     assert float(keldysh_f(gamma)) == pytest.approx(
-        float(keldysh_f_tunnel(gamma)), rel=max(1e-3, gamma ** 2))
+        float(keldysh_f_tunnel(gamma)), rel=max(1e-3, gamma**2)
+    )
 
 
 def test_small_gamma_does_not_lose_precision():
@@ -79,7 +81,8 @@ def test_small_gamma_does_not_lose_precision():
 def test_multiphoton_limit(gamma):
     """f -> ln(2g) - 1/2 for large g."""
     assert float(keldysh_f(gamma)) == pytest.approx(
-        float(keldysh_f_multiphoton(gamma)), rel=2.0 / gamma)
+        float(keldysh_f_multiphoton(gamma)), rel=2.0 / gamma
+    )
 
 
 def test_f_is_monotonically_increasing():
@@ -127,7 +130,7 @@ def test_exponent_is_negative_and_grows_with_Ip():
 
 def test_exponent_reduces_to_ADK_in_the_tunnelling_limit():
     """-2Ip/omega * 2g/3 = -2(2Ip)^{3/2}/(3 E0), the ADK exponent."""
-    Ip, omega, E0 = 0.5, 0.0057, 0.08          # tiny omega -> tiny gamma
+    Ip, omega, E0 = 0.5, 0.0057, 0.08  # tiny omega -> tiny gamma
     got = float(keldysh_exponent(E0, omega, Ip))
     adk = -2.0 * (2.0 * Ip) ** 1.5 / (3.0 * E0)
     assert got == pytest.approx(adk, rel=1e-3)
@@ -145,8 +148,14 @@ def test_beta_is_order_gamma_for_a_real_parameter_set():
     """Documented claim: beta ~ 0.4-0.7 at 800 nm, i.e. GASFIR is not a small
     perturbation of Keldysh there."""
     omega = float(AU.wavelength_nm_to_omega_au(800.0))
-    p = KernelParams(E_g=0.5, a0=6.5145636716865285, a1=3.5,
-                     a2=3.412961064100051, a3=3.1901975961759295, a4=-0.5)
+    p = KernelParams(
+        E_g=0.5,
+        a0=6.5145636716865285,
+        a1=3.5,
+        a2=3.412961064100051,
+        a3=3.1901975961759295,
+        a4=-0.5,
+    )
     assert 0.3 < float(gasfir_beta(p, omega)) < 0.8
 
 
@@ -154,7 +163,8 @@ def test_beta_is_order_gamma_for_a_real_parameter_set():
 def test_gasfir_reduces_to_keldysh_at_zero_beta(gamma):
     """The identity the closed form was derived to satisfy."""
     assert float(gasfir_f_closed(gamma, 0.0)) == pytest.approx(
-        float(keldysh_f(gamma)), rel=1e-9)
+        float(keldysh_f(gamma)), rel=1e-9
+    )
 
 
 @pytest.mark.parametrize("gamma", [0.2, 1.0, 5.0])
@@ -163,13 +173,14 @@ def test_saddle_equation_is_actually_solved(gamma, beta):
     """s must satisfy sinh^2 s + beta sinh 2s = gamma^2."""
     s = float(gasfir_saddle_s(gamma, beta))
     lhs = np.sinh(s) ** 2 + beta * np.sinh(2 * s)
-    assert lhs == pytest.approx(gamma ** 2, rel=1e-9)
+    assert lhs == pytest.approx(gamma**2, rel=1e-9)
 
 
 def test_saddle_reduces_to_arcsinh_at_zero_beta():
     for gamma in (0.1, 1.0, 10.0):
         assert float(gasfir_saddle_s(gamma, 0.0)) == pytest.approx(
-            float(np.arcsinh(gamma)), rel=1e-10)
+            float(np.arcsinh(gamma)), rel=1e-10
+        )
 
 
 def test_beta_lowers_the_exponent_function_and_so_raises_the_rate():

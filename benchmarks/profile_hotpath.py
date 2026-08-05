@@ -51,9 +51,17 @@ def timeit(fn, n=10):
 def buckets(table, n_buckets=4):
     tau = np.array([fwhm_au_from_row(r) for _, r in table.iterrows()])
     order = np.argsort(tau, kind="stable")
-    return [build_dataset(table.iloc[i].reset_index(drop=True), dt=DT, dT=DTT,
-                          refine=cfg.REFINE, relative_sigma=cfg.RELATIVE_SIGMA)
-            for i in np.array_split(order, n_buckets) if len(i)]
+    return [
+        build_dataset(
+            table.iloc[i].reset_index(drop=True),
+            dt=DT,
+            dT=DTT,
+            refine=cfg.REFINE,
+            relative_sigma=cfg.RELATIVE_SIGMA,
+        )
+        for i in np.array_split(order, n_buckets)
+        if len(i)
+    ]
 
 
 def main() -> None:
@@ -61,16 +69,21 @@ def main() -> None:
     bs = buckets(table)
     p = params()
     work = sum(len(b) * b.grid.n_T * b.grid.n_t for b in bs) / 1e6
-    print(f"n={len(table)}, dt={DT}, dT={DTT}, {len(bs)} buckets, "
-          f"{work:.1f}M kernel elements\n")
+    print(
+        f"n={len(table)}, dt={DT}, dT={DTT}, {len(bs)} buckets, "
+        f"{work:.1f}M kernel elements\n"
+    )
 
     # ---------- full residual, varying chunk size ----------
     print("full batch evaluation vs chunk_size")
     for chunk in (1, 2, 4, 8, None):
         fns = []
         for ds in bs:
-            f = jax.jit(lambda th, _f=ds.fields, _g=ds.grid, _c=chunk:
-                        ionization_probability_batch(_f, _g, th, chunk_size=_c))
+            f = jax.jit(
+                lambda th, _f=ds.fields, _g=ds.grid, _c=chunk: ionization_probability_batch(
+                    _f, _g, th, chunk_size=_c
+                )
+            )
             fns.append(f)
         ms = timeit(lambda: [f(p) for f in fns])
         print(f"  chunk_size={str(chunk):>4s}: {ms:8.1f} ms")
@@ -79,8 +92,10 @@ def main() -> None:
     ds = max(bs, key=lambda b: b.grid.n_T * b.grid.n_t)
     g = ds.grid
     one = jax.tree.map(lambda x: x[0], ds.fields)
-    print(f"\nstage breakdown, one pulse on the largest grid "
-          f"({g.n_T}x{g.n_t} = {g.n_T*g.n_t/1e6:.2f}M)")
+    print(
+        f"\nstage breakdown, one pulse on the largest grid "
+        f"({g.n_T}x{g.n_t} = {g.n_T*g.n_t/1e6:.2f}M)"
+    )
 
     km = jax.jit(lambda f, pp: kernel_matrices(f, g, pp), static_argnums=())
     t_km = timeit(lambda: km(one, p))
@@ -95,8 +110,11 @@ def main() -> None:
     sp = jax.jit(lambda r: simpson(r, tg, axis=-1))
     t_sp = timeit(lambda: sp(rate))
 
-    full = jax.jit(lambda f, pp: ionization_probability_batch(
-        jax.tree.map(lambda x: x[None], f), g, pp, chunk_size=1))
+    full = jax.jit(
+        lambda f, pp: ionization_probability_batch(
+            jax.tree.map(lambda x: x[None], f), g, pp, chunk_size=1
+        )
+    )
     t_full = timeit(lambda: full(one, p))
 
     print(f"  kernel_matrices      {t_km:8.2f} ms  ({t_km/t_full*100:5.1f}%)")
@@ -110,15 +128,19 @@ def main() -> None:
     def km_static(f, pp, _g=g):
         """Same kernel, but tp/tm/valid handed in as compile-time constants."""
         import gasfir_jax.kernel as K
+
         tp_np, tm_np, valid_np = _g.indices()
-        saved = _g.__class__.indices
         return K.kernel_matrices(f, _g, pp)
 
     tp_np, tm_np, valid_np = g.indices()
-    print(f"  index arrays: {tp_np.shape} x2 int64 + bool  "
-          f"= {(tp_np.nbytes*2 + valid_np.nbytes)/1e6:.1f} MB")
-    print(f"  dtype currently used inside trace: "
-          f"{jnp.arange(g.n_t).dtype} (int32 gathers are cheaper)")
+    print(
+        f"  index arrays: {tp_np.shape} x2 int64 + bool  "
+        f"= {(tp_np.nbytes*2 + valid_np.nbytes)/1e6:.1f} MB"
+    )
+    print(
+        f"  dtype currently used inside trace: "
+        f"{jnp.arange(g.n_t).dtype} (int32 gathers are cheaper)"
+    )
 
 
 if __name__ == "__main__":

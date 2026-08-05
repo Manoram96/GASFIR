@@ -51,14 +51,14 @@ from gasfir_jax.resources import (  # noqa: E402
 )
 from gasfir_jax.retrieval import (  # noqa: E402
     METRIC_SPECS,
+    Parameters,
+    RetrievalConfig,
     apply_bound_taper,
+    cross_tabulate,
+    format_validation_report,
     generate_corner_plot,
     generate_latex_report,
     generate_trace_plot,
-    Parameters,
-    RetrievalConfig,
-    cross_tabulate,
-    format_validation_report,
     generate_validation_heatmap,
     generate_validation_latex,
     residual_metrics,
@@ -87,7 +87,9 @@ LATEX_LABELS = {"log10_a0": r"$\log_{10} a_0$"}
 
 MEDIA = {
     "Ar": dict(
-        csv="Ar_SAE.csv", intensity=1.0e14, E_g=0.5791543,
+        csv="Ar_SAE.csv",
+        intensity=1.0e14,
+        E_g=0.5791543,
         start=dict(a0=16.4, a1=4.4, a2=2.8, a3=0.0),
         fixed=dict(a4=0.0),
     ),
@@ -100,7 +102,9 @@ MEDIA = {
     # the legacy optimum.  Seeding at the legacy values hides whether the fit is
     # reachable from an uninformed start.
     "H": dict(
-        csv="H_TDSE.csv", intensity=8.0e13, E_g=0.5,
+        csv="H_TDSE.csv",
+        intensity=8.0e13,
+        E_g=0.5,
         start=dict(a0=10.0, a1=3.0, a2=1.0, a3=0.0, a4=0.0),
         fixed={},
     ),
@@ -108,8 +112,13 @@ MEDIA = {
 
 #: Boxes are as free as the kernel is finite, which was mapped rather than
 #: guessed (``probe_box_H`` / ``probe_a2a3_H``, results in the docstring below).
-BOUNDS = {"a0": (1.0e-6, 1.0e2), "a1": (1.0e-6, 100.0),
-          "a2": (-5.0, 20.0), "a3": (-5.0, 20.0), "a4": (-1.5, 5.0)}
+BOUNDS = {
+    "a0": (1.0e-6, 1.0e2),
+    "a1": (1.0e-6, 100.0),
+    "a2": (-5.0, 20.0),
+    "a3": (-5.0, 20.0),
+    "a4": (-1.5, 5.0),
+}
 #: Always fixed; media may fix more (see ``fixed`` in :data:`MEDIA`).
 COMMON_FIXED = {"a5": 1.0, "a6": 1.0}
 
@@ -187,8 +196,10 @@ HARD_BOUNDS = ("a1", "a3", "a4")
 
 def to_fit(values):
     """Physical -> optimiser space (log10 for :data:`LOG_PARAMS`)."""
-    return {fit_name(k): (float(np.log10(v)) if k in LOG_PARAMS else v)
-            for k, v in values.items()}
+    return {
+        fit_name(k): (float(np.log10(v)) if k in LOG_PARAMS else v)
+        for k, v in values.items()
+    }
 
 
 def fit_bounds():
@@ -221,8 +232,9 @@ MIN_PHOTON_ORDER = 1.0
 
 def photon_order(table, Ip):
     """``Ip / omega`` per row: photons needed to reach the ionization threshold."""
-    omega = np.asarray(AtomicUnits.wavelength_nm_to_omega_au(
-        table.wavel.to_numpy(dtype=float)))
+    omega = np.asarray(
+        AtomicUnits.wavelength_nm_to_omega_au(table.wavel.to_numpy(dtype=float))
+    )
     return Ip / omega
 
 
@@ -253,13 +265,17 @@ def load_scan(spec, min_photon_order: float = MIN_PHOTON_ORDER):
     n_drop = int((~keep).sum())
     if n_drop:
         dropped = df[~keep]
-        print(f"  excluded {n_drop} pulses needing <= {min_photon_order:g} "
-              f"photon(s) ({dropped.wavel.min():.0f}-{dropped.wavel.max():.0f} "
-              f"nm): single-photon ionization is not what this kernel models")
+        print(
+            f"  excluded {n_drop} pulses needing <= {min_photon_order:g} "
+            f"photon(s) ({dropped.wavel.min():.0f}-{dropped.wavel.max():.0f} "
+            f"nm): single-photon ionization is not what this kernel models"
+        )
     df = df[keep].reset_index(drop=True)
-    on_slice = (np.isclose(df.intens, spec["intensity"])
-                & (df.FWHM_OC == CYCLES)
-                & np.isclose(df.cep, CEP))
+    on_slice = (
+        np.isclose(df.intens, spec["intensity"])
+        & (df.FWHM_OC == CYCLES)
+        & np.isclose(df.cep, CEP)
+    )
     on_grid = np.isclose(np.mod(df.wavel.to_numpy(), STEP_NM), 0.0)
     fit = df[on_slice & on_grid].sort_values("wavel").reset_index(drop=True)
     val = df[~(on_slice & on_grid)].reset_index(drop=True)
@@ -268,10 +284,12 @@ def load_scan(spec, min_photon_order: float = MIN_PHOTON_ORDER):
 
 def keldysh_of(table, Ip):
     """:math:`\\gamma = \\omega\\sqrt{2I_p}/E_0` per row, as a numpy array."""
-    omega = np.asarray(AtomicUnits.wavelength_nm_to_omega_au(
-        table.wavel.to_numpy(dtype=float)))
-    E0 = np.asarray(AtomicUnits.intensity_Wcm2_to_field_au(
-        table.intens.to_numpy(dtype=float)))
+    omega = np.asarray(
+        AtomicUnits.wavelength_nm_to_omega_au(table.wavel.to_numpy(dtype=float))
+    )
+    E0 = np.asarray(
+        AtomicUnits.intensity_Wcm2_to_field_au(table.intens.to_numpy(dtype=float))
+    )
     return omega * np.sqrt(2.0 * Ip) / E0
 
 
@@ -299,10 +317,14 @@ def duration_keldysh_table(rows, r, sigma, target, spec):
     g = keldysh_of(rows, spec["E_g"])
     oc = rows.FWHM_OC.to_numpy(dtype=float)
     return cross_tabulate(
-        r, sigma, target,
+        r,
+        sigma,
+        target,
         [(f"{c:.0f}-cycle", oc == c) for c in sorted(set(oc))],
         gamma_bands(g),
-        row_label="duration", col_label="Keldysh gamma")
+        row_label="duration",
+        col_label="Keldysh gamma",
+    )
 
 
 def strata(table, spec):
@@ -317,8 +339,9 @@ def strata(table, spec):
     cep = table.cep.to_numpy(dtype=float)
     wl = table.wavel.to_numpy(dtype=float)
     npho = photon_order(table, spec["E_g"])
-    same_slice = (np.isclose(it, spec["intensity"]) & (oc == CYCLES)
-                  & np.isclose(cep, 0.0))
+    same_slice = (
+        np.isclose(it, spec["intensity"]) & (oc == CYCLES) & np.isclose(cep, 0.0)
+    )
     tun, mp = g < 1.0, g >= 1.0
     out = [
         ("ALL held out", np.ones(len(table), bool)),
@@ -374,15 +397,19 @@ def evaluate_table(table, n_buckets, chunk, e_g, values, dTT=DTT, label=""):
     chunks = [i for i in np.array_split(order, n_buckets) if len(i)]
     for j, idx in enumerate(chunks):
         sub = table.iloc[idx].reset_index(drop=True)
-        b = build_dataset(sub, dt=DT, dT=dTT, refine=REFINE,
-                          relative_sigma=RELATIVE_SIGMA)
+        b = build_dataset(
+            sub, dt=DT, dT=dTT, refine=REFINE, relative_sigma=RELATIVE_SIGMA
+        )
         fn = make_residual([b], chunk, e_g)
         parts.append(np.asarray(fn(values)))
         rows.append(sub)
         sig.append(np.asarray(b.sigma))
         tgt.append(np.asarray(b.target))
-        print(f"    [{label}] bucket {j+1}/{len(chunks)}: {len(sub)} pulses, "
-              f"{b.grid.n_T}x{b.grid.n_t} grid", flush=True)
+        print(
+            f"    [{label}] bucket {j+1}/{len(chunks)}: {len(sub)} pulses, "
+            f"{b.grid.n_T}x{b.grid.n_t} grid",
+            flush=True,
+        )
         del b, fn
     r = np.concatenate(parts)
     all_rows = pd.concat(rows, ignore_index=True)
@@ -403,8 +430,11 @@ def build_buckets(table, n_buckets, dTT=DTT):
         if not len(idx):
             continue
         sub = table.iloc[idx].reset_index(drop=True)
-        out.append(build_dataset(sub, dt=DT, dT=dTT, refine=REFINE,
-                                 relative_sigma=RELATIVE_SIGMA))
+        out.append(
+            build_dataset(
+                sub, dt=DT, dT=dTT, refine=REFINE, relative_sigma=RELATIVE_SIGMA
+            )
+        )
         rows.append(sub)
     return out, rows
 
@@ -418,10 +448,10 @@ def to_kernel(values):
     """Undo :data:`LOG_PARAMS`, giving a dict of physical kernel parameters."""
     out = {}
     for k, v in values.items():
-        if k == "E_g":       # fixed and folded into the closure; must not repeat
+        if k == "E_g":  # fixed and folded into the closure; must not repeat
             continue
-        if k.startswith("log10_") and k[len("log10_"):] in LOG_PARAMS:
-            out[k[len("log10_"):]] = 10.0 ** v
+        if k.startswith("log10_") and k[len("log10_") :] in LOG_PARAMS:
+            out[k[len("log10_") :]] = 10.0**v
         else:
             out[k] = v
     return out
@@ -430,11 +460,14 @@ def to_kernel(values):
 def make_residual(buckets, chunk, e_g):
     fns = []
     for b in buckets:
+
         @jax.jit
         def one(d, _f=b.fields, _g=b.grid, _t=b.target, _s=b.sigma):
             model = ionization_probability_batch(
-                _f, _g, KernelParams(E_g=e_g, **d), chunk_size=chunk)
+                _f, _g, KernelParams(E_g=e_g, **d), chunk_size=chunk
+            )
             return (model - _t) / _s
+
         fns.append(one)
 
     def residual(values):
@@ -454,17 +487,28 @@ def main() -> None:
     ap.add_argument("--chunk", default="auto")
     ap.add_argument("--cma-evals", type=int, default=600)
     #: 0 disables the plateau stop, letting CMA-ES spend its whole budget.
-    ap.add_argument("--cma-plateau", type=float, default=None,
-                    help="plateau threshold; 0 disables the early stop")
-    ap.add_argument("--cma-plateau-window", type=int, default=None,
-                    help="plateau window in generations (default max(20, budget/100))")
+    ap.add_argument(
+        "--cma-plateau",
+        type=float,
+        default=None,
+        help="plateau threshold; 0 disables the early stop",
+    )
+    ap.add_argument(
+        "--cma-plateau-window",
+        type=int,
+        default=None,
+        help="plateau window in generations (default max(20, budget/100))",
+    )
     ap.add_argument("--phases", default="global,local,mcmc")
     ap.add_argument("--mcmc-steps", type=int, default=400)
     ap.add_argument("--mcmc-walkers", type=int, default=None)
-    ap.add_argument("--mcmc-unbounded", dest="mcmc_unbounded",
-                    action="store_true",
-                    help="sample without the parameter box; the likelihood is "
-                         "the constraint and non-finite points are rejected")
+    ap.add_argument(
+        "--mcmc-unbounded",
+        dest="mcmc_unbounded",
+        action="store_true",
+        help="sample without the parameter box; the likelihood is "
+        "the constraint and non-finite points are rejected",
+    )
     ap.add_argument("--size-only", action="store_true")
     #: Measure the per-element memory cost before committing to the run.
     #: Cheap (two probe evaluations on the smallest bucket) and worth it on
@@ -475,47 +519,68 @@ def main() -> None:
     #: held-out set costs minutes, and the optimum does not depend on it.
     #: Subsample the held-out set.  Validation over 2257 pulses costs minutes;
     #: a smoke test of the reporting path should not have to pay it.
-    ap.add_argument("--val-sample", dest="val_sample", type=int, default=0,
-                    help="randomly subsample the held-out set to N pulses")
-    ap.add_argument("--validate-only", dest="validate_only",
-                    action="store_true")
+    ap.add_argument(
+        "--val-sample",
+        dest="val_sample",
+        type=int,
+        default=0,
+        help="randomly subsample the held-out set to N pulses",
+    )
+    ap.add_argument("--validate-only", dest="validate_only", action="store_true")
     #: How strictly bounds are obeyed.  0 = hard walls (default).  A fraction f
     #: makes f x the box width past an edge cost 1 in chi2; inf drops the bounds.
     #: HARD_BOUNDS below are exempt -- they are physical, not guesses.
-    ap.add_argument("--bound-taper", dest="bound_taper", type=float, default=0.0,
-                    help="soften bounds: taper width as a fraction of each box "
-                         "(0 = hard, inf = ignore bounds)")
-    ap.add_argument("--min-photon-order", dest="min_photon_order", type=float,
-                    default=MIN_PHOTON_ORDER,
-                    help="drop pulses needing <= this many photons "
-                         "(1.0 drops single-photon ionization)")
+    ap.add_argument(
+        "--bound-taper",
+        dest="bound_taper",
+        type=float,
+        default=0.0,
+        help="soften bounds: taper width as a fraction of each box "
+        "(0 = hard, inf = ignore bounds)",
+    )
+    ap.add_argument(
+        "--min-photon-order",
+        dest="min_photon_order",
+        type=float,
+        default=MIN_PHOTON_ORDER,
+        help="drop pulses needing <= this many photons "
+        "(1.0 drops single-photon ionization)",
+    )
     #: Re-evaluate chi2 at the optimum on finer T-grids.  With a1 free down to
     #: ~0 this is the check that the answer is not grid-limited; see the a1 note.
-    ap.add_argument("--dT-check", dest="dT_check", action="store_true",
-                    default=True)
+    ap.add_argument("--dT-check", dest="dT_check", action="store_true", default=True)
     ap.add_argument("--no-dT-check", dest="dT_check", action="store_false")
     args = ap.parse_args()
 
     spec = MEDIA[args.medium]
     table, val_table = load_scan(spec, args.min_photon_order)
-    print(f"{args.medium} scan [{spec['csv']}]: {len(table)} pulses "
-          f"{table.wavel.min():.0f}-{table.wavel.max():.0f} nm every "
-          f"{STEP_NM:.0f} nm, I={spec['intensity']:.0e} W/cm2, "
-          f"{CYCLES:.0f}-cycle, CEP {CEP:g}")
+    print(
+        f"{args.medium} scan [{spec['csv']}]: {len(table)} pulses "
+        f"{table.wavel.min():.0f}-{table.wavel.max():.0f} nm every "
+        f"{STEP_NM:.0f} nm, I={spec['intensity']:.0e} W/cm2, "
+        f"{CYCLES:.0f}-cycle, CEP {CEP:g}"
+    )
     if args.val_sample and args.val_sample < len(val_table):
-        val_table = val_table.sample(n=args.val_sample,
-                                     random_state=0).reset_index(drop=True)
-        print(f"  [--val-sample] held-out set subsampled to "
-              f"{len(val_table)} pulses; validation numbers are indicative only")
+        val_table = val_table.sample(n=args.val_sample, random_state=0).reset_index(
+            drop=True
+        )
+        print(
+            f"  [--val-sample] held-out set subsampled to "
+            f"{len(val_table)} pulses; validation numbers are indicative only"
+        )
     gv = keldysh_of(val_table, spec["E_g"])
     print(f"  held out: {len(val_table)} pulses (everything else in the table)")
-    print(f"    durations {sorted(set(val_table.FWHM_OC))} cycles, "
-          f"{len(set(val_table.intens))} intensities "
-          f"{val_table.intens.min():.1e}-{val_table.intens.max():.1e} W/cm2, "
-          f"{len(set(val_table.cep))} CEPs")
-    print(f"    Keldysh gamma {gv.min():.2f}-{gv.max():.2f}: "
-          f"{int((gv < 1).sum())} tunnelling, {int((gv >= 1).sum())} "
-          f"multiphoton")
+    print(
+        f"    durations {sorted(set(val_table.FWHM_OC))} cycles, "
+        f"{len(set(val_table.intens))} intensities "
+        f"{val_table.intens.min():.1e}-{val_table.intens.max():.1e} W/cm2, "
+        f"{len(set(val_table.cep))} CEPs"
+    )
+    print(
+        f"    Keldysh gamma {gv.min():.2f}-{gv.max():.2f}: "
+        f"{int((gv < 1).sum())} tunnelling, {int((gv >= 1).sum())} "
+        f"multiphoton"
+    )
     print(f"  Y {table.Y.min():.3e} .. {table.Y.max():.3e}   E_g {spec['E_g']}")
     print(f"  dt={DT}, dT={DTT}, refine={REFINE}")
     FB = fit_bounds()
@@ -523,9 +588,11 @@ def main() -> None:
     print("  free (optimiser space):")
     for k in sorted(spec["start"]):
         lo, hi = FB[fit_name(k)]
-        print(f"    {fit_name(k):10s} start {to_fit(spec['start'])[fit_name(k)]:+.4g}"
-              f"   box [{lo:g}, {hi:g}]"
-              + ("   (a0 = 10**log10_a0)" if k in LOG_PARAMS else ""))
+        print(
+            f"    {fit_name(k):10s} start {to_fit(spec['start'])[fit_name(k)]:+.4g}"
+            f"   box [{lo:g}, {hi:g}]"
+            + ("   (a0 = 10**log10_a0)" if k in LOG_PARAMS else "")
+        )
     print(f"  {detect().describe()}")
 
     t0 = time.perf_counter()
@@ -557,18 +624,22 @@ def main() -> None:
                 fn = make_residual([b], chunk, spec["E_g"])
                 try:
                     compiled = jax.jit(fn).lower(d0).compile()
-                except Exception as e:                      # noqa: BLE001
-                    print(f"    probe {ge/1e6:.2f}M/chunk{chunk} failed: "
-                          f"{type(e).__name__}: {e}")
+                except Exception as e:  # noqa: BLE001
+                    print(
+                        f"    probe {ge/1e6:.2f}M/chunk{chunk} failed: "
+                        f"{type(e).__name__}: {e}"
+                    )
                     continue
                 probes.append((ge, chunk, compiled))
         calibrate_bytes_per_element(probes, n_tangents=0)
         configured = RetrievalConfig().lm_jacobian_mode
         mode, why = jacobian_mode(
-            max(b.grid.n_T * b.grid.n_t for b in buckets),
-            len(spec["start"]))
-        print(f"    -> LM will use '{configured}' "
-              f"(if it were 'auto' it would pick {mode}: {why})")
+            max(b.grid.n_T * b.grid.n_t for b in buckets), len(spec["start"])
+        )
+        print(
+            f"    -> LM will use '{configured}' "
+            f"(if it were 'auto' it would pick {mode}: {why})"
+        )
         print(f"    {detect().describe()}")
 
     residual = make_residual(buckets, args.chunk, spec["E_g"])
@@ -581,11 +652,15 @@ def main() -> None:
         jax.block_until_ready(residual(d0))
         ts.append(time.perf_counter() - t0)
     t_res = float(np.median(ts))
-    n_data, chi2_0 = int(r.shape[0]), float(jnp.sum(r ** 2))
-    print(f"  warm residual {t_res*1e3:.0f} ms   start chi2 {chi2_0:.4e}  "
-          f"red {chi2_0/(n_data-len(spec['start'])):.1f}")
-    print(f"  projected CMA {args.cma_evals} evals ~ "
-          f"{args.cma_evals*t_res/60:.0f} min")
+    n_data, chi2_0 = int(r.shape[0]), float(jnp.sum(r**2))
+    print(
+        f"  warm residual {t_res*1e3:.0f} ms   start chi2 {chi2_0:.4e}  "
+        f"red {chi2_0/(n_data-len(spec['start'])):.1f}"
+    )
+    print(
+        f"  projected CMA {args.cma_evals} evals ~ "
+        f"{args.cma_evals*t_res/60:.0f} min"
+    )
     if args.size_only:
         return
 
@@ -598,52 +673,71 @@ def main() -> None:
         stored = json.loads(prior.read_text())
         start_vals = dict(start_vals, **stored["best"])
         args.phases = ""
-        print(f"  --validate-only: parameters from {prior.name} "
-              f"(chi2 {stored['chi2']:.6e}), search phases skipped")
+        print(
+            f"  --validate-only: parameters from {prior.name} "
+            f"(chi2 {stored['chi2']:.6e}), search phases skipped"
+        )
     for k, v in start_vals.items():
         lo, hi = FB[k]
         params.add(k, v, vary=True, min=lo, max=hi)
     if args.bound_taper:
-        soft = [k for k in params.free_names
-                if not any(k.endswith(h) for h in HARD_BOUNDS)]
+        soft = [
+            k for k in params.free_names if not any(k.endswith(h) for h in HARD_BOUNDS)
+        ]
         params = apply_bound_taper(params, args.bound_taper, only=soft)
-        print(f"  bound taper {args.bound_taper:g} x box width on "
-              f"{soft}; hard on {list(HARD_BOUNDS)}")
+        print(
+            f"  bound taper {args.bound_taper:g} x box width on "
+            f"{soft}; hard on {list(HARD_BOUNDS)}"
+        )
         for k in soft:
-            print(f"    {k:10s} box [{params[k].min:g}, {params[k].max:g}] "
-                  f"taper {params[k].taper:.4g} -> may reach "
-                  f"{params[k].max + 3*params[k].taper:.4g} at chi2 cost 9")
+            print(
+                f"    {k:10s} box [{params[k].min:g}, {params[k].max:g}] "
+                f"taper {params[k].taper:.4g} -> may reach "
+                f"{params[k].max + 3*params[k].taper:.4g} at chi2 cost 9"
+            )
 
     # Give the sampler somewhere to checkpoint: it is the longest phase, and a
     # crash near the end would otherwise discard the whole chain.
     out_dir = HERE / f"validation_{args.medium}"
     out_dir.mkdir(exist_ok=True)
-    cfg = RetrievalConfig(medium_name=args.medium,
-                          output_dir=str(out_dir),
-                          cma_maxfevals=args.cma_evals, cma_seed=42,
-                          **({} if args.cma_plateau is None
-                             else {"cma_plateau_thr": args.cma_plateau}),
-                          **({} if args.cma_plateau_window is None
-                             else {"cma_plateau_window": args.cma_plateau_window}),
-                          mcmc_nsteps=args.mcmc_steps,
-                          mcmc_nwalkers=args.mcmc_walkers,
-                          mcmc_unbounded=args.mcmc_unbounded,
-                          max_grid_elements=max(
-                              b.grid.n_T * b.grid.n_t for b in buckets),
-                          verbose=True)
+    cfg = RetrievalConfig(
+        medium_name=args.medium,
+        output_dir=str(out_dir),
+        cma_maxfevals=args.cma_evals,
+        cma_seed=42,
+        **({} if args.cma_plateau is None else {"cma_plateau_thr": args.cma_plateau}),
+        **(
+            {}
+            if args.cma_plateau_window is None
+            else {"cma_plateau_window": args.cma_plateau_window}
+        ),
+        mcmc_nsteps=args.mcmc_steps,
+        mcmc_nwalkers=args.mcmc_walkers,
+        mcmc_unbounded=args.mcmc_unbounded,
+        max_grid_elements=max(b.grid.n_T * b.grid.n_t for b in buckets),
+        verbose=True,
+    )
     res = retrieve(residual, params, cfg, phases=args.phases)
 
-    print(f"\n== {res.method} ==  {sum(res.timings.values()):.0f}s  "
-          f"{ {k: round(v) for k, v in res.timings.items()} }")
+    # Bound outside the f-string: `f"{ {...} }"` needs literal spaces inside the
+    # braces to avoid being read as an escaped brace, which flake8 flags.
+    rounded_timings = {k: round(v) for k, v in res.timings.items()}
+    print(
+        f"\n== {res.method} ==  {sum(res.timings.values()):.0f}s  " f"{rounded_timings}"
+    )
     for tag, inf_ in (("global", res.global_result), ("local", res.local_result)):
         if inf_ and inf_.get("n_nonfinite"):
             print(f"  [{tag}] non-finite evaluations: {inf_['n_nonfinite']}")
     if res.local_result:
         li = res.local_result
-        print(f"  LM: {li['n_iter']} iters, {li['n_jacobian']} jacobians, "
-              f"mode={li['jacobian_mode']}, stop='{li['stop_reason']}'")
-    print(f"  chi2 {res.chisqr:.6e}   red-chi2 {res.redchi:.4f}   "
-          f"ndata {res.ndata}  nvarys {res.nvarys}")
+        print(
+            f"  LM: {li['n_iter']} iters, {li['n_jacobian']} jacobians, "
+            f"mode={li['jacobian_mode']}, stop='{li['stop_reason']}'"
+        )
+    print(
+        f"  chi2 {res.chisqr:.6e}   red-chi2 {res.redchi:.4f}   "
+        f"ndata {res.ndata}  nvarys {res.nvarys}"
+    )
     for k in res.var_names:
         p = res.params[k]
         lo, hi = FB[k]
@@ -653,8 +747,7 @@ def main() -> None:
         elif abs(p.value - hi) <= 1e-6 * max(1.0, abs(hi)):
             at = "  <-- AT UPPER BOUND"
         e = "n/a" if p.stderr is None else f"{p.stderr:.4g}"
-        print(f"    {k:10s} {p.value:12.6f}  +/- {e:>10s}   "
-              f"[{lo:g}, {hi:g}]{at}")
+        print(f"    {k:10s} {p.value:12.6f}  +/- {e:>10s}   " f"[{lo:g}, {hi:g}]{at}")
 
     # The physical parameters, with log10 error bars propagated:
     # sigma_a0 = a0 * ln(10) * sigma_log10a0.
@@ -668,9 +761,11 @@ def main() -> None:
         e = "n/a" if sd is None else f"{sd:.4g}"
         print(f"    {k:3s} {phys[k]:14.6g}  +/- {e:>12s}")
     if phys.get("a1", np.inf) < 4.0 * DTT:
-        print(f"    !! a1 = {phys['a1']:.4g} is below 4*dT = {4*DTT:g}: the "
-              f"term0 peak is under-resolved and chi2 there is grid-limited, "
-              f"not physical.  Treat this optimum as an artefact.")
+        print(
+            f"    !! a1 = {phys['a1']:.4g} is below 4*dT = {4*DTT:g}: the "
+            f"term0 peak is under-resolved and chi2 there is grid-limited, "
+            f"not physical.  Treat this optimum as an artefact."
+        )
 
     if res.covar is not None:
         sd = np.sqrt(np.diag(res.covar))
@@ -679,26 +774,32 @@ def main() -> None:
         print("\n  correlation matrix (Laplace):")
         print("        " + "".join(f"{k:>8s}" for k in names))
         for i, k in enumerate(names):
-            print(f"    {k:4s}" + "".join(f"{C[i, j]:8.3f}"
-                                          for j in range(len(names))))
+            print(f"    {k:4s}" + "".join(f"{C[i, j]:8.3f}" for j in range(len(names))))
         iu = np.triu_indices(len(names), 1)
         w = int(np.argmax(np.abs(C[iu])))
         pair = (names[iu[0][w]], names[iu[1][w]])
-        print(f"    strongest: {pair[0]}-{pair[1]} = {C[iu][w]:+.4f}"
-              + ("   <-- degenerate; not separately identifiable"
-                 if abs(C[iu][w]) > 0.99 else ""))
+        print(
+            f"    strongest: {pair[0]}-{pair[1]} = {C[iu][w]:+.4f}"
+            + (
+                "   <-- degenerate; not separately identifiable"
+                if abs(C[iu][w]) > 0.99
+                else ""
+            )
+        )
 
     print(f"\nout-of-sample validation: all {len(val_table)} remaining pulses")
     best_all = {k: res.params[k].value for k in res.params}
     t0 = time.perf_counter()
     r_v, rows_v, sig_v, tgt_v = evaluate_table(
-        val_table, args.val_buckets, args.chunk, spec["E_g"], best_all,
-        label="val")
+        val_table, args.val_buckets, args.chunk, spec["E_g"], best_all, label="val"
+    )
     print(f"    evaluated in {time.perf_counter()-t0:.0f}s")
     n_bad = int(np.sum(~np.isfinite(r_v)))
     if n_bad:
-        print(f"    !! {n_bad}/{r_v.size} validation residuals non-finite "
-              f"-- chi2 for any stratum containing them is meaningless")
+        print(
+            f"    !! {n_bad}/{r_v.size} validation residuals non-finite "
+            f"-- chi2 for any stratum containing them is meaningless"
+        )
 
     # The holistic view first: duration against Keldysh regime, one matrix per
     # metric.  N comes first because it decides which other cells mean anything.
@@ -713,26 +814,33 @@ def main() -> None:
     written, failed = 0, []
     for m in ("N", "rms_rel_pct", "redchi", "median_abs_rel", "bias_rel"):
         for kind, write in (
-            ("tex", lambda p, m=m: generate_validation_latex(
-                xtab, p, metric=m,
-                caption=f"{args.medium} held-out {METRIC_SPECS[m][0]}, "
-                        f"duration vs Keldysh parameter",
-                label=f"tab:{args.medium}-val-{m.replace('_', '-')}")),
-            ("png", lambda p, m=m: generate_validation_heatmap(
-                xtab, p, metric=m)),
+            (
+                "tex",
+                lambda p, m=m: generate_validation_latex(
+                    xtab,
+                    p,
+                    metric=m,
+                    caption=f"{args.medium} held-out {METRIC_SPECS[m][0]}, "
+                    f"duration vs Keldysh parameter",
+                    label=f"tab:{args.medium}-val-{m.replace('_', '-')}",
+                ),
+            ),
+            ("png", lambda p, m=m: generate_validation_heatmap(xtab, p, metric=m)),
         ):
             try:
                 write(out_dir / f"cross_{m}.{kind}")
                 written += 1
-            except Exception as e:                      # noqa: BLE001
+            except Exception as e:  # noqa: BLE001
                 failed.append(f"cross_{m}.{kind}: {type(e).__name__}: {e}")
     print(f"    {written} table/plot files written to {out_dir}")
     for f in failed:
         print(f"    !! {f}")
 
     print("\n  marginal strata (other axes)")
-    hdr = (f"    {'stratum':<30s}{'N':>6s}{'RMS err %':>11s}{'redchi':>11s}"
-           f"{'med|rel|':>10s}{'p90|rel|':>10s}{'bias_rel':>10s}")
+    hdr = (
+        f"    {'stratum':<30s}{'N':>6s}{'RMS err %':>11s}{'redchi':>11s}"
+        f"{'med|rel|':>10s}{'p90|rel|':>10s}{'bias_rel':>10s}"
+    )
     print(hdr)
     print("    " + "-" * (len(hdr) - 4))
     vstrata = {}
@@ -744,17 +852,23 @@ def main() -> None:
         if m is None:
             continue
         vstrata[name] = m
-        print(f"    {name:<30s}{m['N']:>6d}{m['rms_rel_pct']:>11.1f}"
-              f"{m['redchi']:>11.2f}{m['median_abs_rel']:>10.3f}"
-              f"{m['p90_abs_rel']:>10.3f}{m['bias_rel']:>+10.3f}")
+        print(
+            f"    {name:<30s}{m['N']:>6d}{m['rms_rel_pct']:>11.1f}"
+            f"{m['redchi']:>11.2f}{m['median_abs_rel']:>10.3f}"
+            f"{m['p90_abs_rel']:>10.3f}{m['bias_rel']:>+10.3f}"
+        )
 
     all_ = vstrata["ALL held out"]
-    print(f"\n    in-sample redchi {res.redchi:.2f}   held-out redchi "
-          f"{all_['redchi']:.2f}   -> ratio "
-          f"{all_['redchi']/max(res.redchi,1e-30):.2f}")
-    print("    (redchi >> in-sample means the fitted slice does not "
-          "generalise; bias_rel is signed, so a consistent sign in a stratum "
-          "is a systematic error, not scatter)")
+    print(
+        f"\n    in-sample redchi {res.redchi:.2f}   held-out redchi "
+        f"{all_['redchi']:.2f}   -> ratio "
+        f"{all_['redchi']/max(res.redchi, 1e-30):.2f}"
+    )
+    print(
+        "    (redchi >> in-sample means the fitted slice does not "
+        "generalise; bias_rel is signed, so a consistent sign in a stratum "
+        "is a systematic error, not scatter)"
+    )
     res.val_stats = vstrata
 
     # With a1 free down to ~0 the fit can in principle sit where the term0 peak
@@ -771,42 +885,63 @@ def main() -> None:
             try:
                 bs, _ = build_buckets(table, args.buckets, dTT=dTT)
                 t0 = time.perf_counter()
-                r = np.asarray(
-                    make_residual(bs, args.chunk, spec["E_g"])(best_all))
-                c = float(np.sum(r ** 2))
+                r = np.asarray(make_residual(bs, args.chunk, spec["E_g"])(best_all))
+                c = float(np.sum(r**2))
                 work = sum(len(b) * b.grid.n_T * b.grid.n_t for b in bs) / 1e6
-                print(f"    dT={dTT:<8g} chi2 {c:.8e}   ({work:.0f}M elements, "
-                      f"{time.perf_counter()-t0:.0f}s)")
+                print(
+                    f"    dT={dTT:<8g} chi2 {c:.8e}   ({work:.0f}M elements, "
+                    f"{time.perf_counter()-t0:.0f}s)"
+                )
                 dt_scan[f"{dTT:g}"] = c
                 del bs
-            except Exception as e:                      # noqa: BLE001
+            except Exception as e:  # noqa: BLE001
                 print(f"    dT={dTT:<8g} FAILED: {type(e).__name__}: {e}")
                 break
     if len(keys := list(dt_scan)) >= 2:
         drift = abs(dt_scan[keys[-1]] - dt_scan[keys[0]]) / max(
-            abs(dt_scan[keys[-1]]), 1e-300)
-        print(f"    chi2 drift dT {keys[0]} -> {keys[-1]}: {drift:.2e}"
-              + ("   <-- GRID-LIMITED, the fit is not converged in dT"
-                 if drift > 1e-2 else "   (converged)"))
+            abs(dt_scan[keys[-1]]), 1e-300
+        )
+        print(
+            f"    chi2 drift dT {keys[0]} -> {keys[-1]}: {drift:.2e}"
+            + (
+                "   <-- GRID-LIMITED, the fit is not converged in dT"
+                if drift > 1e-2
+                else "   (converged)"
+            )
+        )
 
-    out = dict(medium=args.medium, csv=spec["csv"],
-               intensity=spec["intensity"], E_g=spec["E_g"],
-               n_pulses=int(len(table)), cycles=CYCLES, cep=CEP,
-               step_nm=STEP_NM, dt=DT, dT=DTT, refine=REFINE,
-               log_params=list(LOG_PARAMS), bounds=BOUNDS,
-               start=spec["start"], phases=args.phases,
-               chi2=res.chisqr, redchi=res.redchi, ndata=res.ndata,
-               best={k: res.params[k].value for k in res.var_names},
-               stderr={k: res.params[k].stderr for k in res.var_names},
-               best_physical=phys,
-               covar=(None if res.covar is None else res.covar.tolist()),
-               var_names=list(res.var_names),
-               dT_convergence=dt_scan,
-               n_validation=int(len(val_table)),
-               gamma_edges=list(GAMMA_EDGES),
-               validation=vstrata,
-               validation_cross=xtab.to_dict(),
-               timings=res.timings, method=res.method)
+    out = dict(
+        medium=args.medium,
+        csv=spec["csv"],
+        intensity=spec["intensity"],
+        E_g=spec["E_g"],
+        n_pulses=int(len(table)),
+        cycles=CYCLES,
+        cep=CEP,
+        step_nm=STEP_NM,
+        dt=DT,
+        dT=DTT,
+        refine=REFINE,
+        log_params=list(LOG_PARAMS),
+        bounds=BOUNDS,
+        start=spec["start"],
+        phases=args.phases,
+        chi2=res.chisqr,
+        redchi=res.redchi,
+        ndata=res.ndata,
+        best={k: res.params[k].value for k in res.var_names},
+        stderr={k: res.params[k].stderr for k in res.var_names},
+        best_physical=phys,
+        covar=(None if res.covar is None else res.covar.tolist()),
+        var_names=list(res.var_names),
+        dT_convergence=dt_scan,
+        n_validation=int(len(val_table)),
+        gamma_edges=list(GAMMA_EDGES),
+        validation=vstrata,
+        validation_cross=xtab.to_dict(),
+        timings=res.timings,
+        method=res.method,
+    )
     # --- the report -----------------------------------------------------
     # The corner plot plus the parameter table is what a reader actually uses:
     # it shows where the optimum is, how wide each parameter is, and which pairs
@@ -814,49 +949,79 @@ def main() -> None:
     figs = []
     if res.flat_samples is not None:
         try:
-            generate_corner_plot(res, out_dir / "corner.png",
-                                 latex_mapping=LATEX_LABELS)
-            figs.append(("Posterior corner plot: 1-D marginals on the diagonal, "
-                         "pairwise joints below, with 16/50/84th percentiles. "
-                         "An elongated diagonal ridge is a degeneracy, not a "
-                         "measurement.", "corner.png"))
-        except Exception as e:                              # noqa: BLE001
+            generate_corner_plot(
+                res, out_dir / "corner.png", latex_mapping=LATEX_LABELS
+            )
+            figs.append(
+                (
+                    "Posterior corner plot: 1-D marginals on the diagonal, "
+                    "pairwise joints below, with 16/50/84th percentiles. "
+                    "An elongated diagonal ridge is a degeneracy, not a "
+                    "measurement.",
+                    "corner.png",
+                )
+            )
+        except Exception as e:  # noqa: BLE001
             print(f"    !! corner plot: {type(e).__name__}: {e}")
     if res.chain is not None:
         try:
-            generate_trace_plot(res.chain, res.var_names,
-                                out_dir / "trace.png",
-                                latex_mapping=LATEX_LABELS)
-            figs.append(("Walker trajectories. Judge burn-in and mixing by eye: "
-                         "walkers should be interleaved and stationary, not "
-                         "drifting or stuck.", "trace.png"))
-        except Exception as e:                              # noqa: BLE001
+            generate_trace_plot(
+                res.chain,
+                res.var_names,
+                out_dir / "trace.png",
+                latex_mapping=LATEX_LABELS,
+            )
+            figs.append(
+                (
+                    "Walker trajectories. Judge burn-in and mixing by eye: "
+                    "walkers should be interleaved and stationary, not "
+                    "drifting or stuck.",
+                    "trace.png",
+                )
+            )
+        except Exception as e:  # noqa: BLE001
             print(f"    !! trace plot: {type(e).__name__}: {e}")
 
-    notes = [f"Held-out set excludes pulses needing $I_p/\\omega \\leq "
-             f"{args.min_photon_order:g}$ photons: single-photon absorption is "
-             f"a different mechanism from the tunnelling this kernel models."]
+    notes = [
+        f"Held-out set excludes pulses needing $I_p/\\omega \\leq "
+        f"{args.min_photon_order:g}$ photons: single-photon absorption is "
+        f"a different mechanism from the tunnelling this kernel models."
+    ]
     if res.chain is not None:
         n_steps = res.chain.shape[0]
-        notes.append(f"Chain is {n_steps} steps x {res.chain.shape[1]} walkers. "
-                     f"Treat the widths as provisional unless the "
-                     f"autocorrelation time is well below {n_steps}.")
+        notes.append(
+            f"Chain is {n_steps} steps x {res.chain.shape[1]} walkers. "
+            f"Treat the widths as provisional unless the "
+            f"autocorrelation time is well below {n_steps}."
+        )
     if dt_scan:
         ks = list(dt_scan)
-        notes.append(f"$\\chi^2$ moves by {abs(dt_scan[ks[-1]]-dt_scan[ks[0]])/max(abs(dt_scan[ks[-1]]),1e-30):.1e} "
-                     f"between $dT = {ks[0]}$ and ${ks[-1]}$, so the fit is "
-                     f"converged in the excursion-time grid.")
+        notes.append(
+            f"$\\chi^2$ moves by {abs(dt_scan[ks[-1]]-dt_scan[ks[0]])/max(abs(dt_scan[ks[-1]]), 1e-30):.1e} "
+            f"between $dT = {ks[0]}$ and ${ks[-1]}$, so the fit is "
+            f"converged in the excursion-time grid."
+        )
 
     try:
         generate_latex_report(
-            res, out_dir / f"report_{args.medium}.tex",
-            medium_name=args.medium, figures=figs,
-            cross_tables=[(f"Held-out {METRIC_SPECS[m][0]}, duration vs "
-                           f"Keldysh parameter.", xtab, m)
-                          for m in ("rms_rel_pct", "bias_rel")],
-            latex_mapping=LATEX_LABELS, notes=notes)
+            res,
+            out_dir / f"report_{args.medium}.tex",
+            medium_name=args.medium,
+            figures=figs,
+            cross_tables=[
+                (
+                    f"Held-out {METRIC_SPECS[m][0]}, duration vs "
+                    f"Keldysh parameter.",
+                    xtab,
+                    m,
+                )
+                for m in ("rms_rel_pct", "bias_rel")
+            ],
+            latex_mapping=LATEX_LABELS,
+            notes=notes,
+        )
         print(f"    report -> {out_dir / f'report_{args.medium}.tex'}")
-    except Exception as e:                                  # noqa: BLE001
+    except Exception as e:  # noqa: BLE001
         print(f"    !! report: {type(e).__name__}: {e}")
 
     suffix = "_validation" if args.validate_only else ""

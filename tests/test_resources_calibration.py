@@ -13,7 +13,6 @@ allocating gigabytes while some other run is using the machine.
 
 from __future__ import annotations
 
-import numpy as np
 import pytest
 
 from gasfir_jax import resources as R
@@ -22,10 +21,15 @@ from gasfir_jax import resources as R
 @pytest.fixture(autouse=True)
 def clean_state(monkeypatch):
     """No calibration or env override leaks between tests."""
-    for var in ("GASFIR_JAX_BYTES_PER_ELEMENT", "GASFIR_JAX_MEM_BUDGET",
-                "GASFIR_JAX_MEM_FRACTION", "GASFIR_JAX_PULSE_CHUNK",
-                "GASFIR_JAX_OUTER_CHUNK", "SLURM_MEM_PER_NODE",
-                "SLURM_MEM_PER_CPU"):
+    for var in (
+        "GASFIR_JAX_BYTES_PER_ELEMENT",
+        "GASFIR_JAX_MEM_BUDGET",
+        "GASFIR_JAX_MEM_FRACTION",
+        "GASFIR_JAX_PULSE_CHUNK",
+        "GASFIR_JAX_OUTER_CHUNK",
+        "SLURM_MEM_PER_NODE",
+        "SLURM_MEM_PER_CPU",
+    ):
         monkeypatch.delenv(var, raising=False)
     R.set_bytes_per_element(None)
     yield
@@ -54,8 +58,14 @@ def test_env_var_beats_calibration(monkeypatch):
 
 
 def test_planners_use_the_calibrated_value():
-    prof = R.SystemProfile(platform="cpu", n_devices=1, n_processes=1, cores=8,
-                           memory_bytes=8_000_000_000, source="test")
+    prof = R.SystemProfile(
+        platform="cpu",
+        n_devices=1,
+        n_processes=1,
+        cores=8,
+        memory_bytes=8_000_000_000,
+        source="test",
+    )
     ge = 1_000_000
     R.set_bytes_per_element(100.0)
     wide = R.plan_kernel(ge, 64, profile=prof).slots
@@ -66,12 +76,18 @@ def test_planners_use_the_calibrated_value():
 
 
 def test_calibration_can_flip_the_jacobian_decision():
-    prof = R.SystemProfile(platform="cpu", n_devices=1, n_processes=1, cores=8,
-                           memory_bytes=4_000_000_000, source="test")
+    prof = R.SystemProfile(
+        platform="cpu",
+        n_devices=1,
+        n_processes=1,
+        cores=8,
+        memory_bytes=4_000_000_000,
+        source="test",
+    )
     ge, n_free = 1_000_000, 5
-    R.set_bytes_per_element(100.0)          # batched = 1e6*100*6 = 0.6 GB
+    R.set_bytes_per_element(100.0)  # batched = 1e6*100*6 = 0.6 GB
     assert R.jacobian_mode(ge, n_free, profile=prof)[0] == "batched"
-    R.set_bytes_per_element(1000.0)         # batched = 6 GB > 4 GB
+    R.set_bytes_per_element(1000.0)  # batched = 6 GB > 4 GB
     assert R.jacobian_mode(ge, n_free, profile=prof)[0] == "columnwise"
 
 
@@ -134,10 +150,12 @@ def test_calibration_arithmetic():
     """total / (elements * pulses * (1 + tangents)) * safety."""
     ge, pulses = 1_000_000, 2
     # 1e9 bytes over 2M element-pulses = 500 B/element, x1.25 = 625.
-    probe = _FakeCompiled(temp=900_000_000, args=50_000_000, out=25_000_000,
-                          code=25_000_000)
-    cal = R.calibrate_bytes_per_element([(ge, pulses, probe)], n_tangents=0,
-                                        safety=1.25, verbose=False)
+    probe = _FakeCompiled(
+        temp=900_000_000, args=50_000_000, out=25_000_000, code=25_000_000
+    )
+    cal = R.calibrate_bytes_per_element(
+        [(ge, pulses, probe)], n_tangents=0, safety=1.25, verbose=False
+    )
     assert cal.bytes_per_element == pytest.approx(625.0)
     assert R.get_bytes_per_element() == pytest.approx(625.0)
     assert cal.applied
@@ -145,15 +163,18 @@ def test_calibration_arithmetic():
 
 def test_calibration_divides_by_the_tangent_count():
     probe = _FakeCompiled(temp=1_800_000_000)
-    cal = R.calibrate_bytes_per_element([(1_000_000, 1, probe)], n_tangents=2,
-                                        safety=1.0, verbose=False)
-    assert cal.bytes_per_element == pytest.approx(600.0)   # 1800 / (1 + 2)
+    cal = R.calibrate_bytes_per_element(
+        [(1_000_000, 1, probe)], n_tangents=2, safety=1.0, verbose=False
+    )
+    assert cal.bytes_per_element == pytest.approx(600.0)  # 1800 / (1 + 2)
 
 
 def test_calibration_takes_the_worst_probe():
     """Planning must survive the worst case, not the average one."""
-    probes = [(1_000_000, 1, _FakeCompiled(temp=300_000_000)),
-              (1_000_000, 1, _FakeCompiled(temp=900_000_000))]
+    probes = [
+        (1_000_000, 1, _FakeCompiled(temp=300_000_000)),
+        (1_000_000, 1, _FakeCompiled(temp=900_000_000)),
+    ]
     cal = R.calibrate_bytes_per_element(probes, safety=1.0, verbose=False)
     assert cal.bytes_per_element == pytest.approx(900.0)
 
@@ -170,8 +191,9 @@ def test_calibration_only_ever_raises():
     default = R.get_bytes_per_element()
     # 40 B/element, which is what the real kernel actually measures.
     probe = _FakeCompiled(temp=40_000_000)
-    cal = R.calibrate_bytes_per_element([(1_000_000, 1, probe)], safety=1.25,
-                                        verbose=False)
+    cal = R.calibrate_bytes_per_element(
+        [(1_000_000, 1, probe)], safety=1.25, verbose=False
+    )
     assert cal.bytes_per_element == default
     assert R.get_bytes_per_element() == default
     assert not cal.applied
@@ -187,7 +209,7 @@ def test_absurdly_small_measurement_is_rejected():
     merely a non-positive one.
     """
     default = R.get_bytes_per_element()
-    probe = _FakeCompiled(temp=400_000)          # 0.4 B/element
+    probe = _FakeCompiled(temp=400_000)  # 0.4 B/element
     cal = R.calibrate_bytes_per_element([(1_000_000, 1, probe)], verbose=False)
     assert cal.bytes_per_element == default
     assert not cal.applied
@@ -202,24 +224,27 @@ def test_no_probes_keeps_the_default():
 
 def test_backend_without_memory_analysis_is_survived():
     default = R.get_bytes_per_element()
-    cal = R.calibrate_bytes_per_element([(1_000_000, 1, _BrokenCompiled())],
-                                        verbose=False)
+    cal = R.calibrate_bytes_per_element(
+        [(1_000_000, 1, _BrokenCompiled())], verbose=False
+    )
     assert cal.bytes_per_element == default and not cal.applied
 
 
 def test_calibration_can_decline_to_apply():
     default = R.get_bytes_per_element()
     probe = _FakeCompiled(temp=900_000_000)
-    cal = R.calibrate_bytes_per_element([(1_000_000, 1, probe)], safety=1.0,
-                                        apply=False, verbose=False)
+    cal = R.calibrate_bytes_per_element(
+        [(1_000_000, 1, probe)], safety=1.0, apply=False, verbose=False
+    )
     assert cal.bytes_per_element == pytest.approx(900.0)
-    assert R.get_bytes_per_element() == default        # not installed
+    assert R.get_bytes_per_element() == default  # not installed
 
 
 def test_calibration_describe_is_informative():
     probe = _FakeCompiled(temp=900_000_000)
-    cal = R.calibrate_bytes_per_element([(1_000_000, 1, probe)], safety=1.0,
-                                        verbose=False)
+    cal = R.calibrate_bytes_per_element(
+        [(1_000_000, 1, probe)], safety=1.0, verbose=False
+    )
     assert "B/element" in cal.describe()
 
 
@@ -239,55 +264,56 @@ def _cgroup_v2(tmp_path, rel="job_1234/step_0", **files):
 
 
 def test_cgroup_v2_leaf_limit(tmp_path):
-    root, proc = _cgroup_v2(tmp_path,
-                            **{"job_1234|step_0|memory.max": "8589934592"})
+    root, proc = _cgroup_v2(tmp_path, **{"job_1234|step_0|memory.max": "8589934592"})
     assert R._cgroup_memory_limit(root, proc) == 8589934592
 
 
 def test_cgroup_v2_limit_on_an_ancestor(tmp_path):
     """SLURM commonly sets the limit on the job, not the step."""
-    root, proc = _cgroup_v2(tmp_path,
-                            **{"job_1234|memory.max": "4294967296"})
+    root, proc = _cgroup_v2(tmp_path, **{"job_1234|memory.max": "4294967296"})
     assert R._cgroup_memory_limit(root, proc) == 4294967296
 
 
 def test_cgroup_v2_takes_the_tightest_limit(tmp_path):
-    root, proc = _cgroup_v2(tmp_path, **{
-        "job_1234|memory.max": "8589934592",
-        "job_1234|step_0|memory.max": "2147483648",
-    })
+    root, proc = _cgroup_v2(
+        tmp_path,
+        **{
+            "job_1234|memory.max": "8589934592",
+            "job_1234|step_0|memory.max": "2147483648",
+        },
+    )
     assert R._cgroup_memory_limit(root, proc) == 2147483648
 
 
 def test_cgroup_max_means_unlimited(tmp_path):
-    root, proc = _cgroup_v2(tmp_path,
-                            **{"job_1234|step_0|memory.max": "max"})
+    root, proc = _cgroup_v2(tmp_path, **{"job_1234|step_0|memory.max": "max"})
     assert R._cgroup_memory_limit(root, proc) is None
 
 
 def test_cgroup_v1_limit(tmp_path):
-    root, proc = _cgroup_v2(
-        tmp_path, **{"memory|memory.limit_in_bytes": "1073741824"})
+    root, proc = _cgroup_v2(tmp_path, **{"memory|memory.limit_in_bytes": "1073741824"})
     assert R._cgroup_memory_limit(root, proc) == 1073741824
 
 
 def test_cgroup_v1_unlimited_sentinel_is_ignored(tmp_path):
     """v1 signals unlimited with a value near 2**63, not with a word."""
     root, proc = _cgroup_v2(
-        tmp_path, **{"memory|memory.limit_in_bytes": str(2 ** 63 - 4096)})
+        tmp_path, **{"memory|memory.limit_in_bytes": str(2**63 - 4096)}
+    )
     assert R._cgroup_memory_limit(root, proc) is None
 
 
 def test_cgroup_garbage_is_ignored(tmp_path):
-    root, proc = _cgroup_v2(tmp_path,
-                            **{"job_1234|step_0|memory.max": "not-a-number"})
+    root, proc = _cgroup_v2(tmp_path, **{"job_1234|step_0|memory.max": "not-a-number"})
     assert R._cgroup_memory_limit(root, proc) is None
 
 
 def test_no_cgroup_filesystem(tmp_path):
     """The normal case on macOS."""
-    assert R._cgroup_memory_limit(str(tmp_path / "nope"),
-                                  str(tmp_path / "also-nope")) is None
+    assert (
+        R._cgroup_memory_limit(str(tmp_path / "nope"), str(tmp_path / "also-nope"))
+        is None
+    )
 
 
 def test_cgroup_binds_over_node_memory(tmp_path, monkeypatch):
@@ -296,19 +322,18 @@ def test_cgroup_binds_over_node_memory(tmp_path, monkeypatch):
     Without this, a job limited to 8 GB on a 512 GB node budgets from the node's
     free memory and is killed long before it notices.
     """
-    root, proc = _cgroup_v2(tmp_path,
-                            **{"job_1234|step_0|memory.max": "8589934592"})
+    root, proc = _cgroup_v2(tmp_path, **{"job_1234|step_0|memory.max": "8589934592"})
     # Point the real reader at the fake filesystem, rather than stubbing it out,
     # so this exercises the parsing as well as the precedence.
     real = R._cgroup_memory_limit
-    monkeypatch.setattr(R, "_cgroup_memory_limit",
-                        lambda *a, **k: real(root, proc))
+    monkeypatch.setattr(R, "_cgroup_memory_limit", lambda *a, **k: real(root, proc))
 
     class FakeVM:
-        available = 512 * 2 ** 30
+        available = 512 * 2**30
 
     import sys
     import types
+
     fake = types.ModuleType("psutil")
     fake.virtual_memory = lambda: FakeVM()
     monkeypatch.setitem(sys.modules, "psutil", fake)
@@ -323,10 +348,11 @@ def test_node_memory_used_when_no_cgroup(monkeypatch):
     monkeypatch.setattr(R, "_cgroup_memory_limit", lambda *a, **k: None)
 
     class FakeVM:
-        available = 32 * 2 ** 30
+        available = 32 * 2**30
 
     import sys
     import types
+
     fake = types.ModuleType("psutil")
     fake.virtual_memory = lambda: FakeVM()
     monkeypatch.setitem(sys.modules, "psutil", fake)
@@ -337,7 +363,7 @@ def test_node_memory_used_when_no_cgroup(monkeypatch):
 
 
 def test_slurm_still_takes_precedence(monkeypatch):
-    monkeypatch.setenv("SLURM_MEM_PER_NODE", "16384")     # MB
+    monkeypatch.setenv("SLURM_MEM_PER_NODE", "16384")  # MB
     monkeypatch.setattr(R, "_cgroup_memory_limit", lambda *a, **k: 1)
     mem, source = R._detect_memory("cpu", [], 1)
     assert source == "SLURM_MEM_PER_NODE"

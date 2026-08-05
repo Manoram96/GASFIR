@@ -50,9 +50,7 @@ def ionization_rate(fields, grid: Grid, params: KernelParams):
     return 2.0 * jnp.real(integrate_oscillating(T, f0, phase0))
 
 
-@functools.partial(
-    jax.jit, static_argnames=("grid", "return_electron_density")
-)
+@functools.partial(jax.jit, static_argnames=("grid", "return_electron_density"))
 def ionization_probability(
     fields,
     grid: Grid,

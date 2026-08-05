@@ -31,14 +31,19 @@ def table():
     r = np.array([1.0, -1.0, 2.0, -2.0, 3.0, 0.5, -0.5, 4.0])
     sigma = np.full(8, 0.1)
     target = np.full(8, 2.0)
-    rows = [("a", np.array([1, 1, 1, 0, 0, 0, 0, 0], bool)),
-            ("b", np.array([0, 0, 0, 1, 1, 1, 0, 0], bool)),
-            ("c", np.array([0, 0, 0, 0, 0, 0, 1, 1], bool))]
-    cols = [("p", np.array([1, 0, 1, 1, 0, 0, 1, 0], bool)),
-            ("q", np.array([0, 1, 0, 0, 1, 1, 0, 1], bool)),
-            ("r", np.zeros(8, bool))]
-    return cross_tabulate(r, sigma, target, rows, cols,
-                          row_label="grp", col_label="band")
+    rows = [
+        ("a", np.array([1, 1, 1, 0, 0, 0, 0, 0], bool)),
+        ("b", np.array([0, 0, 0, 1, 1, 1, 0, 0], bool)),
+        ("c", np.array([0, 0, 0, 0, 0, 0, 1, 1], bool)),
+    ]
+    cols = [
+        ("p", np.array([1, 0, 1, 1, 0, 0, 1, 0], bool)),
+        ("q", np.array([0, 1, 0, 0, 1, 1, 0, 1], bool)),
+        ("r", np.zeros(8, bool)),
+    ]
+    return cross_tabulate(
+        r, sigma, target, rows, cols, row_label="grp", col_label="band"
+    )
 
 
 # --- residual_metrics ------------------------------------------------------
@@ -54,8 +59,12 @@ def test_residual_metrics_values():
     # dof is N, not N - nvarys: nothing was fitted to held-out points.
     assert m["redchi"] == pytest.approx(12.5)
     abs_err = np.array([1.5, -2.0])
-    assert m["rmse"] == pytest.approx(np.sqrt(np.mean(abs_err ** 2)))
-    rel = abs_err / target                      # [1.5, -1.0]
+    assert m["rmse"] == pytest.approx(np.sqrt(np.mean(abs_err**2)))
+    rel = abs_err / target  # [1.5, -1.0]
+    assert m["median_abs_rel"] == pytest.approx(np.median(np.abs(rel)))
+    assert m["max_abs_rel"] == pytest.approx(np.max(np.abs(rel)))
+    assert m["bias_rel"] == pytest.approx(np.mean(rel))
+    # and the values those work out to, so a change in either is visible
     assert m["median_abs_rel"] == pytest.approx(1.25)
     assert m["max_abs_rel"] == pytest.approx(1.5)
     assert m["bias_rel"] == pytest.approx(0.25)
@@ -80,8 +89,7 @@ def test_cells_and_margins_are_consistent(table):
         n = sum(table.value(rn, cn, "N") or 0 for cn in table.cols)
         assert table.row_margin[rn]["N"] == n
     assert table.total["N"] == 8
-    assert sum((table.col_margin[c] or {}).get("N", 0)
-               for c in table.cols) == 8
+    assert sum((table.col_margin[c] or {}).get("N", 0) for c in table.cols) == 8
 
 
 def test_empty_cell_is_none_not_zero(table):
@@ -132,7 +140,7 @@ def test_dividers_line_up(table, metric):
     """
     text = format_cross_table(table, metric)
     cols = _divider_columns(text)
-    assert len(cols) >= 5           # header, rule, 3 body rows, rule, total
+    assert len(cols) >= 5  # header, rule, 3 body rows, rule, total
     assert all(c == cols[0] for c in cols), text
 
 
@@ -146,13 +154,20 @@ def test_ascii_mode_is_the_same_layout(table, metric):
 
 def test_one_number_format_per_table():
     """A column mixing '624.6' with '1,091' cannot be compared by eye."""
-    r = np.array([10.0, 1000.0])            # redchi 100 and 1e6 -> wide range
+    r = np.array([10.0, 1000.0])  # redchi 100 and 1e6 -> wide range
     s = np.ones(2)
-    t = cross_tabulate(r, s, None, [("x", np.array([1, 0], bool)),
-                                    ("y", np.array([0, 1], bool))],
-                       [("c", np.ones(2, bool))])
-    body = [ln for ln in format_cross_table(t, "redchi").splitlines()
-            if ln.strip().startswith(("x", "y"))]
+    t = cross_tabulate(
+        r,
+        s,
+        None,
+        [("x", np.array([1, 0], bool)), ("y", np.array([0, 1], bool))],
+        [("c", np.ones(2, bool))],
+    )
+    body = [
+        ln
+        for ln in format_cross_table(t, "redchi").splitlines()
+        if ln.strip().startswith(("x", "y"))
+    ]
     styles = {("e" in ln.split("│")[1]) for ln in body}
     assert len(styles) == 1, body
 
@@ -162,8 +177,7 @@ def test_empty_cells_render_as_dashes(table):
 
 
 def test_margins_can_be_suppressed(table):
-    assert "all" not in format_cross_table(
-        table, "N", margins=False).splitlines()[-2]
+    assert "all" not in format_cross_table(table, "N", margins=False).splitlines()[-2]
 
 
 def test_unknown_metric_raises(table):
@@ -172,11 +186,12 @@ def test_unknown_metric_raises(table):
 
 
 def test_report_includes_every_requested_metric(table):
-    text = format_validation_report(table, metrics=("N", "redchi", "rmse"),
-                                    in_sample_redchi=12.5)
+    text = format_validation_report(
+        table, metrics=("N", "redchi", "rmse"), in_sample_redchi=12.5
+    )
     for m in ("N", "redchi", "rmse"):
         assert METRIC_SPECS[m][0] in text
-    assert "12.5" in text           # the in-sample number is carried through
+    assert "12.5" in text  # the in-sample number is carried through
 
 
 def test_row_and_column_labels_appear(table):
@@ -189,13 +204,12 @@ def test_row_and_column_labels_appear(table):
 
 def test_latex_table_shape(tmp_path, table):
     p = tmp_path / "v.tex"
-    generate_validation_latex(table, p, metric="redchi", caption="Cap",
-                              label="tab:x")
+    generate_validation_latex(table, p, metric="redchi", caption="Cap", label="tab:x")
     text = p.read_text()
-    assert r"\begin{tabular}{lrrr|r}" in text     # 3 cols + margin
+    assert r"\begin{tabular}{lrrr|r}" in text  # 3 cols + margin
     assert r"\caption{Cap}" in text and r"\label{tab:x}" in text
     body = [ln for ln in text.splitlines() if ln.strip().endswith(r"\\")]
-    assert len(body) == 1 + len(table.rows) + 1   # header + rows + total
+    assert len(body) == 1 + len(table.rows) + 1  # header + rows + total
     for ln in body:
         assert ln.count("&") == len(table.cols) + 1
 
@@ -235,8 +249,7 @@ def test_heatmap_renders_every_metric(tmp_path, table, metric):
 def test_heatmap_log_scale_is_opt_outable(tmp_path, table):
     for log_scale in (True, False, None):
         p = tmp_path / f"h_{log_scale}.png"
-        generate_validation_heatmap(table, p, metric="redchi",
-                                    log_scale=log_scale)
+        generate_validation_heatmap(table, p, metric="redchi", log_scale=log_scale)
         assert p.stat().st_size > 0
 
 
@@ -251,11 +264,16 @@ def test_integer_format_accepts_a_float():
 
 def test_crosstable_is_constructible_directly():
     """The dataclass is part of the API, not only a return value."""
-    t = CrossTable(row_label="r", col_label="c", rows=["a"], cols=["b"],
-                   cells={("a", "b"): {"N": 1, "redchi": 2.0}},
-                   row_margin={"a": {"N": 1, "redchi": 2.0}},
-                   col_margin={"b": {"N": 1, "redchi": 2.0}},
-                   total={"N": 1, "redchi": 2.0})
+    t = CrossTable(
+        row_label="r",
+        col_label="c",
+        rows=["a"],
+        cols=["b"],
+        cells={("a", "b"): {"N": 1, "redchi": 2.0}},
+        row_margin={"a": {"N": 1, "redchi": 2.0}},
+        col_margin={"b": {"N": 1, "redchi": 2.0}},
+        total={"N": 1, "redchi": 2.0},
+    )
     assert t.value("a", "b", "redchi") == 2.0
     assert t.value("a", "missing", "redchi") is None
     # The heading is the human-readable name, not the metric key.

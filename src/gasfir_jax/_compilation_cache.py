@@ -91,7 +91,7 @@ _KIND: str | None = None
 #: Ceiling when the cache is enabled, in bytes.  JAX evicts least-recently-used
 #: entries past this.  2 GB is generous next to the 166 MB the design assumed and
 #: nowhere near the 40 GB it actually reached.
-DEFAULT_MAX_BYTES = 2 * 1024 ** 3
+DEFAULT_MAX_BYTES = 2 * 1024**3
 
 
 def _truthy(value: str | None) -> bool:
@@ -144,9 +144,11 @@ def configure_compilation_cache(
         return None
     # Opt-in: an explicit directory (as argument or env) counts as the request;
     # otherwise GASFIR_JAX_CACHE must say so.
-    wanted = (cache_dir is not None
-              or bool(os.environ.get("GASFIR_JAX_CACHE_DIR"))
-              or _truthy(os.environ.get("GASFIR_JAX_CACHE")))
+    wanted = (
+        cache_dir is not None
+        or bool(os.environ.get("GASFIR_JAX_CACHE_DIR"))
+        or _truthy(os.environ.get("GASFIR_JAX_CACHE"))
+    )
     if not wanted:
         return None
 
@@ -176,10 +178,11 @@ def configure_compilation_cache(
         # nothing evicts, and a single executable can carry tens of MB of baked
         # literals, so it reached 40 GB before anyone noticed.
         try:
-            max_bytes = int(os.environ.get("GASFIR_JAX_CACHE_MAX_BYTES",
-                                           DEFAULT_MAX_BYTES))
+            max_bytes = int(
+                os.environ.get("GASFIR_JAX_CACHE_MAX_BYTES", DEFAULT_MAX_BYTES)
+            )
             jax.config.update("jax_compilation_cache_max_size", max_bytes)
-        except (ValueError, AttributeError):      # older jax lacks the knob
+        except (ValueError, AttributeError):  # older jax lacks the knob
             pass
 
         _CONFIGURED, _KIND = str(path), kind

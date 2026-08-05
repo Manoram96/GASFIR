@@ -26,7 +26,6 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 import argon_config as cfg  # noqa: E402
-
 import lmfit  # noqa: E402
 from gasfir.fitting import ret_residual_function  # noqa: E402
 from gasfir.pulse import ret_pulse_from_pandas_table  # noqa: E402
@@ -87,7 +86,7 @@ def main() -> None:
 
     # ---- warm up numba so the timing is steady-state, like the JAX side ----
     t0 = time.perf_counter()
-    r0 = residual_fn(params)
+    residual_fn(params)  # discarded: this call exists to trigger the JIT
     t_first = time.perf_counter() - t0
     print(f"first residual (incl. numba JIT):   {t_first:.2f} s")
 
@@ -97,14 +96,18 @@ def main() -> None:
         r = residual_fn(params)
     t_resid = (time.perf_counter() - t0) / n_rep
     n_data = max(len(r) - len(cfg.VARY), 1)
-    print(f"residual, warm:                     {t_resid*1e3:.1f} ms "
-          f"({len(r)} residuals)")
+    print(
+        f"residual, warm:                     {t_resid*1e3:.1f} ms "
+        f"({len(r)} residuals)"
+    )
     chi2_0 = float(np.sum(r**2))
     print(f"chi2 at start: {chi2_0:.6e}  (red {chi2_0/n_data:.4g})")
 
     # ---- step 1: the actual legacy global search, CMA-ES ----
-    print(f"\nCMA-ES via gasfir.retrieval.run_global_search "
-          f"(maxfevals={cfg.CMA_MAXFEVALS}, sigma0={cfg.CMA_SIGMA0})")
+    print(
+        f"\nCMA-ES via gasfir.retrieval.run_global_search "
+        f"(maxfevals={cfg.CMA_MAXFEVALS}, sigma0={cfg.CMA_SIGMA0})"
+    )
 
     n_eval = [0]
     trace: list[tuple[int, float, float]] = []
@@ -132,8 +135,10 @@ def main() -> None:
 
     best_x = {k: float(params_out[k].value) for k in cfg.VARY}
     chi2_best = float(es_result.fbest)
-    print(f"CMA wall clock: {t_cma:.1f} s over {n_eval[0]} evaluations "
-          f"({t_cma/max(n_eval[0],1)*1e3:.0f} ms/eval)")
+    print(
+        f"CMA wall clock: {t_cma:.1f} s over {n_eval[0]} evaluations "
+        f"({t_cma/max(n_eval[0], 1)*1e3:.0f} ms/eval)"
+    )
     print(f"best chi2: {chi2_best:.6e}  (red {chi2_best/n_data:.4g})  at {best_x}")
 
     out = {
@@ -146,7 +151,8 @@ def main() -> None:
         "filter": cfg.FILTER,
         "n_residuals": int(len(r)),
         "n_data": int(n_data),
-        "dt": cfg.DT, "dT": cfg.DTT,
+        "dt": cfg.DT,
+        "dT": cfg.DTT,
         "t_precompute_s": t_precompute,
         "t_first_residual_s": t_first,
         "t_residual_warm_s": t_resid,

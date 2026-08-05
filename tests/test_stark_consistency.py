@@ -72,9 +72,9 @@ def test_kernel_phase_matches_quasistatic_moments(alpha_pol, m_eff):
             phase_from_moments(static_moments(E, T, m_eff, alpha_pol), T, params)
         )
         got = complex(phase[i, j0])
-        assert abs(got - want) <= 1e-12 * max(abs(want), 1.0), (
-            f"T={T}: kernel {got} vs quasistatic {want}"
-        )
+        assert abs(got - want) <= 1e-12 * max(
+            abs(want), 1.0
+        ), f"T={T}: kernel {got} vs quasistatic {want}"
 
 
 def test_stark_term_scales_linearly_with_T():

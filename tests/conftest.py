@@ -42,31 +42,54 @@ PULSE_CASES = {
 # m_eff != 1 and alpha_pol != 0.
 PARAM_SETS = {
     "H_SFA": (
-        dict(a0=3.376633520215513, a1=3.5, a2=2.035789354025642, E_g=0.5,
-             a3=0.27574597131861167, a4=0.0),
-        1.0, 0.0,
+        dict(
+            a0=3.376633520215513,
+            a1=3.5,
+            a2=2.035789354025642,
+            E_g=0.5,
+            a3=0.27574597131861167,
+            a4=0.0,
+        ),
+        1.0,
+        0.0,
     ),
     # The set fitted to TDSE data: H_TDSE and H_diabatic are the same medium.
     "H_diabatic": (
-        dict(a0=6.5145636716865285, a1=3.5, a2=3.412961064100051, E_g=0.5,
-             a3=3.1901975961759295, a4=-0.5),
-        1.0, 0.0,
+        dict(
+            a0=6.5145636716865285,
+            a1=3.5,
+            a2=3.412961064100051,
+            E_g=0.5,
+            a3=3.1901975961759295,
+            a4=-0.5,
+        ),
+        1.0,
+        0.0,
     ),
     "custom_a4pos": (
         dict(a0=1.0, a1=1.0, a2=1.0, E_g=0.5, a3=0.0, a4=1.0, a5=1.0, a6=1.0),
-        1.0, 0.0,
+        1.0,
+        0.0,
     ),
     # the only case exercising m_eff != 1
     "SiO2_like": (
-        dict(a0=0.0194, a1=1.5, a2=0.8, E_g=0.347, a3=-5.68, a4=0.0,
-             m_eff=0.235),
-        0.235, 0.0,
+        dict(a0=0.0194, a1=1.5, a2=0.8, E_g=0.347, a3=-5.68, a4=0.0, m_eff=0.235),
+        0.235,
+        0.0,
     ),
     # the only case exercising alpha_pol != 0
     "with_alphaPol": (
-        dict(a0=3.376633520215513, a1=3.5, a2=2.035789354025642, E_g=0.5,
-             a3=0.27574597131861167, a4=0.0, alpha_pol=0.7),
-        1.0, 0.7,
+        dict(
+            a0=3.376633520215513,
+            a1=3.5,
+            a2=2.035789354025642,
+            E_g=0.5,
+            a3=0.27574597131861167,
+            a4=0.0,
+            alpha_pol=0.7,
+        ),
+        1.0,
+        0.7,
     ),
 }
 
@@ -78,9 +101,7 @@ ILL_CONDITIONED = {("w2000_i1e14_cep0_fw1", "SiO2_like")}
 
 
 def kernel_params(pdict) -> KernelParams:
-    return KernelParams(
-        **{k: v for k, v in pdict.items() if k in KernelParams._fields}
-    )
+    return KernelParams(**{k: v for k, v in pdict.items() if k in KernelParams._fields})
 
 
 def build_case(label: str, n_pol: int = 1):

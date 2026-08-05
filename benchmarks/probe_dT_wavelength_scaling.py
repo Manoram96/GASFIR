@@ -37,7 +37,6 @@ import argon_config as cfg  # noqa: E402
 from gasfir_jax.datasets import build_dataset  # noqa: E402
 from gasfir_jax.kernel import KernelParams  # noqa: E402
 from gasfir_jax.observables import ionization_probability_batch  # noqa: E402
-from gasfir_jax.units import AtomicUnits  # noqa: E402
 
 WAVELS = (200.0, 300.0, 400.0, 600.0, 800.0, 1200.0)
 LADDER = (0.5, 0.25, 0.125, 0.0625)
@@ -55,10 +54,12 @@ def params():
 
 
 def prob(wavel, intens, dT):
-    row = pd.DataFrame([{"wavel": wavel, "intens": intens, "cep": 0.0,
-                         "FWHM_OC": CYCLES, "Y": 1.0e-3}])
-    ds = build_dataset(row, dt=2.0, dT=dT, refine=cfg.REFINE,
-                       relative_sigma=cfg.RELATIVE_SIGMA)
+    row = pd.DataFrame(
+        [{"wavel": wavel, "intens": intens, "cep": 0.0, "FWHM_OC": CYCLES, "Y": 1.0e-3}]
+    )
+    ds = build_dataset(
+        row, dt=2.0, dT=dT, refine=cfg.REFINE, relative_sigma=cfg.RELATIVE_SIGMA
+    )
     P = ionization_probability_batch(ds.fields, ds.grid, params(), chunk_size=1)
     return float(np.asarray(jax.block_until_ready(P))[0])
 
@@ -73,9 +74,11 @@ def required_dT(errs, target):
 
 def scan(label, intens_of):
     print(f"\n{label}")
-    print(f"  {'wavel':>7s} {'intens':>9s} " +
-          " ".join(f"{'dT='+str(d):>10s}" for d in LADDER) +
-          f" {'order p':>8s} {'dT for 1e-3':>12s}")
+    print(
+        f"  {'wavel':>7s} {'intens':>9s} "
+        + " ".join(f"{'dT='+str(d):>10s}" for d in LADDER)
+        + f" {'order p':>8s} {'dT for 1e-3':>12s}"
+    )
     print("  " + "-" * 88)
     out = []
     for w in WAVELS:
@@ -84,16 +87,22 @@ def scan(label, intens_of):
         errs = [abs(prob(w, I, d) - ref) / abs(ref) for d in LADDER]
         p, dreq = required_dT(errs, TARGET)
         out.append((w, dreq))
-        print(f"  {w:6.0f}n {I:9.2e} " +
-              " ".join(f"{e:10.3e}" for e in errs) +
-              f" {p:8.2f} {dreq:12.4f}")
+        print(
+            f"  {w:6.0f}n {I:9.2e} "
+            + " ".join(f"{e:10.3e}" for e in errs)
+            + f" {p:8.2f} {dreq:12.4f}"
+        )
     ws = np.array([o[0] for o in out])
     ds = np.array([o[1] for o in out])
     slope = np.polyfit(np.log(ws), np.log(ds), 1)[0]
-    print(f"  spread {ds.min():.4f}-{ds.max():.4f} "
-          f"({ds.max()/ds.min():.2f}x over {ws.max()/ws.min():.1f}x in lambda)")
-    print(f"  d(log dT)/d(log lambda) = {slope:+.3f}   "
-          f"(0 = kernel constant, 0.5 = sqrt, 1 = linear)")
+    print(
+        f"  spread {ds.min():.4f}-{ds.max():.4f} "
+        f"({ds.max()/ds.min():.2f}x over {ws.max()/ws.min():.1f}x in lambda)"
+    )
+    print(
+        f"  d(log dT)/d(log lambda) = {slope:+.3f}   "
+        f"(0 = kernel constant, 0.5 = sqrt, 1 = linear)"
+    )
     return slope
 
 
@@ -101,16 +110,21 @@ def main() -> None:
     # reference sanity: is REF_DT itself converged?
     a = prob(REF_WAVEL, I_FIXED, REF_DT)
     b = prob(REF_WAVEL, I_FIXED, REF_DT / 2)
-    print(f"reference check at {REF_WAVEL:.0f} nm: "
-          f"|P(dT={REF_DT}) - P(dT={REF_DT/2})|/P = {abs(a-b)/abs(b):.2e}")
+    print(
+        f"reference check at {REF_WAVEL:.0f} nm: "
+        f"|P(dT={REF_DT}) - P(dT={REF_DT/2})|/P = {abs(a-b)/abs(b):.2e}"
+    )
     print(f"target {TARGET:g};  {CYCLES:.0f}-cycle, CEP 0")
 
-    s1 = scan(f"A. fixed intensity {I_FIXED:.0e} W/cm2 (gamma ~ 1/lambda)",
-              lambda w: I_FIXED)
+    s1 = scan(
+        f"A. fixed intensity {I_FIXED:.0e} W/cm2 (gamma ~ 1/lambda)", lambda w: I_FIXED
+    )
 
     # fixed Keldysh gamma: gamma ~ omega*sqrt(2 Eg)/E, E ~ sqrt(I) -> I ~ 1/lambda^2
-    s2 = scan("B. fixed Keldysh gamma (intensity ~ 1/lambda^2)",
-              lambda w: I_FIXED * (REF_WAVEL / w) ** 2)
+    s2 = scan(
+        "B. fixed Keldysh gamma (intensity ~ 1/lambda^2)",
+        lambda w: I_FIXED * (REF_WAVEL / w) ** 2,
+    )
 
     print(f"\nverdict: slope {s1:+.3f} (fixed I), {s2:+.3f} (fixed gamma)")
     if abs(s1) < 0.15 and abs(s2) < 0.15:

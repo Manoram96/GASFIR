@@ -66,16 +66,23 @@ def build_buckets(table, n_buckets: int, dt, dT, refine, progress=False):
     for gi, idx in enumerate(groups):
         sub = table.iloc[idx].reset_index(drop=True)
         ds = build_dataset(
-            sub, dt=dt, dT=dT, refine=refine,
-            relative_sigma=cfg.RELATIVE_SIGMA, progress=False,
+            sub,
+            dt=dt,
+            dT=dT,
+            refine=refine,
+            relative_sigma=cfg.RELATIVE_SIGMA,
+            progress=False,
         )
         row_order.extend(int(i) for i in idx)
         if progress:
-            print(f"    bucket {gi}: {len(sub):2d} pulses  "
-                  f"tau {tau[idx].min():6.0f}-{tau[idx].max():6.0f} au  "
-                  f"wavel {sub.wavel.min():4.0f}-{sub.wavel.max():4.0f} nm  "
-                  f"grid {ds.grid.n_T}x{ds.grid.n_t} = "
-                  f"{ds.grid.n_T*ds.grid.n_t/1e6:5.2f}M elems/pulse", flush=True)
+            print(
+                f"    bucket {gi}: {len(sub):2d} pulses  "
+                f"tau {tau[idx].min():6.0f}-{tau[idx].max():6.0f} au  "
+                f"wavel {sub.wavel.min():4.0f}-{sub.wavel.max():4.0f} nm  "
+                f"grid {ds.grid.n_T}x{ds.grid.n_t} = "
+                f"{ds.grid.n_T*ds.grid.n_t/1e6:5.2f}M elems/pulse",
+                flush=True,
+            )
         buckets.append(ds)
     return buckets, np.array(row_order)
 
@@ -84,6 +91,7 @@ def make_residual_fn(buckets, chunk_size):
     """Return ``theta -> residual vector`` over all buckets, jitted per bucket."""
     fns = []
     for ds in buckets:
+
         @jax.jit
         def one(theta, _f=ds.fields, _g=ds.grid, _t=ds.target, _s=ds.sigma):
             model = ionization_probability_batch(
@@ -119,8 +127,10 @@ def main() -> None:
     print(f"  intens {sub.intens.min():.2e}-{sub.intens.max():.2e} W/cm2")
 
     # ---- Layer 1+2: the once-only precompute, bucketed by pulse duration ----
-    print(f"\nprecomputing into {args.buckets} duration buckets "
-          f"(dt={cfg.DT}, dT={cfg.DTT}, refine={cfg.REFINE})")
+    print(
+        f"\nprecomputing into {args.buckets} duration buckets "
+        f"(dt={cfg.DT}, dT={cfg.DTT}, refine={cfg.REFINE})"
+    )
     t0 = time.perf_counter()
     buckets, row_order = build_buckets(
         sub, args.buckets, cfg.DT, cfg.DTT, cfg.REFINE, progress=True
@@ -129,16 +139,19 @@ def main() -> None:
     work = sum(len(b) * b.grid.n_T * b.grid.n_t for b in buckets) / 1e6
 
     # What one shared grid would have cost, for the bucketing write-up.
-    from gasfir_jax.grids import Grid
     from gasfir_jax.datasets import pulses_from_table
+    from gasfir_jax.grids import Grid
+
     all_grid = Grid.covering(
         [p.time_interval() for p in pulses_from_table(sub)], dt=cfg.DT, dT=cfg.DTT
     )
     work_shared = len(sub) * all_grid.n_T * all_grid.n_t / 1e6
 
-    print(f"precompute: {t_precompute:.2f} s   kernel work {work:.0f}M elements "
-          f"(one shared grid would be {work_shared:.0f}M, "
-          f"{work_shared/work:.2f}x)")
+    print(
+        f"precompute: {t_precompute:.2f} s   kernel work {work:.0f}M elements "
+        f"(one shared grid would be {work_shared:.0f}M, "
+        f"{work_shared/work:.2f}x)"
+    )
 
     residual = make_residual_fn(buckets, args.chunk)
     theta0 = np.array([cfg.START[k] for k in cfg.VARY])
@@ -154,8 +167,10 @@ def main() -> None:
         r = jax.block_until_ready(residual(theta0))
     t_resid = (time.perf_counter() - t0) / n_rep
     n_data = max(int(r.shape[0]) - len(cfg.VARY), 1)
-    print(f"residual, warm:                     {t_resid*1e3:.1f} ms "
-          f"({r.shape[0]} residuals)")
+    print(
+        f"residual, warm:                     {t_resid*1e3:.1f} ms "
+        f"({r.shape[0]} residuals)"
+    )
     chi2_0 = float(jnp.sum(r**2))
     print(f"chi2 at start: {chi2_0:.6e}  (red {chi2_0/n_data:.4g})")
 
@@ -173,7 +188,9 @@ def main() -> None:
         "bucket_sizes": [len(b) for b in buckets],
         "bucket_grids": [[b.grid.n_T, b.grid.n_t] for b in buckets],
         "chunk_size": args.chunk,
-        "dt": cfg.DT, "dT": cfg.DTT, "refine": cfg.REFINE,
+        "dt": cfg.DT,
+        "dT": cfg.DTT,
+        "refine": cfg.REFINE,
         "kernel_work_Melements": work,
         "kernel_work_shared_grid_Melements": work_shared,
         "t_precompute_s": t_precompute,
@@ -187,15 +204,22 @@ def main() -> None:
     t0 = time.perf_counter()
     x_cma, f_cma, n_cma, trace_cma = cfg.run_cma(objective, theta0, n_data=n_data)
     t_cma = time.perf_counter() - t0
-    print(f"CMA wall clock: {t_cma:.1f} s over {n_cma} evaluations "
-          f"({t_cma/max(n_cma,1)*1e3:.0f} ms/eval)")
-    print(f"best chi2: {f_cma:.6e}  (red {f_cma/n_data:.4g})  at "
-          f"{dict(zip(cfg.VARY, np.round(x_cma, 5)))}")
-    out.update(cma_n_eval=n_cma, t_cma_s=t_cma,
-               t_per_eval_cma_s=t_cma / max(n_cma, 1),
-               chi2_best_cma=f_cma,
-               best_cma={k: float(v) for k, v in zip(cfg.VARY, x_cma)},
-               trace_cma=[[int(e), float(t), float(c)] for e, t, c in trace_cma])
+    print(
+        f"CMA wall clock: {t_cma:.1f} s over {n_cma} evaluations "
+        f"({t_cma/max(n_cma, 1)*1e3:.0f} ms/eval)"
+    )
+    print(
+        f"best chi2: {f_cma:.6e}  (red {f_cma/n_data:.4g})  at "
+        f"{dict(zip(cfg.VARY, np.round(x_cma, 5)))}"
+    )
+    out.update(
+        cma_n_eval=n_cma,
+        t_cma_s=t_cma,
+        t_per_eval_cma_s=t_cma / max(n_cma, 1),
+        chi2_best_cma=f_cma,
+        best_cma={k: float(v) for k, v in zip(cfg.VARY, x_cma)},
+        trace_cma=[[int(e), float(t), float(c)] for e, t, c in trace_cma],
+    )
 
     # ---- step 1b: differential evolution, matched budget ----
     if not args.skip_de:
@@ -203,16 +227,22 @@ def main() -> None:
         t0 = time.perf_counter()
         x_de, f_de, n_de, trace_de = cfg.run_de(objective)
         t_de = time.perf_counter() - t0
-        print(f"DE wall clock: {t_de:.1f} s over {n_de} evaluations "
-              f"({t_de/max(n_de,1)*1e3:.0f} ms/eval)")
-        print(f"best chi2: {f_de:.6e}  (red {f_de/n_data:.4g})  at "
-              f"{dict(zip(cfg.VARY, np.round(x_de, 5)))}")
-        out.update(de_n_eval=n_de, t_de_s=t_de,
-                   t_per_eval_de_s=t_de / max(n_de, 1),
-                   chi2_best_de=f_de,
-                   best_de={k: float(v) for k, v in zip(cfg.VARY, x_de)},
-                   trace_de=[[int(e), float(t), float(c)]
-                             for e, t, c in trace_de])
+        print(
+            f"DE wall clock: {t_de:.1f} s over {n_de} evaluations "
+            f"({t_de/max(n_de, 1)*1e3:.0f} ms/eval)"
+        )
+        print(
+            f"best chi2: {f_de:.6e}  (red {f_de/n_data:.4g})  at "
+            f"{dict(zip(cfg.VARY, np.round(x_de, 5)))}"
+        )
+        out.update(
+            de_n_eval=n_de,
+            t_de_s=t_de,
+            t_per_eval_de_s=t_de / max(n_de, 1),
+            chi2_best_de=f_de,
+            best_de={k: float(v) for k, v in zip(cfg.VARY, x_de)},
+            trace_de=[[int(e), float(t), float(c)] for e, t, c in trace_de],
+        )
 
     # ---- step 1c: JAX-native, multi-start Gauss-Newton, exact Jacobian ----
     if not args.skip_gn:
@@ -224,15 +254,19 @@ def main() -> None:
         for _ in range(3):
             J = jax.block_until_ready(jac(theta0))
         t_jac = (time.perf_counter() - t0) / 3
-        print(f"\nexact Jacobian {tuple(J.shape)}: {t_jac*1e3:.0f} ms "
-              f"({t_jac/t_resid:.1f}x residual; central FD would be "
-              f"{2*len(cfg.VARY)*t_resid*1e3:.0f} ms)")
+        print(
+            f"\nexact Jacobian {tuple(J.shape)}: {t_jac*1e3:.0f} ms "
+            f"({t_jac/t_resid:.1f}x residual; central FD would be "
+            f"{2*len(cfg.VARY)*t_resid*1e3:.0f} ms)"
+        )
 
         lo = np.array([cfg.BOUNDS[k][0] for k in cfg.VARY])
         hi = np.array([cfg.BOUNDS[k][1] for k in cfg.VARY])
         from scipy.stats import qmc
-        starts = lo + qmc.Sobol(len(cfg.VARY), scramble=True,
-                                seed=cfg.SEED).random(8) * (hi - lo)
+
+        starts = lo + qmc.Sobol(len(cfg.VARY), scramble=True, seed=cfg.SEED).random(
+            8
+        ) * (hi - lo)
 
         n_eval_gn = [0]
 
@@ -271,14 +305,23 @@ def main() -> None:
         results = [gauss_newton(s) for s in starts]
         t_gn = time.perf_counter() - t0
         best_x, best_c = min(results, key=lambda z: z[1])
-        print(f"GN wall clock: {t_gn:.1f} s over {len(starts)} starts, "
-              f"{n_eval_gn[0]} residual evals")
-        print(f"best chi2: {best_c:.6e}  (red {best_c/n_data:.4g})  at "
-              f"{dict(zip(cfg.VARY, np.round(best_x, 5)))}")
-        out.update(t_jacobian_s=t_jac, t_jacobian_first_s=t_jac_first,
-                   t_gauss_newton_s=t_gn, gn_starts=len(starts),
-                   gn_n_eval=n_eval_gn[0], chi2_best_gn=best_c,
-                   best_gn={k: float(v) for k, v in zip(cfg.VARY, best_x)})
+        print(
+            f"GN wall clock: {t_gn:.1f} s over {len(starts)} starts, "
+            f"{n_eval_gn[0]} residual evals"
+        )
+        print(
+            f"best chi2: {best_c:.6e}  (red {best_c/n_data:.4g})  at "
+            f"{dict(zip(cfg.VARY, np.round(best_x, 5)))}"
+        )
+        out.update(
+            t_jacobian_s=t_jac,
+            t_jacobian_first_s=t_jac_first,
+            t_gauss_newton_s=t_gn,
+            gn_starts=len(starts),
+            gn_n_eval=n_eval_gn[0],
+            chi2_best_gn=best_c,
+            best_gn={k: float(v) for k, v in zip(cfg.VARY, best_x)},
+        )
 
     out_path = cfg.results_path("jax")
     out_path.write_text(json.dumps(out, indent=2))

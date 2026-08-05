@@ -150,7 +150,7 @@ class Parameter:
         sat well past it.
         """
         if not np.isfinite(self.taper):
-            return float(v)            # bound ignored entirely
+            return float(v)  # bound ignored entirely
         if self.taper > 0:
             pad = SOFT_BOUND_WIDTHS * self.taper
             return float(np.clip(v, self.min - pad, self.max + pad))
@@ -166,11 +166,18 @@ class Parameters(dict):
     depend on a structure whose ``vary`` flags are static anyway.
     """
 
-    def add(self, name: str, value: float, vary: bool = True,
-            min: float = -np.inf, max: float = np.inf,
-            taper: float = 0.0) -> None:
-        self[name] = Parameter(float(value), bool(vary), float(min), float(max),
-                               taper=float(taper))
+    def add(
+        self,
+        name: str,
+        value: float,
+        vary: bool = True,
+        min: float = -np.inf,
+        max: float = np.inf,
+        taper: float = 0.0,
+    ) -> None:
+        self[name] = Parameter(
+            float(value), bool(vary), float(min), float(max), taper=float(taper)
+        )
 
     # -- free-parameter views -------------------------------------------
     @property
@@ -193,8 +200,7 @@ class Parameters(dict):
         """Per-parameter taper widths, in each parameter's own units."""
         return np.array([self[k].taper for k in self.free_names], dtype=float)
 
-    def search_bounds(self, k: Optional[float] = None
-                      ) -> Tuple[np.ndarray, np.ndarray]:
+    def search_bounds(self, k: Optional[float] = None) -> Tuple[np.ndarray, np.ndarray]:
         """Bounds an optimiser may explore, widened by ``k`` taper widths.
 
         A tapered bound is useless if the search cannot cross it, so the box
@@ -463,8 +469,9 @@ def bound_penalty_rows(x, lo, hi, taper):
     return (over + under) / jnp.asarray(t[idx])
 
 
-def _free_residual(residual_fn: Callable, params: Parameters,
-                   penalise: bool = False) -> Callable:
+def _free_residual(
+    residual_fn: Callable, params: Parameters, penalise: bool = False
+) -> Callable:
     """Wrap ``residual_fn(values_dict) -> (n,)`` as ``f(x_free) -> (n,)``.
 
     With ``penalise``, tapered-bound rows are appended (see
@@ -501,11 +508,15 @@ def _normalise_maps(params: Parameters):
     """
     lo, hi = params.search_bounds()
     if not np.all(np.isfinite(lo)) or not np.all(np.isfinite(hi)):
-        raise ValueError("global search needs finite bounds on every free "
-                         "parameter (a taper of inf leaves one unbounded)")
+        raise ValueError(
+            "global search needs finite bounds on every free "
+            "parameter (a taper of inf leaves one unbounded)"
+        )
     width = hi - lo
-    return (lambda t: (np.asarray(t) - lo) / width,
-            lambda u: lo + np.asarray(u) * width)
+    return (
+        lambda t: (np.asarray(t) - lo) / width,
+        lambda u: lo + np.asarray(u) * width,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -513,8 +524,9 @@ def _normalise_maps(params: Parameters):
 # ---------------------------------------------------------------------------
 
 
-def run_global_search(residual_fn: Callable, params: Parameters,
-                      config: RetrievalConfig):
+def run_global_search(
+    residual_fn: Callable, params: Parameters, config: RetrievalConfig
+):
     """CMA-ES over the unit box.
 
     Args:
@@ -548,8 +560,11 @@ def run_global_search(residual_fn: Callable, params: Parameters,
             n_bad[0] += 1
             if config.verbose and n_bad[0] <= 20:
                 vals = "  ".join(f"{k}={t:+.4g}" for k, t in zip(free, theta))
-                print(f"    [non-finite chi2 #{n_bad[0]} at eval "
-                      f"{n_eval[0]}]  {vals}", flush=True)
+                print(
+                    f"    [non-finite chi2 #{n_bad[0]} at eval "
+                    f"{n_eval[0]}]  {vals}",
+                    flush=True,
+                )
             # CMA-ES is derivative-free, so a hard reject here is safe -- it is
             # not the smooth-barrier situation that ruled out NaN penalties in
             # the differentiated path.  inf, not nan: cma treats nan as
@@ -572,10 +587,14 @@ def run_global_search(residual_fn: Callable, params: Parameters,
         raise ValueError(
             f"CMA-ES needs at least 2 free parameters; got {len(free)} "
             f"({free}).  For a single parameter use phases='local' -- "
-            f"Levenberg-Marquardt handles 1-D fine.")
+            f"Levenberg-Marquardt handles 1-D fine."
+        )
     if not config.cma_seed:
-        print("    [cma] WARNING: cma_seed is 0/None, which cma treats as "
-              "'time' -- this run is NOT reproducible", flush=True)
+        print(
+            "    [cma] WARNING: cma_seed is 0/None, which cma treats as "
+            "'time' -- this run is NOT reproducible",
+            flush=True,
+        )
     budget = 100 if config.trial_run else config.cma_maxfevals
     opts = cma.CMAOptions()
     opts["bounds"] = [[0.0] * len(free), [1.0] * len(free)]
@@ -586,14 +605,21 @@ def run_global_search(residual_fn: Callable, params: Parameters,
     # Legacy disables every early-stopping heuristic so the run reaches the
     # requested budget; convergence is judged from the trace instead.
     opts["popsize"] = 4 + int(3 * np.log(len(free)))
-    for k, v in (("CMA_diagonal", 0), ("tolx", 0), ("tolfun", 0),
-                 ("tolstagnation", int(1e9)), ("tolconditioncov", 1e30),
-                 ("tolflatfitness", int(1e9)), ("maxiter", int(1e9))):
+    for k, v in (
+        ("CMA_diagonal", 0),
+        ("tolx", 0),
+        ("tolfun", 0),
+        ("tolstagnation", int(1e9)),
+        ("tolconditioncov", 1e30),
+        ("tolflatfitness", int(1e9)),
+        ("maxiter", int(1e9)),
+    ):
         opts[k] = v
 
     t0 = time.perf_counter()
-    es = cma.CMAEvolutionStrategy(to_u(params.to_vector()).tolist(),
-                                  config.cma_sigma0, opts)
+    es = cma.CMAEvolutionStrategy(
+        to_u(params.to_vector()).tolist(), config.cma_sigma0, opts
+    )
     # Explicit ask/tell, matching legacy ``retrieval.py:877-880`` exactly.
     # ``es.optimize()`` is NOT equivalent: it goes through ``ask_and_eval``,
     # which resamples infeasible or non-finite candidates, so the trajectory
@@ -607,27 +633,41 @@ def run_global_search(residual_fn: Callable, params: Parameters,
     stop_reason = "budget"
     last_shown = [np.inf]
     if config.verbose:
-        print(f"    [cma] popsize {opts['popsize']}, sigma0 "
-              f"{config.cma_sigma0:g}, budget {budget} evals; plateau "
-              + (f"< {config.cma_plateau_thr*100:.1f}% over {plateau_win} gens"
-                 if config.cma_plateau_thr > 0 else "DISABLED"), flush=True)
-        print(f"    [cma] {'gen':>4s} {'evals':>6s} {'budget':>7s} "
-              f"{'chi2':>12s} {'red-chi2':>11s}  note", flush=True)
+        print(
+            f"    [cma] popsize {opts['popsize']}, sigma0 "
+            f"{config.cma_sigma0:g}, budget {budget} evals; plateau "
+            + (
+                f"< {config.cma_plateau_thr*100:.1f}% over {plateau_win} gens"
+                if config.cma_plateau_thr > 0
+                else "DISABLED"
+            ),
+            flush=True,
+        )
+        print(
+            f"    [cma] {'gen':>4s} {'evals':>6s} {'budget':>7s} "
+            f"{'chi2':>12s} {'red-chi2':>11s}  note",
+            flush=True,
+        )
     while not es.stop():
         X = es.ask()
         fit = [obj(x) for x in X]
         es.tell(X, fit)
-        fbest = float(es.result.fbest)   # NB: `best` is obj()'s closure cell
+        fbest = float(es.result.fbest)  # NB: `best` is obj()'s closure cell
         history.append(fbest)
         gen, ev = int(es.result.iterations), int(es.result.evaluations)
         if config.verbose:
             improved = fbest < last_shown[0] * 0.99
             if gen == 1 or gen % every == 0 or improved:
-                note = (f"down {100*(1-fbest/last_shown[0]):.1f}%"
-                        if improved and np.isfinite(last_shown[0]) else "")
-                print(f"    [cma] {gen:>4d} {ev:>6d} {100*ev/budget:>6.1f}% "
-                      f"{fbest:>12.5e} {fbest/max(n_data,1):>11.4g}  {note}",
-                      flush=True)
+                note = (
+                    f"down {100*(1-fbest/last_shown[0]):.1f}%"
+                    if improved and np.isfinite(last_shown[0])
+                    else ""
+                )
+                print(
+                    f"    [cma] {gen:>4d} {ev:>6d} {100*ev/budget:>6.1f}% "
+                    f"{fbest:>12.5e} {fbest/max(n_data, 1):>11.4g}  {note}",
+                    flush=True,
+                )
                 if improved:
                     last_shown[0] = fbest
         if config.cma_plateau_thr > 0 and len(history) >= plateau_win:
@@ -636,28 +676,43 @@ def run_global_search(residual_fn: Callable, params: Parameters,
             if rel < config.cma_plateau_thr:
                 stop_reason = "plateau"
                 if config.verbose:
-                    print(f"    [cma] plateau: best improved {rel*100:.2f}% "
-                          f"over {plateau_win} generations "
-                          f"(threshold {config.cma_plateau_thr*100:.1f}%); "
-                          f"stopping at {ev}/{budget} evals "
-                          f"({100*ev/budget:.0f}% of budget)", flush=True)
+                    print(
+                        f"    [cma] plateau: best improved {rel*100:.2f}% "
+                        f"over {plateau_win} generations "
+                        f"(threshold {config.cma_plateau_thr*100:.1f}%); "
+                        f"stopping at {ev}/{budget} evals "
+                        f"({100*ev/budget:.0f}% of budget)",
+                        flush=True,
+                    )
                 break
     elapsed = time.perf_counter() - t0
     if config.verbose:
-        print(f"    [cma] finished: {int(es.result.evaluations)} evals, "
-              f"best chi2 {float(es.result.fbest):.6e}, "
-              f"stop '{stop_reason}', {elapsed:.0f}s", flush=True)
+        print(
+            f"    [cma] finished: {int(es.result.evaluations)} evals, "
+            f"best chi2 {float(es.result.fbest):.6e}, "
+            f"stop '{stop_reason}', {elapsed:.0f}s",
+            flush=True,
+        )
 
     out = params.updated(to_x(es.result.xbest))
     if n_bad[0]:
-        print(f"  [global] {n_bad[0]}/{n_eval[0]} evaluations were non-finite "
-              f"({100*n_bad[0]/max(n_eval[0],1):.1f}%)", flush=True)
-    info = dict(method="cma", n_eval=n_eval[0], chi2=float(es.result.fbest),
-                n_nonfinite=n_bad[0], seconds=elapsed,
-                stop_reason=stop_reason, n_generations=len(history),
-                plateau_window=plateau_win,
-                fbest_history=list(history),
-                trace=[(n, t - t0, c) for n, t, c in trace])
+        print(
+            f"  [global] {n_bad[0]}/{n_eval[0]} evaluations were non-finite "
+            f"({100*n_bad[0]/max(n_eval[0], 1):.1f}%)",
+            flush=True,
+        )
+    info = dict(
+        method="cma",
+        n_eval=n_eval[0],
+        chi2=float(es.result.fbest),
+        n_nonfinite=n_bad[0],
+        seconds=elapsed,
+        stop_reason=stop_reason,
+        n_generations=len(history),
+        plateau_window=plateau_win,
+        fbest_history=list(history),
+        trace=[(n, t - t0, c) for n, t, c in trace],
+    )
     return out, info
 
 
@@ -672,11 +727,13 @@ def _global_search_evosax(chi2, params, config, to_u, to_x):
 
     free = params.free_names
     rng = jax.random.PRNGKey(config.cma_seed)
-    strategy = config.evosax_strategy(popsize=4 + int(3 * np.log(len(free))),
-                                      num_dims=len(free))
+    strategy = config.evosax_strategy(
+        popsize=4 + int(3 * np.log(len(free))), num_dims=len(free)
+    )
     state = strategy.initialize(rng, strategy.default_params)
-    batched = jax.jit(jax.vmap(lambda u: chi2(
-        jnp.asarray(to_x(jnp.clip(u, 0.0, 1.0))))))
+    batched = jax.jit(
+        jax.vmap(lambda u: chi2(jnp.asarray(to_x(jnp.clip(u, 0.0, 1.0)))))
+    )
 
     t0 = time.perf_counter()
     n_eval = 0
@@ -689,9 +746,13 @@ def _global_search_evosax(chi2, params, config, to_u, to_x):
         n_eval += u.shape[0]
 
     out = params.updated(to_x(np.asarray(state.best_member)))
-    return out, dict(method="evosax", n_eval=n_eval,
-                     chi2=float(state.best_fitness),
-                     seconds=time.perf_counter() - t0, trace=[])
+    return out, dict(
+        method="evosax",
+        n_eval=n_eval,
+        chi2=float(state.best_fitness),
+        seconds=time.perf_counter() - t0,
+        trace=[],
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -699,8 +760,7 @@ def _global_search_evosax(chi2, params, config, to_u, to_x):
 # ---------------------------------------------------------------------------
 
 
-def make_jacobian(residual_fn: Callable, params: Parameters,
-                  config: RetrievalConfig):
+def make_jacobian(residual_fn: Callable, params: Parameters, config: RetrievalConfig):
     """Build the Jacobian evaluator the local polish will use.
 
     Split out of :func:`run_local_polish` so it can be built once and called
@@ -726,14 +786,14 @@ def make_jacobian(residual_fn: Callable, params: Parameters,
 
             mode, why = jacobian_mode(config.max_grid_elements, n_free)
         else:
-            mode, why = "columnwise", ("no max_grid_elements given; taking the "
-                                       "memory-safe path")
+            mode, why = "columnwise", (
+                "no max_grid_elements given; taking the " "memory-safe path"
+            )
         if config.verbose:
             print(f"    [LM] jacobian {mode}: {why}", flush=True)
     # Finite differences carry no tangents at all, so the residual's auto chunk
     # stays at full width; the AD modes narrow it by 1 + tangents.
-    set_tangent_width(0 if mode == "fd" else
-                      (1 if mode == "columnwise" else n_free))
+    set_tangent_width(0 if mode == "fd" else (1 if mode == "columnwise" else n_free))
 
     # The soft box, so a tapered bound can be crossed; the penalty rows below
     # are what make it expensive.
@@ -753,8 +813,7 @@ def make_jacobian(residual_fn: Callable, params: Parameters,
 
         def jac(x, r0=None):
             x = np.asarray(x, dtype=float)
-            base = (np.asarray(res(jnp.asarray(x))) if r0 is None
-                    else np.asarray(r0))
+            base = np.asarray(res(jnp.asarray(x))) if r0 is None else np.asarray(r0)
             cols = []
             for j in range(n_free):
                 h0 = rel_step * max(1.0, abs(x[j]))
@@ -772,7 +831,7 @@ def make_jacobian(residual_fn: Callable, params: Parameters,
                         continue
                     xp = x.copy()
                     xp[j] = x[j] + h
-                    dh = xp[j] - x[j]          # the step actually taken
+                    dh = xp[j] - x[j]  # the step actually taken
                     if dh == 0.0:
                         continue
                     trial = np.asarray(res(jnp.asarray(xp)))
@@ -784,11 +843,14 @@ def make_jacobian(residual_fn: Callable, params: Parameters,
                     # a NaN that would poison the whole linear system.
                     col = np.zeros_like(base)
                     if config.verbose:
-                        print(f"    [LM] non-finite on both sides of "
-                              f"{params.free_names[j]}; column set to zero",
-                              flush=True)
+                        print(
+                            f"    [LM] non-finite on both sides of "
+                            f"{params.free_names[j]}; column set to zero",
+                            flush=True,
+                        )
                 cols.append(col)
             return np.stack(cols, axis=1)
+
     elif mode == "columnwise":
         # n sequential JVPs.  Same total arithmetic as jacfwd -- forward mode
         # costs one pass per parameter either way -- but only ever one tangent
@@ -798,21 +860,24 @@ def make_jacobian(residual_fn: Callable, params: Parameters,
 
         def jac(x, r0=None):
             return np.stack(
-                [np.asarray(_jvp(jnp.asarray(x), jnp.asarray(e)))
-                 for e in _basis], axis=1)
+                [np.asarray(_jvp(jnp.asarray(x), jnp.asarray(e))) for e in _basis],
+                axis=1,
+            )
+
     else:
         _jacfwd = jax.jit(jax.jacfwd(f))
 
         def jac(x, r0=None):
             return np.asarray(_jacfwd(jnp.asarray(x)))
+
     if config.verbose:
-        print(f"    [LM] jacobian mode: {mode} ({n_free} free params)",
-              flush=True)
+        print(f"    [LM] jacobian mode: {mode} ({n_free} free params)", flush=True)
     return jac, mode, res
 
 
-def run_local_polish(residual_fn: Callable, params: Parameters,
-                     config: RetrievalConfig):
+def run_local_polish(
+    residual_fn: Callable, params: Parameters, config: RetrievalConfig
+):
     """Levenberg-Marquardt with an exact forward-mode Jacobian.
 
     Gauss-Newton rather than BFGS on the scalar chi2, for two reasons that are
@@ -823,7 +888,6 @@ def run_local_polish(residual_fn: Callable, params: Parameters,
     Bounds are honoured by projecting each trial step into the box.  No penalty
     term is added, so nothing discontinuous ever reaches the Jacobian.
     """
-    n_free = len(params.free_names)
     jac, mode, res = make_jacobian(residual_fn, params, config)
     # The soft box: trial steps are projected into what the search is
     # allowed to explore, not into the nominal bound, or a tapered bound
@@ -844,15 +908,17 @@ def run_local_polish(residual_fn: Callable, params: Parameters,
     for _ in range(config.lm_max_iter):
         n_iter += 1
         t_iter = time.perf_counter()
-        J = jac(x, r)          # r is the residual at x; FD reuses it as its base
+        J = jac(x, r)  # r is the residual at x; FD reuses it as its base
         n_jac += 1
         if not np.all(np.isfinite(J)):
             n_bad += 1
             reason = "non-finite Jacobian"
             if config.verbose:
-                print(f"    [LM] non-finite Jacobian at "
-                      f"{dict(zip(params.free_names, np.round(x, 6)))}; stopping",
-                      flush=True)
+                print(
+                    f"    [LM] non-finite Jacobian at "
+                    f"{dict(zip(params.free_names, np.round(x, 6)))}; stopping",
+                    flush=True,
+                )
             break
         JTJ = J.T @ J
         g = J.T @ r
@@ -878,8 +944,9 @@ def run_local_polish(residual_fn: Callable, params: Parameters,
                 step = np.zeros(idx.size)
             dx[:] = 0.0
             dx[idx] = step
-            newly = (((x <= lo + bound_tol) & (dx < 0))
-                     | ((x >= hi - bound_tol) & (dx > 0))) & free
+            newly = (
+                ((x <= lo + bound_tol) & (dx < 0)) | ((x >= hi - bound_tol) & (dx > 0))
+            ) & free
             if not newly.any():
                 break
             free &= ~newly
@@ -887,7 +954,8 @@ def run_local_polish(residual_fn: Callable, params: Parameters,
         # Converged when the projected gradient is flat: the correct test under
         # constraints, since ||g|| itself stays large at an active bound.
         if free.any() and np.linalg.norm(g[free]) <= config.lm_gtol * max(
-                1.0, np.linalg.norm(r)):
+            1.0, np.linalg.norm(r)
+        ):
             reason = "projected gradient"
             break
         if not free.any():
@@ -907,8 +975,9 @@ def run_local_polish(residual_fn: Callable, params: Parameters,
             if not np.isfinite(cn):
                 n_bad += 1
                 if config.verbose:
-                    vals = "  ".join(f"{k}={v:+.4g}" for k, v in
-                                     zip(params.free_names, xn))
+                    vals = "  ".join(
+                        f"{k}={v:+.4g}" for k, v in zip(params.free_names, xn)
+                    )
                     print(f"    [LM] non-finite chi2 at  {vals}", flush=True)
                 lam *= 10.0
                 dx *= 0.5
@@ -927,10 +996,13 @@ def run_local_polish(residual_fn: Callable, params: Parameters,
             # outside the process -- the previous version printed only on
             # non-finite events, so a 2.5-hour phase produced no output at all.
             gnorm = float(np.linalg.norm(g[free])) if free.any() else 0.0
-            print(f"    [LM] iter {n_iter:3d}  chi2 {cost:.8e}  "
-                  f"rel {rel:.2e}  lambda {lam:.1e}  |g_free| {gnorm:.3e}  "
-                  f"free {int(free.sum())}/{len(x)}  "
-                  f"{time.perf_counter() - t_iter:.1f}s", flush=True)
+            print(
+                f"    [LM] iter {n_iter:3d}  chi2 {cost:.8e}  "
+                f"rel {rel:.2e}  lambda {lam:.1e}  |g_free| {gnorm:.3e}  "
+                f"free {int(free.sum())}/{len(x)}  "
+                f"{time.perf_counter() - t_iter:.1f}s",
+                flush=True,
+            )
         if not improved:
             reason = "no improving step"
             break
@@ -941,15 +1013,24 @@ def run_local_polish(residual_fn: Callable, params: Parameters,
     J = jac(x, r)
     n_jac += 1
     out = params.updated(x)
-    info = dict(method="levenberg-marquardt", n_residual=n_res, n_jacobian=n_jac,
-                n_nonfinite=n_bad, n_iter=n_iter, stop_reason=reason,
-                jacobian_mode=mode, chi2=cost,
-                seconds=time.perf_counter() - t0, jacobian=J)
+    info = dict(
+        method="levenberg-marquardt",
+        n_residual=n_res,
+        n_jacobian=n_jac,
+        n_nonfinite=n_bad,
+        n_iter=n_iter,
+        stop_reason=reason,
+        jacobian_mode=mode,
+        chi2=cost,
+        seconds=time.perf_counter() - t0,
+        jacobian=J,
+    )
     return out, info
 
 
-def laplace_covariance(J: np.ndarray, chi2: float, n_data: int, n_vary: int,
-                       scale_covar: bool = True) -> Optional[np.ndarray]:
+def laplace_covariance(
+    J: np.ndarray, chi2: float, n_data: int, n_vary: int, scale_covar: bool = True
+) -> Optional[np.ndarray]:
     r"""Covariance from the Gauss-Newton Hessian, ``(J^T J)^{-1}``.
 
     The residuals are already divided by ``sigma``, so ``chi2 = sum r^2`` and
@@ -998,7 +1079,7 @@ def _stretch_step(log_prob_batch, x, lp, key, a, lo, hi):
     """
     n, d = x.shape
     half = n // 2
-    n_acc = jnp.asarray(0, dtype=jnp.int32)   # traced; stays an array
+    n_acc = jnp.asarray(0, dtype=jnp.int32)  # traced; stays an array
 
     for first in (True, False):
         # `first` is a Python bool, so these slices are static and only the
@@ -1034,9 +1115,13 @@ def _stretch_step(log_prob_batch, x, lp, key, a, lo, hi):
     return x, lp, key, n_acc
 
 
-def run_mcmc(residual_fn: Callable, params: Parameters,
-             config: RetrievalConfig, cov: Optional[np.ndarray] = None,
-             sigma_scale: float = 1.0):
+def run_mcmc(
+    residual_fn: Callable,
+    params: Parameters,
+    config: RetrievalConfig,
+    cov: Optional[np.ndarray] = None,
+    sigma_scale: float = 1.0,
+):
     """Affine-invariant ensemble sampling -- emcee's algorithm, in JAX.
 
     Gradient-free by design: a reverse-mode gradient of this objective costs
@@ -1066,11 +1151,11 @@ def run_mcmc(residual_fn: Callable, params: Parameters,
     lo, hi = params.search_bounds()
     f = _free_residual(residual_fn, params, penalise=True)
 
-    inv_var = 1.0 / (sigma_scale ** 2)
+    inv_var = 1.0 / (sigma_scale**2)
 
     def log_prob_one(x):
         r = f(x)
-        lp_ = -0.5 * inv_var * jnp.sum(r ** 2)
+        lp_ = -0.5 * inv_var * jnp.sum(r**2)
         # A wider box lets walkers probe where the kernel overflows.  Mapping
         # non-finite to -inf rejects those moves cleanly; leaving NaN would rely
         # on every downstream comparison being False by accident.
@@ -1089,9 +1174,7 @@ def run_mcmc(residual_fn: Callable, params: Parameters,
         # device count.  A caller that knows its grid can pass an integer.
         chunk = plan_kernel(1, 1, n_outer=n_walk, profile=prof).outer_chunk
     chunk = max(1, int(chunk))
-    log_prob_batch = jax.jit(
-        lambda X: jax.lax.map(log_prob_one, X, batch_size=chunk)
-    )
+    log_prob_batch = jax.jit(lambda X: jax.lax.map(log_prob_one, X, batch_size=chunk))
 
     n_steps = 50 if config.trial_run else config.mcmc_nsteps
 
@@ -1108,8 +1191,7 @@ def run_mcmc(residual_fn: Callable, params: Parameters,
         except np.linalg.LinAlgError:
             start = x0 + rng.normal(size=(n_walk, d)) * config.mcmc_init_scatter
     else:
-        scale = config.mcmc_init_scatter * np.where(
-            np.isfinite(hi - lo), hi - lo, 1.0)
+        scale = config.mcmc_init_scatter * np.where(np.isfinite(hi - lo), hi - lo, 1.0)
         start = x0 + rng.normal(size=(n_walk, d)) * scale
     if not config.mcmc_unbounded:
         start = np.clip(start, lo, hi)
@@ -1136,23 +1218,32 @@ def run_mcmc(residual_fn: Callable, params: Parameters,
 
         out_dir = Path(config.output_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
-        writer = ChainWriter(out_dir / f"chain_{config.medium_name}",
-                             n_walk, d,
-                             flush_every=max(1, config.mcmc_flush_every))
+        writer = ChainWriter(
+            out_dir / f"chain_{config.medium_name}",
+            n_walk,
+            d,
+            flush_every=max(1, config.mcmc_flush_every),
+        )
     if config.verbose:
         box = "unbounded (likelihood only)" if config.mcmc_unbounded else "boxed"
-        where = (f"{box}; checkpointing to {writer.path} ({writer.backend})"
-                 if writer is not None
-                 else f"{box}; not checkpointed (no output_dir)")
-        print(f"    [mcmc] {n_walk} walkers x {n_steps} steps, "
-              f"walker chunk {chunk}; {where}", flush=True)
+        where = (
+            f"{box}; checkpointing to {writer.path} ({writer.backend})"
+            if writer is not None
+            else f"{box}; not checkpointed (no output_dir)"
+        )
+        print(
+            f"    [mcmc] {n_walk} walkers x {n_steps} steps, "
+            f"walker chunk {chunk}; {where}",
+            flush=True,
+        )
 
     every = max(1, config.mcmc_progress_every)
     t0 = time.perf_counter()
     try:
         for i in range(n_steps):
             x, lp, key, acc = _stretch_step(
-                log_prob_batch, x, lp, key, config.mcmc_stretch_a, lo_j, hi_j)
+                log_prob_batch, x, lp, key, config.mcmc_stretch_a, lo_j, hi_j
+            )
             chain[i] = np.asarray(x)
             lnp[i] = np.asarray(lp)
             n_acc += int(acc)
@@ -1164,12 +1255,14 @@ def run_mcmc(residual_fn: Callable, params: Parameters,
                 # Acceptance is the diagnostic that matters live: a stretch move
                 # drifting towards 0 or 1 is not sampling, and waiting until the
                 # end to discover that wastes the whole run.
-                print(f"    [mcmc] step {i+1:4d}/{n_steps}  "
-                      f"accept {n_acc / ((i + 1) * n_walk):.3f}  "
-                      f"median lnP {np.median(lnp[i]):+.6e}  "
-                      f"{rate:.1f}s/step  "
-                      f"eta {(n_steps - i - 1) * rate / 60:.0f} min",
-                      flush=True)
+                print(
+                    f"    [mcmc] step {i+1:4d}/{n_steps}  "
+                    f"accept {n_acc / ((i + 1) * n_walk):.3f}  "
+                    f"median lnP {np.median(lnp[i]):+.6e}  "
+                    f"{rate:.1f}s/step  "
+                    f"eta {(n_steps - i - 1) * rate / 60:.0f} min",
+                    flush=True,
+                )
     finally:
         if writer is not None:
             writer.close()
@@ -1195,21 +1288,28 @@ def run_mcmc(residual_fn: Callable, params: Parameters,
     else:
         out = params.updated(median)
     out.set_stderr(np.std(flat, axis=0))
-    info = dict(method="ensemble-mcmc", n_walkers=n_walk, n_steps=n_steps,
-                sigma_scale=sigma_scale,
-                acceptance_fraction=n_acc / (n_steps * n_walk),
-                seconds=time.perf_counter() - t0,
-                flat_samples=flat, lnprob=flat_lnp,
-                # Unflattened, for the trace plot: a trace of flattened samples
-                # has no per-walker trajectory and is meaningless.  154 KB for
-                # 120 x 32 x 5, so there is no reason not to carry it.
-                chain=chain, chain_lnprob=lnp,
-                covar=np.cov(flat, rowvar=False))
+    info = dict(
+        method="ensemble-mcmc",
+        n_walkers=n_walk,
+        n_steps=n_steps,
+        sigma_scale=sigma_scale,
+        acceptance_fraction=n_acc / (n_steps * n_walk),
+        seconds=time.perf_counter() - t0,
+        flat_samples=flat,
+        lnprob=flat_lnp,
+        # Unflattened, for the trace plot: a trace of flattened samples
+        # has no per-walker trajectory and is meaningless.  154 KB for
+        # 120 x 32 x 5, so there is no reason not to carry it.
+        chain=chain,
+        chain_lnprob=lnp,
+        covar=np.cov(flat, rowvar=False),
+    )
     return out, info
 
 
-def validation_metrics(residual_fn: Callable, params: Parameters,
-                       sigma: np.ndarray) -> Dict[str, float]:
+def validation_metrics(
+    residual_fn: Callable, params: Parameters, sigma: np.ndarray
+) -> Dict[str, float]:
     """Out-of-sample statistics on a held-out set.
 
     Same keys as legacy ``compute_validation_metrics`` so the reporting code
@@ -1227,8 +1327,12 @@ def validation_metrics(residual_fn: Callable, params: Parameters,
     r = np.asarray(residual_fn(params.values_dict))
     chisqr = float(r @ r)
     n = int(r.size)
-    return {"N": n, "chisqr": chisqr, "redchi": chisqr / max(n, 1),
-            "rmse": float(np.sqrt(np.mean((r * np.asarray(sigma)) ** 2)))}
+    return {
+        "N": n,
+        "chisqr": chisqr,
+        "redchi": chisqr / max(n, 1),
+        "rmse": float(np.sqrt(np.mean((r * np.asarray(sigma)) ** 2))),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -1236,8 +1340,9 @@ def validation_metrics(residual_fn: Callable, params: Parameters,
 # ---------------------------------------------------------------------------
 
 
-def cleanest_value(value: float, stderr: float,
-                   initial: Optional[float] = None) -> float:
+def cleanest_value(
+    value: float, stderr: float, initial: Optional[float] = None
+) -> float:
     """The tidiest number inside ``value +- stderr``.
 
     Port of legacy ``get_cleanest_value``.  This is what justifies the
@@ -1269,15 +1374,19 @@ def cleanest_value(value: float, stderr: float,
         return 0.0
     for sig in range(1, 15):
         fmt = "{:." + str(sig) + "g}"
-        for cand in (float(fmt.format(value)), float(fmt.format(low)),
-                     float(fmt.format(high))):
+        for cand in (
+            float(fmt.format(value)),
+            float(fmt.format(low)),
+            float(fmt.format(high)),
+        ):
             if low <= cand <= high:
                 return float(cand)
     return float(value)
 
 
-def clean_report(params: Parameters,
-                 initial: Optional[Dict[str, float]] = None) -> Dict[str, dict]:
+def clean_report(
+    params: Parameters, initial: Optional[Dict[str, float]] = None
+) -> Dict[str, dict]:
     """Per-parameter fitted value, 1-sigma interval, and the tidiest value in it.
 
     Returns a dict keyed by parameter name with ``value``, ``stderr``, ``low``,
@@ -1293,11 +1402,18 @@ def clean_report(params: Parameters,
         hi = None if e is None else p.value + e
         init = initial.get(k)
         out[k] = {
-            "value": p.value, "stderr": e, "low": lo, "high": hi,
+            "value": p.value,
+            "stderr": e,
+            "low": lo,
+            "high": hi,
             "clean": cleanest_value(p.value, e, init),
             "initial": init,
-            "initial_ok": (init is not None and lo is not None
-                           and hi is not None and lo <= init <= hi),
+            "initial_ok": (
+                init is not None
+                and lo is not None
+                and hi is not None
+                and lo <= init <= hi
+            ),
         }
     return out
 
@@ -1307,9 +1423,12 @@ def clean_report(params: Parameters,
 # ---------------------------------------------------------------------------
 
 
-def retrieve(residual_fn: Callable, params: Parameters,
-             config: Optional[RetrievalConfig] = None,
-             phases: str = "global,local,mcmc") -> RetrievalResult:
+def retrieve(
+    residual_fn: Callable,
+    params: Parameters,
+    config: Optional[RetrievalConfig] = None,
+    phases: str = "global,local,mcmc",
+) -> RetrievalResult:
     """Run the pipeline and collect a :class:`RetrievalResult`.
 
     Args:
@@ -1336,15 +1455,21 @@ def retrieve(residual_fn: Callable, params: Parameters,
         timings["global"] = g_info["seconds"]
         ran.append("global")
 
-    n_data = int(np.asarray(_free_residual(residual_fn, params)(
-        params.to_vector())).size)
+    n_data = int(
+        np.asarray(_free_residual(residual_fn, params)(params.to_vector())).size
+    )
 
     if "local" in want:
         params, l_info = run_local_polish(residual_fn, params, config)
         timings["local"] = l_info["seconds"]
         ran.append("local")
-        cov = laplace_covariance(l_info["jacobian"], l_info["chi2"], n_data,
-                                 len(params.free_names), config.scale_covar)
+        cov = laplace_covariance(
+            l_info["jacobian"],
+            l_info["chi2"],
+            n_data,
+            len(params.free_names),
+            config.scale_covar,
+        )
         if cov is not None:
             params.set_stderr(np.sqrt(np.diag(cov)))
 
@@ -1357,8 +1482,9 @@ def retrieve(residual_fn: Callable, params: Parameters,
         if config.scale_covar and l_info is not None:
             dof = max(n_data - len(params.free_names), 1)
             sigma_scale = float(np.sqrt(l_info["chi2"] / dof))
-        params, m_info = run_mcmc(residual_fn, params, config, cov,
-                                  sigma_scale=sigma_scale)
+        params, m_info = run_mcmc(
+            residual_fn, params, config, cov, sigma_scale=sigma_scale
+        )
         timings["mcmc"] = m_info["seconds"]
         ran.append("mcmc")
         cov = m_info["covar"]
@@ -1373,16 +1499,17 @@ def retrieve(residual_fn: Callable, params: Parameters,
     chisqr_snapped = None
     if config.snap_values and snap:
         snapped = params.updated([snap[k]["clean"] for k in params.free_names])
-        rs = np.asarray(_free_residual(residual_fn, snapped)(
-            snapped.to_vector()))
+        rs = np.asarray(_free_residual(residual_fn, snapped)(snapped.to_vector()))
         chisqr_snapped = float(rs @ rs)
-        for k in params.free_names:          # keep the fitted error bars
+        for k in params.free_names:  # keep the fitted error bars
             snapped[k].stderr = params[k].stderr
         params = snapped
         if config.verbose:
-            print(f"  [snap] chi2 {chisqr:.6e} -> {chisqr_snapped:.6e} "
-                  f"({100*(chisqr_snapped-chisqr)/max(chisqr,1e-300):+.2f}%)",
-                  flush=True)
+            print(
+                f"  [snap] chi2 {chisqr:.6e} -> {chisqr_snapped:.6e} "
+                f"({100*(chisqr_snapped-chisqr)/max(chisqr, 1e-300):+.2f}%)",
+                flush=True,
+            )
         chisqr = chisqr_snapped
 
     return RetrievalResult(
@@ -1396,8 +1523,7 @@ def retrieve(residual_fn: Callable, params: Parameters,
         flat_samples=None if m_info is None else m_info["flat_samples"],
         lnprob=None if m_info is None else m_info["lnprob"],
         chain=None if m_info is None else m_info.get("chain"),
-        acceptance_fraction=(None if m_info is None
-                             else m_info["acceptance_fraction"]),
+        acceptance_fraction=(None if m_info is None else m_info["acceptance_fraction"]),
         global_result=g_info,
         local_result=l_info,
         method=",".join(ran),
@@ -1412,8 +1538,9 @@ def retrieve(residual_fn: Callable, params: Parameters,
 # ---------------------------------------------------------------------------
 
 
-def apply_bound_taper(params: Parameters, fraction: float,
-                      only: Optional[Sequence[str]] = None) -> Parameters:
+def apply_bound_taper(
+    params: Parameters, fraction: float, only: Optional[Sequence[str]] = None
+) -> Parameters:
     """Give every free parameter a taper of ``fraction`` x its box width.
 
     Args:
@@ -1440,11 +1567,14 @@ def apply_bound_taper(params: Parameters, fraction: float,
     return out
 
 
-def setup_parameters(params_dict: Dict[str, float], relative_bound: float = 5.0,
-                     fixed_params: Optional[Sequence[str]] = None,
-                     is_crystal: bool = False,
-                     param_bounds: Optional[Dict[str, tuple]] = None,
-                     lattice_constant_au: Optional[float] = None) -> Parameters:
+def setup_parameters(
+    params_dict: Dict[str, float],
+    relative_bound: float = 5.0,
+    fixed_params: Optional[Sequence[str]] = None,
+    is_crystal: bool = False,
+    param_bounds: Optional[Dict[str, tuple]] = None,
+    lattice_constant_au: Optional[float] = None,
+) -> Parameters:
     """Bounded :class:`Parameters` from a stored parameter dict.
 
     Port of legacy ``setup_parameters``, including its special cases, because
@@ -1477,10 +1607,12 @@ def setup_parameters(params_dict: Dict[str, float], relative_bound: float = 5.0,
             continue
 
         if name == "a0_per_au3" and is_crystal:
-            lat = (lattice_constant_au
-                   if lattice_constant_au is not None
-                   else params_dict.get("lattice_constant_au", 1.0))
-            a0 = val * lat ** 3
+            lat = (
+                lattice_constant_au
+                if lattice_constant_au is not None
+                else params_dict.get("lattice_constant_au", 1.0)
+            )
+            a0 = val * lat**3
             off = relative_bound * abs(a0)
             out.add("a0", a0, vary=True, min=max(1e-8, a0 - off), max=a0 + off)
             continue
@@ -1509,18 +1641,30 @@ def setup_parameters(params_dict: Dict[str, float], relative_bound: float = 5.0,
     return out
 
 
-def cold_start_params(medium_params: Dict[str, float]
-                      ) -> tuple[Dict[str, float], Dict[str, tuple]]:
+def cold_start_params(
+    medium_params: Dict[str, float],
+) -> tuple[Dict[str, float], Dict[str, tuple]]:
     """``(initial, absolute_bounds)`` for a run with no trustworthy prior.
 
     Physical boxes rather than bounds relative to a stored guess -- the point of
     a cold start is not to trust that guess.
     """
-    initial = {"E_g": medium_params.get("E_g", 0.5), "a0": 10.0, "a1": 4.0,
-               "a2": 2.0, "a3": 0.0, "a4": 0.0}
+    initial = {
+        "E_g": medium_params.get("E_g", 0.5),
+        "a0": 10.0,
+        "a1": 4.0,
+        "a2": 2.0,
+        "a3": 0.0,
+        "a4": 0.0,
+    }
     initial.update({k: v for k, v in medium_params.items() if k == "E_g"})
-    bounds = {"a0": (1e-3, 1e3), "a1": (0.5, 20.0), "a2": (0.0, 10.0),
-              "a3": (-5.0, 5.0), "a4": (-5.0, 5.0)}
+    bounds = {
+        "a0": (1e-3, 1e3),
+        "a1": (0.5, 20.0),
+        "a2": (0.0, 10.0),
+        "a3": (-5.0, 5.0),
+        "a4": (-5.0, 5.0),
+    }
     return initial, bounds
 
 
@@ -1529,9 +1673,12 @@ def cold_start_params(medium_params: Dict[str, float]
 # ---------------------------------------------------------------------------
 
 
-def compare_to_stored(result: "RetrievalResult", stored: Dict[str, float],
-                      sigma: float = 2.0, verbose: bool = True
-                      ) -> Dict[str, dict]:
+def compare_to_stored(
+    result: "RetrievalResult",
+    stored: Dict[str, float],
+    sigma: float = 2.0,
+    verbose: bool = True,
+) -> Dict[str, dict]:
     """Is each stored value consistent with the fit, within ``sigma`` sigma?
 
     Port of legacy ``compare_to_stored``.  Answers the question the stored
@@ -1547,18 +1694,27 @@ def compare_to_stored(result: "RetrievalResult", stored: Dict[str, float],
             n_sig = float("nan")
         else:
             n_sig = abs(p.value - s) / e
-        rows[k] = {"fit": p.value, "stderr": e, "stored": s,
-                   "n_sigma": n_sig,
-                   "consistent": bool(np.isfinite(n_sig) and n_sig <= sigma)}
+        rows[k] = {
+            "fit": p.value,
+            "stderr": e,
+            "stored": s,
+            "n_sigma": n_sig,
+            "consistent": bool(np.isfinite(n_sig) and n_sig <= sigma),
+        }
     if verbose:
-        print(f"  {'param':6s} {'fit':>12s} {'stderr':>10s} {'stored':>12s} "
-              f"{'n_sigma':>8s}  verdict")
+        print(
+            f"  {'param':6s} {'fit':>12s} {'stderr':>10s} {'stored':>12s} "
+            f"{'n_sigma':>8s}  verdict"
+        )
         for k, r in rows.items():
             st = "n/a" if r["stored"] is None else f"{r['stored']:12.5g}"
             er = "n/a" if r["stderr"] is None else f"{r['stderr']:10.4g}"
             ns = "n/a" if not np.isfinite(r["n_sigma"]) else f"{r['n_sigma']:8.2f}"
-            verdict = ("consistent" if r["consistent"]
-                       else "DIFFERS" if np.isfinite(r["n_sigma"]) else "-")
+            verdict = (
+                "consistent"
+                if r["consistent"]
+                else "DIFFERS" if np.isfinite(r["n_sigma"]) else "-"
+            )
             print(f"  {k:6s} {r['fit']:12.5g} {er} {st} {ns}  {verdict}")
     return rows
 
@@ -1619,8 +1775,7 @@ class ChainWriter:
             for ... : w.append(x, lp)
     """
 
-    def __init__(self, path, n_walkers: int, n_dim: int,
-                 flush_every: int = 50):
+    def __init__(self, path, n_walkers: int, n_dim: int, flush_every: int = 50):
         from pathlib import Path
 
         self.path = Path(path)
@@ -1635,14 +1790,21 @@ class ChainWriter:
 
             self._h5 = h5py.File(self.path.with_suffix(".h5"), "w")
             self._dx = self._h5.create_dataset(
-                "chain", shape=(0, n_walkers, n_dim),
-                maxshape=(None, n_walkers, n_dim), dtype="f8",
+                "chain",
+                shape=(0, n_walkers, n_dim),
+                maxshape=(None, n_walkers, n_dim),
+                dtype="f8",
                 chunks=(min(64, max(1, flush_every)), n_walkers, n_dim),
-                compression="gzip")
+                compression="gzip",
+            )
             self._dl = self._h5.create_dataset(
-                "lnprob", shape=(0, n_walkers), maxshape=(None, n_walkers),
-                dtype="f8", chunks=(min(64, max(1, flush_every)), n_walkers),
-                compression="gzip")
+                "lnprob",
+                shape=(0, n_walkers),
+                maxshape=(None, n_walkers),
+                dtype="f8",
+                chunks=(min(64, max(1, flush_every)), n_walkers),
+                compression="gzip",
+            )
         except Exception:
             self._h5 = None  # fall back to npz checkpoints
 
@@ -1675,9 +1837,11 @@ class ChainWriter:
         # received a sample used to fail rather than produce nothing.
         if not self._buf_x:
             return
-        np.savez_compressed(str(self.path.with_suffix(".npz")),
-                            chain=np.stack(self._buf_x),
-                            lnprob=np.stack(self._buf_l))
+        np.savez_compressed(
+            str(self.path.with_suffix(".npz")),
+            chain=np.stack(self._buf_x),
+            lnprob=np.stack(self._buf_l),
+        )
 
     def close(self) -> None:
         self.flush()
@@ -1696,8 +1860,9 @@ class ChainWriter:
 def save_chain(path, chain: np.ndarray, lnprob: np.ndarray) -> None:
     """Write a complete chain in one call (HDF5 if available, else npz)."""
     chain = np.asarray(chain)
-    with ChainWriter(path, chain.shape[1], chain.shape[2],
-                     flush_every=max(1, len(chain))) as w:
+    with ChainWriter(
+        path, chain.shape[1], chain.shape[2], flush_every=max(1, len(chain))
+    ) as w:
         for i in range(len(chain)):
             w.append(chain[i], np.asarray(lnprob)[i])
 
@@ -1724,23 +1889,34 @@ def save_result(result: "RetrievalResult", path) -> None:
 
     path = Path(path)
     payload = {
-        "params": {k: {"value": p.value, "stderr": p.stderr, "vary": p.vary,
-                       "min": None if not np.isfinite(p.min) else p.min,
-                       "max": None if not np.isfinite(p.max) else p.max}
-                   for k, p in result.params.items()},
+        "params": {
+            k: {
+                "value": p.value,
+                "stderr": p.stderr,
+                "vary": p.vary,
+                "min": None if not np.isfinite(p.min) else p.min,
+                "max": None if not np.isfinite(p.max) else p.max,
+            }
+            for k, p in result.params.items()
+        },
         "var_names": list(result.var_names),
-        "chisqr": result.chisqr, "redchi": result.redchi,
-        "ndata": result.ndata, "nvarys": result.nvarys,
+        "chisqr": result.chisqr,
+        "redchi": result.redchi,
+        "ndata": result.ndata,
+        "nvarys": result.nvarys,
         "covar": None if result.covar is None else np.asarray(result.covar).tolist(),
         "acceptance_fraction": result.acceptance_fraction,
-        "val_stats": result.val_stats, "method": result.method,
+        "val_stats": result.val_stats,
+        "method": result.method,
         "timings": result.timings,
     }
     if result.flat_samples is not None:
         samples = path.with_suffix(".samples.npz")
-        np.savez_compressed(str(samples), flat_samples=result.flat_samples,
-                            lnprob=(np.asarray([]) if result.lnprob is None
-                                    else result.lnprob))
+        np.savez_compressed(
+            str(samples),
+            flat_samples=result.flat_samples,
+            lnprob=(np.asarray([]) if result.lnprob is None else result.lnprob),
+        )
         payload["samples_path"] = samples.name
     path.write_text(json.dumps(payload, indent=2))
 
@@ -1754,9 +1930,13 @@ def load_result(path) -> "RetrievalResult":
     d = json.loads(path.read_text())
     params = Parameters()
     for k, p in d["params"].items():
-        params.add(k, p["value"], vary=p["vary"],
-                   min=-np.inf if p["min"] is None else p["min"],
-                   max=np.inf if p["max"] is None else p["max"])
+        params.add(
+            k,
+            p["value"],
+            vary=p["vary"],
+            min=-np.inf if p["min"] is None else p["min"],
+            max=np.inf if p["max"] is None else p["max"],
+        )
         params[k].stderr = p["stderr"]
     flat = lnp = None
     if d.get("samples_path"):
@@ -1764,13 +1944,20 @@ def load_result(path) -> "RetrievalResult":
         flat = s["flat_samples"]
         lnp = s["lnprob"] if s["lnprob"].size else None
     return RetrievalResult(
-        params=params, var_names=d["var_names"], chisqr=d["chisqr"],
-        redchi=d["redchi"], ndata=d["ndata"], nvarys=d["nvarys"],
+        params=params,
+        var_names=d["var_names"],
+        chisqr=d["chisqr"],
+        redchi=d["redchi"],
+        ndata=d["ndata"],
+        nvarys=d["nvarys"],
         covar=None if d["covar"] is None else np.array(d["covar"]),
-        flat_samples=flat, lnprob=lnp,
+        flat_samples=flat,
+        lnprob=lnp,
         acceptance_fraction=d.get("acceptance_fraction"),
-        val_stats=d.get("val_stats", {}), method=d.get("method", ""),
-        timings=d.get("timings", {}))
+        val_stats=d.get("val_stats", {}),
+        method=d.get("method", ""),
+        timings=d.get("timings", {}),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1778,14 +1965,16 @@ def load_result(path) -> "RetrievalResult":
 # ---------------------------------------------------------------------------
 
 
-def post_process_mcmc(result: "RetrievalResult",
-                      residual_fn: Optional[Callable] = None,
-                      drop: Optional[Sequence[str]] = None,
-                      snap: bool = True,
-                      snap_reference: Optional[Dict[str, float]] = None,
-                      burn_fraction: Optional[float] = None,
-                      thin: Optional[int] = None,
-                      verbose: bool = True) -> "RetrievalResult":
+def post_process_mcmc(
+    result: "RetrievalResult",
+    residual_fn: Optional[Callable] = None,
+    drop: Optional[Sequence[str]] = None,
+    snap: bool = True,
+    snap_reference: Optional[Dict[str, float]] = None,
+    burn_fraction: Optional[float] = None,
+    thin: Optional[int] = None,
+    verbose: bool = True,
+) -> "RetrievalResult":
     """Re-analyse a stored chain without resampling.
 
     Port of legacy ``post_process_mcmc``.  Sampling is the expensive step, so
@@ -1815,8 +2004,10 @@ def post_process_mcmc(result: "RetrievalResult",
     lnp = None if result.lnprob is None else np.asarray(result.lnprob)
 
     if burn_fraction is not None and verbose:
-        print("  [post] burn_fraction ignored: flat samples have already had "
-              "burn-in removed; re-run from the full chain to change it")
+        print(
+            "  [post] burn_fraction ignored: flat samples have already had "
+            "burn-in removed; re-run from the full chain to change it"
+        )
     if thin is not None and thin > 1:
         flat = flat[::thin]
         lnp = None if lnp is None else lnp[::thin]
@@ -1834,7 +2025,7 @@ def post_process_mcmc(result: "RetrievalResult",
         for k in names:
             params[k].value = params[k].clipped(rep[k]["clean"])
 
-    for k in (drop or ()):
+    for k in drop or ():
         if k in params:
             params[k].vary = False
             params[k].stderr = None
@@ -1850,27 +2041,42 @@ def post_process_mcmc(result: "RetrievalResult",
     nvarys = len(var_names)
     keep = [i for i, k in enumerate(names) if k in var_names]
     out = RetrievalResult(
-        params=params, var_names=var_names, chisqr=chisqr,
-        redchi=chisqr / max(ndata - nvarys, 1), ndata=ndata, nvarys=nvarys,
+        params=params,
+        var_names=var_names,
+        chisqr=chisqr,
+        redchi=chisqr / max(ndata - nvarys, 1),
+        ndata=ndata,
+        nvarys=nvarys,
         covar=(np.cov(flat[:, keep], rowvar=False) if len(keep) > 1 else None),
-        flat_samples=flat[:, keep] if keep else None, lnprob=lnp,
+        flat_samples=flat[:, keep] if keep else None,
+        lnprob=lnp,
         acceptance_fraction=result.acceptance_fraction,
         val_stats=dict(result.val_stats),
         method=(result.method + ",post") if result.method else "post",
-        timings=dict(result.timings), snap=rep,
+        timings=dict(result.timings),
+        snap=rep,
     )
     if verbose:
-        print(f"  {'param':6s} {'posterior':>12s} {'stderr':>10s} "
-              f"{'snapped':>12s}  status")
+        print(
+            f"  {'param':6s} {'posterior':>12s} {'stderr':>10s} "
+            f"{'snapped':>12s}  status"
+        )
         for k in names:
             r_ = rep[k]
-            status = "fixed" if k not in var_names else (
-                "snapped" if snap and r_["clean"] != r_["value"] else "kept")
-            print(f"  {k:6s} {r_['value']:12.5g} "
-                  f"{(r_['stderr'] or float('nan')):10.4g} "
-                  f"{r_['clean']:12.5g}  {status}")
-        print(f"  chi2 {result.chisqr:.6e} -> {chisqr:.6e}   "
-              f"red-chi2 {out.redchi:.4f}")
+            status = (
+                "fixed"
+                if k not in var_names
+                else ("snapped" if snap and r_["clean"] != r_["value"] else "kept")
+            )
+            print(
+                f"  {k:6s} {r_['value']:12.5g} "
+                f"{(r_['stderr'] or float('nan')):10.4g} "
+                f"{r_['clean']:12.5g}  {status}"
+            )
+        print(
+            f"  chi2 {result.chisqr:.6e} -> {chisqr:.6e}   "
+            f"red-chi2 {out.redchi:.4f}"
+        )
     return out
 
 
@@ -1883,10 +2089,18 @@ def post_process_mcmc(result: "RetrievalResult",
 #: is the worst: it comments out the rest of the line, so a caption containing
 #: it swallows the ``\label`` that follows.  METRIC_SPECS carries a literal
 #: "RMS relative error (%)", which is exactly how that happened.
-_LATEX_SPECIALS = {"\\": r"\textbackslash{}", "&": r"\&", "%": r"\%",
-                   "$": r"\$", "#": r"\#", "_": r"\_", "{": r"\{",
-                   "}": r"\}", "~": r"\textasciitilde{}",
-                   "^": r"\textasciicircum{}"}
+_LATEX_SPECIALS = {
+    "\\": r"\textbackslash{}",
+    "&": r"\&",
+    "%": r"\%",
+    "$": r"\$",
+    "#": r"\#",
+    "_": r"\_",
+    "{": r"\{",
+    "}": r"\}",
+    "~": r"\textasciitilde{}",
+    "^": r"\textasciicircum{}",
+}
 
 
 #: One pass, so replacements cannot re-escape each other.  Replacing
@@ -1922,10 +2136,13 @@ def _latex_label(name: str, mapping: Optional[Dict[str, str]] = None) -> str:
     return rf"${name}$"
 
 
-def generate_latex_summary(result: "RetrievalResult", path,
-                           medium_name: str = "",
-                           latex_mapping: Optional[Dict[str, str]] = None,
-                           stored: Optional[Dict[str, float]] = None) -> None:
+def generate_latex_summary(
+    result: "RetrievalResult",
+    path,
+    medium_name: str = "",
+    latex_mapping: Optional[Dict[str, str]] = None,
+    stored: Optional[Dict[str, float]] = None,
+) -> None:
     """Write a self-contained LaTeX section summarising the fit.
 
     Pure text, so unlike the plot helpers it has no optional dependency and is
@@ -1942,16 +2159,20 @@ def generate_latex_summary(result: "RetrievalResult", path,
         "",
         r"\begin{tabular}{lrrr" + ("r" if stored else "") + "}",
         r"\hline",
-        (r"Parameter & Value & $\sigma$ & Tidy"
-         + (r" & Stored" if stored else "") + r" \\"),
+        (
+            r"Parameter & Value & $\sigma$ & Tidy"
+            + (r" & Stored" if stored else "")
+            + r" \\"
+        ),
         r"\hline",
     ]
     for k in result.var_names:
         p = result.params[k]
         e = "--" if p.stderr is None else f"{p.stderr:.3g}"
         clean = result.snap.get(k, {}).get("clean", p.value)
-        row = (f"{_latex_label(k, latex_mapping)} & {p.value:.5g} & {e} "
-               f"& {clean:.5g}")
+        row = (
+            f"{_latex_label(k, latex_mapping)} & {p.value:.5g} & {e} " f"& {clean:.5g}"
+        )
         if stored:
             sv = stored.get(k)
             row += f" & {'--' if sv is None else f'{sv:.5g}'}"
@@ -1999,8 +2220,9 @@ METRIC_SPECS: Dict[str, Tuple[str, Optional[str]]] = {
 }
 
 
-def residual_metrics(r: np.ndarray, sigma: np.ndarray,
-                     target: Optional[np.ndarray] = None) -> Optional[Dict]:
+def residual_metrics(
+    r: np.ndarray, sigma: np.ndarray, target: Optional[np.ndarray] = None
+) -> Optional[Dict]:
     """Summary metrics for one slice of a sigma-normalised residual.
 
     Args:
@@ -2018,10 +2240,11 @@ def residual_metrics(r: np.ndarray, sigma: np.ndarray,
     if n == 0:
         return None
     sigma = np.asarray(sigma)
-    chi2 = float(np.sum(r ** 2))
+    chi2 = float(np.sum(r**2))
     abs_err = r * sigma
-    out = dict(N=n, chisqr=chi2, redchi=chi2 / n,
-               rmse=float(np.sqrt(np.mean(abs_err ** 2))))
+    out = dict(
+        N=n, chisqr=chi2, redchi=chi2 / n, rmse=float(np.sqrt(np.mean(abs_err**2)))
+    )
     if target is not None:
         rel = abs_err / np.asarray(target)
         # The interpretable twin of reduced chi2.  When sigma is a fixed
@@ -2029,11 +2252,13 @@ def residual_metrics(r: np.ndarray, sigma: np.ndarray,
         # relative error in units of that fraction, so this is exactly
         # sqrt(redchi) in percent.  Computed from rel directly so it stays
         # correct for any other sigma convention.
-        out.update(rms_rel_pct=float(100.0 * np.sqrt(np.mean(rel ** 2))),
-                   median_abs_rel=float(np.median(np.abs(rel))),
-                   p90_abs_rel=float(np.percentile(np.abs(rel), 90)),
-                   max_abs_rel=float(np.max(np.abs(rel))),
-                   bias_rel=float(np.mean(rel)))
+        out.update(
+            rms_rel_pct=float(100.0 * np.sqrt(np.mean(rel**2))),
+            median_abs_rel=float(np.median(np.abs(rel))),
+            p90_abs_rel=float(np.percentile(np.abs(rel), 90)),
+            max_abs_rel=float(np.max(np.abs(rel))),
+            bias_rel=float(np.mean(rel)),
+        )
     return out
 
 
@@ -2064,20 +2289,28 @@ class CrossTable:
     def to_dict(self) -> Dict:
         """JSON-safe form, for saving alongside a result."""
         return dict(
-            row_label=self.row_label, col_label=self.col_label,
-            rows=list(self.rows), cols=list(self.cols),
-            cells={f"{r}|{c}": self.cells.get((r, c))
-                   for r in self.rows for c in self.cols},
-            row_margin=self.row_margin, col_margin=self.col_margin,
-            total=self.total)
+            row_label=self.row_label,
+            col_label=self.col_label,
+            rows=list(self.rows),
+            cols=list(self.cols),
+            cells={
+                f"{r}|{c}": self.cells.get((r, c)) for r in self.rows for c in self.cols
+            },
+            row_margin=self.row_margin,
+            col_margin=self.col_margin,
+            total=self.total,
+        )
 
 
-def cross_tabulate(r: np.ndarray, sigma: np.ndarray,
-                   target: Optional[np.ndarray],
-                   row_groups: Sequence[Tuple[str, np.ndarray]],
-                   col_groups: Sequence[Tuple[str, np.ndarray]],
-                   row_label: str = "rows",
-                   col_label: str = "cols") -> CrossTable:
+def cross_tabulate(
+    r: np.ndarray,
+    sigma: np.ndarray,
+    target: Optional[np.ndarray],
+    row_groups: Sequence[Tuple[str, np.ndarray]],
+    col_groups: Sequence[Tuple[str, np.ndarray]],
+    row_label: str = "rows",
+    col_label: str = "cols",
+) -> CrossTable:
     """Build a :class:`CrossTable` from two lists of ``(label, mask)``.
 
     Masks are boolean arrays over the residual.  They need not partition it and
@@ -2088,23 +2321,28 @@ def cross_tabulate(r: np.ndarray, sigma: np.ndarray,
         for cn, cm in col_groups:
             sel = np.asarray(rm) & np.asarray(cm)
             cells[(rn, cn)] = residual_metrics(
-                r[sel], sigma[sel], None if target is None else target[sel])
+                r[sel], sigma[sel], None if target is None else target[sel]
+            )
 
     def marg(mask):
         sel = np.asarray(mask)
-        return residual_metrics(r[sel], sigma[sel],
-                                None if target is None else target[sel])
+        return residual_metrics(
+            r[sel], sigma[sel], None if target is None else target[sel]
+        )
 
     everything = np.zeros(np.asarray(r).shape, dtype=bool)
     for _, rm in row_groups:
         everything |= np.asarray(rm)
     return CrossTable(
-        row_label=row_label, col_label=col_label,
-        rows=[n for n, _ in row_groups], cols=[n for n, _ in col_groups],
+        row_label=row_label,
+        col_label=col_label,
+        rows=[n for n, _ in row_groups],
+        cols=[n for n, _ in col_groups],
         cells=cells,
         row_margin={n: marg(m) for n, m in row_groups},
         col_margin={n: marg(m) for n, m in col_groups},
-        total=marg(everything))
+        total=marg(everything),
+    )
 
 
 def _choose_fmt(values: Sequence[float]) -> str:
@@ -2114,8 +2352,7 @@ def _choose_fmt(values: Sequence[float]) -> str:
     in the same column is harder to compare than either form used throughout,
     because the decimal points no longer line up.
     """
-    vals = [abs(float(v)) for v in values
-            if v is not None and np.isfinite(v)]
+    vals = [abs(float(v)) for v in values if v is not None and np.isfinite(v)]
     vals = [v for v in vals if v != 0.0]
     if not vals:
         return ".3f"
@@ -2143,13 +2380,16 @@ def _fmt_metric(v, fmt: Optional[str], empty: str = "--") -> str:
     return format(v, _choose_fmt([v]))
 
 
-def format_cross_table(table: CrossTable, metric: str = "redchi",
-                       fmt: Optional[str] = None,
-                       title: Optional[str] = None,
-                       note: Optional[str] = None,
-                       indent: int = 2,
-                       ascii_only: bool = False,
-                       margins: bool = True) -> str:
+def format_cross_table(
+    table: CrossTable,
+    metric: str = "redchi",
+    fmt: Optional[str] = None,
+    title: Optional[str] = None,
+    note: Optional[str] = None,
+    indent: int = 2,
+    ascii_only: bool = False,
+    margins: bool = True,
+) -> str:
     """Render a :class:`CrossTable` as an aligned text table.
 
     Column widths are computed from the content, so numbers line up on their
@@ -2164,38 +2404,41 @@ def format_cross_table(table: CrossTable, metric: str = "redchi",
         ascii_only: Use ``-``/``|`` instead of box-drawing characters.
     """
     if metric not in METRIC_SPECS:
-        raise KeyError(f"unknown metric {metric!r}; "
-                       f"have {sorted(METRIC_SPECS)}")
+        raise KeyError(f"unknown metric {metric!r}; " f"have {sorted(METRIC_SPECS)}")
     nice, default_fmt = METRIC_SPECS[metric]
     fmt = default_fmt if fmt is None else fmt
-    hz, vt, cross = ("-", "|", "+") if ascii_only else ("─", "│",
-                                                        "┼")
+    hz, vt, cross = ("-", "|", "+") if ascii_only else ("─", "│", "┼")
     pad = " " * indent
     tot = "all" if margins else None
 
     if fmt is None:
         # Every number that will appear, so one format covers the whole table.
-        pool = [table.value(rn, cn, metric)
-                for rn in table.rows for cn in table.cols]
+        pool = [table.value(rn, cn, metric) for rn in table.rows for cn in table.cols]
         pool += [(m or {}).get(metric) for m in table.row_margin.values()]
         pool += [(m or {}).get(metric) for m in table.col_margin.values()]
         pool.append((table.total or {}).get(metric))
         fmt = _choose_fmt([v for v in pool if v is not None])
 
-    body = [[_fmt_metric(table.value(rn, cn, metric), fmt)
-             for cn in table.cols] for rn in table.rows]
+    body = [
+        [_fmt_metric(table.value(rn, cn, metric), fmt) for cn in table.cols]
+        for rn in table.rows
+    ]
     if margins:
         for i, rn in enumerate(table.rows):
             m = table.row_margin.get(rn)
-            body[i].append(_fmt_metric(None if m is None else m.get(metric),
-                                       fmt))
-        last = [_fmt_metric((table.col_margin.get(cn) or {}).get(metric), fmt)
-                for cn in table.cols]
+            body[i].append(_fmt_metric(None if m is None else m.get(metric), fmt))
+        last = [
+            _fmt_metric((table.col_margin.get(cn) or {}).get(metric), fmt)
+            for cn in table.cols
+        ]
         last.append(_fmt_metric((table.total or {}).get(metric), fmt))
 
     heads: List[str] = list(table.cols) + ([tot] if margins and tot else [])
-    w_lab = max([len(table.row_label)] + [len(r) for r in table.rows]
-                + ([len(tot)] if margins and tot else []))
+    w_lab = max(
+        [len(table.row_label)]
+        + [len(r) for r in table.rows]
+        + ([len(tot)] if margins and tot else [])
+    )
     widths = []
     for j, h in enumerate(heads):
         col = [len(row[j]) for row in body] + [len(h)]
@@ -2213,7 +2456,7 @@ def format_cross_table(table: CrossTable, metric: str = "redchi",
 
     def rule(ch=hz):
         left = ch * (w_lab + 1)
-        mid = ch * (sum(widths[:len(table.cols)]) + 1)
+        mid = ch * (sum(widths[: len(table.cols)]) + 1)
         if margins:
             return f"{pad}{left}{cross}{mid}{cross}{ch * widths[-1]}"
         return f"{pad}{left}{cross}{mid}"
@@ -2222,8 +2465,9 @@ def format_cross_table(table: CrossTable, metric: str = "redchi",
         left = f"{pad}{label:<{w_lab}s} "
         # One trailing space so values never abut the closing divider; the rule
         # accounts for it, so every divider stays in the same column.
-        mid = "".join(f"{v:>{w}s}"
-                      for v, w in zip(vals[:len(table.cols)], widths)) + " "
+        mid = (
+            "".join(f"{v:>{w}s}" for v, w in zip(vals[: len(table.cols)], widths)) + " "
+        )
         if margins:
             return f"{left}{vt}{mid}{vt}{vals[-1]:>{widths[-1]}s}"
         return f"{left}{vt}{mid}"
@@ -2235,18 +2479,25 @@ def format_cross_table(table: CrossTable, metric: str = "redchi",
     if margins:
         out.append(rule())
         out.append(line(tot, last))
-    out.append(f"{pad}  ({table.col_label} across, {table.row_label} down; "
-               f"'--' = no pulses in that cell)")
+    out.append(
+        f"{pad}  ({table.col_label} across, {table.row_label} down; "
+        f"'--' = no pulses in that cell)"
+    )
     return "\n".join(out)
 
 
-def format_validation_report(table: CrossTable,
-                             metrics: Sequence[str] = ("N", "rms_rel_pct",
-                                                       "redchi",
-                                                       "median_abs_rel",
-                                                       "bias_rel"),
-                             in_sample_redchi: Optional[float] = None,
-                             ascii_only: bool = False) -> str:
+def format_validation_report(
+    table: CrossTable,
+    metrics: Sequence[str] = (
+        "N",
+        "rms_rel_pct",
+        "redchi",
+        "median_abs_rel",
+        "bias_rel",
+    ),
+    in_sample_redchi: Optional[float] = None,
+    ascii_only: bool = False,
+) -> str:
     """Several :func:`format_cross_table` views of the same table, stacked.
 
     One metric per table rather than several per cell: a cell holding three
@@ -2256,26 +2507,41 @@ def format_validation_report(table: CrossTable,
     """
     notes = {
         "N": "how many held-out pulses fall in each cell",
-        "redchi": (None if in_sample_redchi is None else
-                   f"in-sample reduced chi2 was {in_sample_redchi:.4g}"),
-        "rms_rel_pct": ("sqrt(reduced chi2) when sigma is 1% of target: the "
-                        "same information, in units anyone can act on"),
-        "bias_rel": ("a consistent sign within a cell is a systematic error, "
-                     "not scatter"),
+        "redchi": (
+            None
+            if in_sample_redchi is None
+            else f"in-sample reduced chi2 was {in_sample_redchi:.4g}"
+        ),
+        "rms_rel_pct": (
+            "sqrt(reduced chi2) when sigma is 1% of target: the "
+            "same information, in units anyone can act on"
+        ),
+        "bias_rel": (
+            "a consistent sign within a cell is a systematic error, " "not scatter"
+        ),
     }
     parts = []
     for m in metrics:
-        parts.append(format_cross_table(
-            table, m, title=METRIC_SPECS[m][0], note=notes.get(m),
-            ascii_only=ascii_only))
+        parts.append(
+            format_cross_table(
+                table,
+                m,
+                title=METRIC_SPECS[m][0],
+                note=notes.get(m),
+                ascii_only=ascii_only,
+            )
+        )
     return "\n\n".join(parts)
 
 
-def generate_validation_latex(table: CrossTable, path,
-                              metric: str = "redchi",
-                              fmt: Optional[str] = None,
-                              caption: str = "",
-                              label: str = "tab:validation") -> None:
+def generate_validation_latex(
+    table: CrossTable,
+    path,
+    metric: str = "redchi",
+    fmt: Optional[str] = None,
+    caption: str = "",
+    label: str = "tab:validation",
+) -> None:
     """Write the cross table as a standalone LaTeX ``tabular``.
 
     Pure text, like :func:`generate_latex_summary`, so it has no optional
@@ -2288,35 +2554,53 @@ def generate_validation_latex(table: CrossTable, path,
     nice, default_fmt = METRIC_SPECS[metric]
     fmt = default_fmt if fmt is None else fmt
     ncol = len(table.cols) + 2
-    lines = [r"\begin{table}[htbp]", r"  \centering",
-             rf"  \caption{{{_latex_escape(caption) if caption else _latex_escape(nice)}}}",
-             rf"  \label{{{label}}}",
-             r"  \begin{tabular}{l" + "r" * (ncol - 2) + "|r}", r"    \hline",
-             ("    " + _latex_escape(table.row_label) + " & "
-              + " & ".join(_latex_escape(c) for c in table.cols)
-              + r" & all \\"),
-             r"    \hline"]
+    lines = [
+        r"\begin{table}[htbp]",
+        r"  \centering",
+        rf"  \caption{{{_latex_escape(caption) if caption else _latex_escape(nice)}}}",
+        rf"  \label{{{label}}}",
+        r"  \begin{tabular}{l" + "r" * (ncol - 2) + "|r}",
+        r"    \hline",
+        (
+            "    "
+            + _latex_escape(table.row_label)
+            + " & "
+            + " & ".join(_latex_escape(c) for c in table.cols)
+            + r" & all \\"
+        ),
+        r"    \hline",
+    ]
     for rn in table.rows:
-        vals = [_fmt_metric(table.value(rn, cn, metric), fmt, empty="--")
-                for cn in table.cols]
+        vals = [
+            _fmt_metric(table.value(rn, cn, metric), fmt, empty="--")
+            for cn in table.cols
+        ]
         m = table.row_margin.get(rn)
-        vals.append(_fmt_metric(None if m is None else m.get(metric), fmt,
-                                empty="--"))
-        lines.append(f"    {_latex_escape(rn)} & "
-                     + " & ".join(vals) + r" \\")
+        vals.append(_fmt_metric(None if m is None else m.get(metric), fmt, empty="--"))
+        lines.append(f"    {_latex_escape(rn)} & " + " & ".join(vals) + r" \\")
     lines.append(r"    \hline")
-    vals = [_fmt_metric((table.col_margin.get(cn) or {}).get(metric), fmt,
-                        empty="--") for cn in table.cols]
+    vals = [
+        _fmt_metric((table.col_margin.get(cn) or {}).get(metric), fmt, empty="--")
+        for cn in table.cols
+    ]
     vals.append(_fmt_metric((table.total or {}).get(metric), fmt, empty="--"))
-    lines += ["    all & " + " & ".join(vals) + r" \\", r"    \hline",
-              r"  \end{tabular}", r"\end{table}", ""]
+    lines += [
+        "    all & " + " & ".join(vals) + r" \\",
+        r"    \hline",
+        r"  \end{tabular}",
+        r"\end{table}",
+        "",
+    ]
     Path(path).write_text("\n".join(lines))
 
 
-def generate_validation_heatmap(table: CrossTable, path,
-                                metric: str = "redchi",
-                                log_scale: Optional[bool] = None,
-                                cmap: str = "viridis") -> None:
+def generate_validation_heatmap(
+    table: CrossTable,
+    path,
+    metric: str = "redchi",
+    log_scale: Optional[bool] = None,
+    cmap: str = "viridis",
+) -> None:
     """Heatmap of one metric over the cross table.
 
     Empty cells are left blank rather than drawn as zero.  Same optional
@@ -2328,8 +2612,9 @@ def generate_validation_heatmap(table: CrossTable, path,
         matplotlib.use("Agg")
         import matplotlib.pyplot as plt
     except ImportError as e:  # pragma: no cover - optional extra
-        raise ImportError("generate_validation_heatmap needs `matplotlib`: "
-                          "pip install matplotlib") from e
+        raise ImportError(
+            "generate_validation_heatmap needs `matplotlib`: " "pip install matplotlib"
+        ) from e
 
     M = np.full((len(table.rows), len(table.cols)), np.nan)
     for i, rn in enumerate(table.rows):
@@ -2344,15 +2629,17 @@ def generate_validation_heatmap(table: CrossTable, path,
         # here, held-out reduced chi2 ran 633 to 23,557 -- max/min = 37, under a
         # 50x threshold, so it drew linearly and the seven informative cells
         # were one indistinguishable shade against the single outlier.
-        log_scale = bool(finite.size > 1 and np.all(finite > 0)
-                         and finite.max() / max(float(np.median(finite)),
-                                                1e-300) > 5.0)
+        log_scale = bool(
+            finite.size > 1
+            and np.all(finite > 0)
+            and finite.max() / max(float(np.median(finite)), 1e-300) > 5.0
+        )
     norm = matplotlib.colors.LogNorm() if log_scale else None
 
-    fig, ax = plt.subplots(figsize=(1.35 * len(table.cols) + 3.0,
-                                    0.75 * len(table.rows) + 2.4))
-    im = ax.imshow(np.ma.masked_invalid(M), cmap=cmap, norm=norm,
-                   aspect="auto")
+    fig, ax = plt.subplots(
+        figsize=(1.35 * len(table.cols) + 3.0, 0.75 * len(table.rows) + 2.4)
+    )
+    im = ax.imshow(np.ma.masked_invalid(M), cmap=cmap, norm=norm, aspect="auto")
     ax.set_xticks(range(len(table.cols)), [str(c) for c in table.cols])
     ax.set_yticks(range(len(table.rows)), [str(r) for r in table.rows])
     ax.set_xlabel(table.col_label)
@@ -2367,22 +2654,32 @@ def generate_validation_heatmap(table: CrossTable, path,
             # Label in the colour that stays readable against the cell.
             rgba = im.cmap(im.norm(M[i, j]))
             lum = 0.299 * rgba[0] + 0.587 * rgba[1] + 0.114 * rgba[2]
-            ax.text(j, i, _fmt_metric(M[i, j], fmt), ha="center", va="center",
-                    fontsize=8, color="white" if lum < 0.5 else "black")
+            ax.text(
+                j,
+                i,
+                _fmt_metric(M[i, j], fmt),
+                ha="center",
+                va="center",
+                fontsize=8,
+                color="white" if lum < 0.5 else "black",
+            )
     fig.colorbar(im, ax=ax, label=METRIC_SPECS[metric][0])
     fig.tight_layout()
     fig.savefig(str(path), bbox_inches="tight", dpi=150)
     plt.close(fig)
 
 
-def generate_latex_report(result: "RetrievalResult", path,
-                          medium_name: str = "",
-                          figures: Optional[Sequence[Tuple[str, str]]] = None,
-                          cross_tables: Optional[Sequence[Tuple[str, "CrossTable", str]]] = None,
-                          latex_mapping: Optional[Dict[str, str]] = None,
-                          stored: Optional[Dict[str, float]] = None,
-                          notes: Optional[Sequence[str]] = None,
-                          standalone: bool = True) -> None:
+def generate_latex_report(
+    result: "RetrievalResult",
+    path,
+    medium_name: str = "",
+    figures: Optional[Sequence[Tuple[str, str]]] = None,
+    cross_tables: Optional[Sequence[Tuple[str, "CrossTable", str]]] = None,
+    latex_mapping: Optional[Dict[str, str]] = None,
+    stored: Optional[Dict[str, float]] = None,
+    notes: Optional[Sequence[str]] = None,
+    standalone: bool = True,
+) -> None:
     r"""One compilable document: the fit, the posterior, and whether to trust it.
 
     The corner plot alone answers most of what a reader wants -- where the
@@ -2408,36 +2705,51 @@ def generate_latex_report(result: "RetrievalResult", path,
 
     L: List[str] = []
     if standalone:
-        L += [r"\documentclass[11pt,a4paper]{article}",
-              r"\usepackage[margin=2.2cm]{geometry}",
-              r"\usepackage[T1]{fontenc}",   # else < and > become inverted marks
-              r"\usepackage{graphicx,booktabs,amsmath}",
-              r"\graphicspath{{./}}",
-              rf"\title{{GASFIR retrieval{': ' + medium_name if medium_name else ''}}}",
-              r"\date{}", r"\begin{document}", r"\maketitle"]
+        L += [
+            r"\documentclass[11pt,a4paper]{article}",
+            r"\usepackage[margin=2.2cm]{geometry}",
+            r"\usepackage[T1]{fontenc}",  # else < and > become inverted marks
+            r"\usepackage{graphicx,booktabs,amsmath}",
+            r"\graphicspath{{./}}",
+            rf"\title{{GASFIR retrieval{': ' + medium_name if medium_name else ''}}}",
+            r"\date{}",
+            r"\begin{document}",
+            r"\maketitle",
+        ]
 
     # --- the fit ---------------------------------------------------------
     rms = np.sqrt(result.redchi) if result.redchi > 0 else float("nan")
-    L += [r"\section{Fit}", "",
-          rf"{result.ndata} points, {result.nvarys} free parameters, "
-          rf"phases \texttt{{{result.method.replace('_', '-')}}}. "
-          rf"$\chi^2 = {_latex_num(result.chisqr)}$, "
-          rf"$\chi^2_\nu = {_latex_num(result.redchi)}$",
-          rf"(RMS relative error {rms:.1f}\% when $\sigma$ is 1\% of target).",
-          ""]
+    L += [
+        r"\section{Fit}",
+        "",
+        rf"{result.ndata} points, {result.nvarys} free parameters, "
+        rf"phases \texttt{{{result.method.replace('_', '-')}}}. "
+        rf"$\chi^2 = {_latex_num(result.chisqr)}$, "
+        rf"$\chi^2_\nu = {_latex_num(result.redchi)}$",
+        rf"(RMS relative error {rms:.1f}\% when $\sigma$ is 1\% of target).",
+        "",
+    ]
     if result.timings:
         secs = ", ".join(f"{k} {v:.0f}\\,s" for k, v in result.timings.items())
         L += [rf"Wall time: {secs}.", ""]
 
-    L += [r"\begin{tabular}{lrrr" + ("r" if stored else "") + "}", r"\toprule",
-          (r"Parameter & Value & $\sigma$ & Tidy"
-           + (r" & Stored" if stored else "") + r" \\"), r"\midrule"]
+    L += [
+        r"\begin{tabular}{lrrr" + ("r" if stored else "") + "}",
+        r"\toprule",
+        (
+            r"Parameter & Value & $\sigma$ & Tidy"
+            + (r" & Stored" if stored else "")
+            + r" \\"
+        ),
+        r"\midrule",
+    ]
     for k in result.var_names:
         p_ = result.params[k]
         e = "--" if p_.stderr is None else f"{p_.stderr:.3g}"
         clean = result.snap.get(k, {}).get("clean", p_.value)
-        row = (f"{_latex_label(k, latex_mapping)} & {p_.value:.5g} & {e} "
-               f"& {clean:.5g}")
+        row = (
+            f"{_latex_label(k, latex_mapping)} & {p_.value:.5g} & {e} " f"& {clean:.5g}"
+        )
         if stored:
             sv = stored.get(k)
             row += f" & {'--' if sv is None else f'{sv:.5g}'}"
@@ -2449,38 +2761,55 @@ def generate_latex_report(result: "RetrievalResult", path,
         sd = np.sqrt(np.diag(result.covar))
         C = result.covar / np.outer(sd, sd)
         names = list(result.var_names)
-        L += [r"\subsection{Parameter correlations}", "",
-              r"\begin{tabular}{l" + "r" * len(names) + "}", r"\toprule",
-              " & " + " & ".join(_latex_label(n, latex_mapping)
-                                 for n in names) + r" \\", r"\midrule"]
+        L += [
+            r"\subsection{Parameter correlations}",
+            "",
+            r"\begin{tabular}{l" + "r" * len(names) + "}",
+            r"\toprule",
+            " & " + " & ".join(_latex_label(n, latex_mapping) for n in names) + r" \\",
+            r"\midrule",
+        ]
         for i, n in enumerate(names):
-            L.append(_latex_label(n, latex_mapping) + " & "
-                     + " & ".join(f"{C[i, j]:.3f}"
-                                  for j in range(len(names))) + r" \\")
+            L.append(
+                _latex_label(n, latex_mapping)
+                + " & "
+                + " & ".join(f"{C[i, j]:.3f}" for j in range(len(names)))
+                + r" \\"
+            )
         L += [r"\bottomrule", r"\end{tabular}", ""]
         iu = np.triu_indices(len(names), 1)
         if iu[0].size:
             w = int(np.argmax(np.abs(C[iu])))
             a, b = names[iu[0][w]], names[iu[1][w]]
             v = C[iu][w]
-            L += [rf"Strongest pair: {_latex_label(a, latex_mapping)}--"
-                  rf"{_latex_label(b, latex_mapping)} at ${v:+.3f}$."
-                  + (r"  A magnitude above 0.95 means the two are not "
-                     r"separately identifiable from this data: the quoted "
-                     r"uncertainties describe a valley, not a point."
-                     if abs(v) > 0.95 else ""), ""]
+            L += [
+                rf"Strongest pair: {_latex_label(a, latex_mapping)}--"
+                rf"{_latex_label(b, latex_mapping)} at ${v:+.3f}$."
+                + (
+                    r"  A magnitude above 0.95 means the two are not "
+                    r"separately identifiable from this data: the quoted "
+                    r"uncertainties describe a valley, not a point."
+                    if abs(v) > 0.95
+                    else ""
+                ),
+                "",
+            ]
 
     # --- posterior figures ------------------------------------------------
     if figures:
         L += [r"\section{Posterior}", ""]
         for caption, fname in figures:
             caption = _latex_escape(caption)
-            L += [r"\begin{figure}[htbp]", r"  \centering",
-                  rf"  \includegraphics[width=\linewidth]{{{fname}}}",
-                  rf"  \caption{{{caption}}}", r"\end{figure}", ""]
+            L += [
+                r"\begin{figure}[htbp]",
+                r"  \centering",
+                rf"  \includegraphics[width=\linewidth]{{{fname}}}",
+                rf"  \caption{{{caption}}}",
+                r"\end{figure}",
+                "",
+            ]
         if result.acceptance_fraction is not None:
-            L += [rf"Acceptance fraction "
-                  rf"{result.acceptance_fraction:.3f}.", ""]
+            L += [rf"Acceptance fraction " rf"{result.acceptance_fraction:.3f}.", ""]
 
     # --- held-out performance --------------------------------------------
     if cross_tables:
@@ -2489,21 +2818,24 @@ def generate_latex_report(result: "RetrievalResult", path,
             tmp = Path(path).with_suffix(f".{metric}.tmp")
             # Not escaped here: generate_validation_latex owns that, and
             # escaping twice turns the "\" of "\%" into "\textbackslash{}".
-            generate_validation_latex(table, tmp, metric=metric,
-                                      caption=caption,
-                                      label=f"tab:val-{metric}")
+            generate_validation_latex(
+                table, tmp, metric=metric, caption=caption, label=f"tab:val-{metric}"
+            )
             L += [tmp.read_text(), ""]
             tmp.unlink(missing_ok=True)
     for name, st in (result.val_stats or {}).items():
         if not isinstance(st, dict) or "redchi" not in st:
             continue
-        L += [rf"\texttt{{{_latex_escape(str(name))}}}: $N = {st.get('N')}$, "
-              rf"$\chi^2_\nu = {st['redchi']:.4g}$, RMS relative error "
-              rf"{np.sqrt(st['redchi']):.1f}\%.", ""]
+        L += [
+            rf"\texttt{{{_latex_escape(str(name))}}}: $N = {st.get('N')}$, "
+            rf"$\chi^2_\nu = {st['redchi']:.4g}$, RMS relative error "
+            rf"{np.sqrt(st['redchi']):.1f}\%.",
+            "",
+        ]
 
     if notes:
         L += [r"\section{Caveats}", r"\begin{itemize}"]
-        L += [rf"  \item {n}" for n in notes]   # notes are author-written LaTeX
+        L += [rf"  \item {n}" for n in notes]  # notes are author-written LaTeX
         L += [r"\end{itemize}", ""]
 
     if standalone:
@@ -2511,9 +2843,12 @@ def generate_latex_report(result: "RetrievalResult", path,
     Path(path).write_text("\n".join(L))
 
 
-def generate_corner_plot(result: "RetrievalResult", path,
-                         latex_mapping: Optional[Dict[str, str]] = None,
-                         truths: Optional[Dict[str, float]] = None) -> None:
+def generate_corner_plot(
+    result: "RetrievalResult",
+    path,
+    latex_mapping: Optional[Dict[str, str]] = None,
+    truths: Optional[Dict[str, float]] = None,
+) -> None:
     """Corner plot of the posterior.
 
     Needs ``corner`` and ``matplotlib``, which are *not* dependencies here --
@@ -2539,15 +2874,23 @@ def generate_corner_plot(result: "RetrievalResult", path,
 
     labels = [_latex_label(k, latex_mapping) for k in result.var_names]
     tr = None if truths is None else [truths.get(k) for k in result.var_names]
-    fig = corner.corner(np.asarray(result.flat_samples), labels=labels,
-                        truths=tr, quantiles=[0.16, 0.5, 0.84],
-                        show_titles=True)
+    fig = corner.corner(
+        np.asarray(result.flat_samples),
+        labels=labels,
+        truths=tr,
+        quantiles=[0.16, 0.5, 0.84],
+        show_titles=True,
+    )
     fig.savefig(str(path), bbox_inches="tight")
     plt.close(fig)
 
 
-def generate_trace_plot(chain: np.ndarray, var_names: Sequence[str], path,
-                        latex_mapping: Optional[Dict[str, str]] = None) -> None:
+def generate_trace_plot(
+    chain: np.ndarray,
+    var_names: Sequence[str],
+    path,
+    latex_mapping: Optional[Dict[str, str]] = None,
+) -> None:
     """Walker trajectories per parameter, for judging mixing by eye.
 
     Takes the *unflattened* ``(n_steps, n_walkers, n_dim)`` chain -- a trace
@@ -2571,7 +2914,8 @@ def generate_trace_plot(chain: np.ndarray, var_names: Sequence[str], path,
         raise ValueError(
             f"trace plot needs the unflattened (n_steps, n_walkers, n_dim) "
             f"chain; got shape {chain.shape}. Flattened samples have no "
-            f"per-walker trajectory to draw.")
+            f"per-walker trajectory to draw."
+        )
     n_dim = chain.shape[2]
     fig, axes = plt.subplots(n_dim, 1, figsize=(9, 2.0 * n_dim), sharex=True)
     axes = np.atleast_1d(axes)  # type: ignore[call-overload]
