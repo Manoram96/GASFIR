@@ -25,16 +25,30 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Gradient-based fitting and sampling.  Not wired in yet -- these replace
-# lmfit / cma / emcee once the kernel is locked down.
+# Everything the retrieval pipeline imports lazily.  Each of these is imported
+# inside the function that needs it, so the package works without them and the
+# error names the missing package -- but a fit that runs to completion touches
+# all of them.  (This extra used to list optimistix / blackjax / arviz for a
+# gradient-based inference layer that was never built: fitting turned out to be
+# faster derivative-free, with finite differences for the least-squares polish.)
 inference = [
-    "optimistix>=0.0.9",
-    "blackjax>=1.2",
-    "arviz>=0.18",
+    "cma>=3.3",         # global search
+    "h5py>=3.11",       # MCMC chain checkpoints and TDSE datasets
+    "psutil>=5.9",      # memory budgeting outside cgroups
+    "pandas>=2.0",      # dataset tables
+]
+# Report figures: corner plot, walker traces, validation heatmaps.
+plots = [
+    "matplotlib>=3.8",
+    "corner>=2.2",
 ]
 # scipy is a TEST dependency only: it is the reference for the quadrature
 # equivalence checks, and is never imported by the package itself.
+#
+# dev pulls in inference and plots so that CI actually executes the lazy-import
+# branches rather than skipping them -- a test that skips is not a test.
 dev = [
+    "gasfir-jax[inference,plots]",
     "pytest>=7.0.0",
     "pytest-cov>=5.0",
     "scipy>=1.15",
@@ -110,6 +124,5 @@ addopts = "-ra -q"
 testpaths = ["tests"]
 pythonpath = ["src", "tests"]
 markers = [
-    "golden: compares against frozen legacy-GASFIR reference data",
     "slow: takes more than a few seconds",
 ]

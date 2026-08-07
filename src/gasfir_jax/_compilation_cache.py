@@ -107,7 +107,11 @@ def _candidates():
 
     tag = f"gasfir_jax-{os.getuid()}"
 
-    shm = Path("/dev/shm")
+    # nosec B108 -- this is a probe for the tmpfs mount, not a temp file placed
+    # in a world-writable directory: nothing is created here, and the directory
+    # actually used is tagged with the caller's uid (`tag` above), which is the
+    # mitigation B108 exists to ask for.
+    shm = Path("/dev/shm")  # nosec B108
     if shm.is_dir():  # Linux tmpfs -- RAM, node-local
         yield "ram (/dev/shm)", shm / tag
 

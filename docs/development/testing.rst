@@ -3,30 +3,44 @@ Testing
 
 .. code-block:: bash
 
-   pytest tests/ -q                       # 262 tests, ~2 min
-   pytest tests/ -m "not slow"            # what CI runs
-   pytest tests/ --cov=gasfir_jax --cov-report=term-missing
+   pytest tests/ -q                       # 363 tests, ~35 s
+   pytest tests/ -m "not slow"            # what CI gates on
+   pytest tests/ --cov --cov-report=term-missing
+
+Two tests skip by design on macOS: one needs ``/dev/shm``, and one asserts the
+error message you get *without* matplotlib.
 
 Where coverage stands
 ---------------------
 
-74% branch, 76% line.  Per module:
+74 % branch, 76 % line.  Per module, branch coverage:
 
 =========================  ========
 module                     coverage
 =========================  ========
-``datasets``               98 %
-``grids``                  96 %
-``kernel``                 93 %
-``quadrature``             91 %
-``_compilation_cache``     81 %
-``resources``              79 %
-``retrieval``              74 %
-``observables``            74 %
-``pulses``                 67 %
-``keldysh``                58 %
-``quasistatic``            54 %
+``units``                  100 %
+``__init__``               100 %
+``datasets``                97 %
+``grids``                   95 %
+``kernel``                  92 %
+``quadrature``              86 %
+``_compilation_cache``      78 %
+``resources``               77 %
+``retrieval``               72 %
+``observables``             71 %
+``pulses``                  63 %
+``keldysh``                 56 %
+``quasistatic``             50 %
 =========================  ========
+
+The three at the bottom are not neglect.  ``keldysh`` and ``quasistatic`` are
+mostly asymptotic formulae that are exercised through a handful of limits rather
+than line by line, and much of ``pulses`` is envelope shapes that no current
+dataset uses.  ``retrieval`` at 72 % is the number to watch, since it is the
+module that actually changes.
+
+CI enforces a floor of 70 %, deliberately below the current figure: it is a
+ratchet against regression, not a target.
 
 For context, legacy's own suite is at 26%, with ``retrieval.py`` (847
 statements), ``kernels_circ.py`` and ``josn_handler.py`` entirely untested.  The

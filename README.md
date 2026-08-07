@@ -110,7 +110,7 @@ than legacy's closed forms and has none of their poles.
 black --check src tests benchmarks && isort --check-only src tests benchmarks
 flake8 src tests benchmarks
 mypy
-pytest tests/ -q                       # 262 tests, 74% branch coverage
+pytest tests/ -q                       # 363 tests, ~35 s, 74% branch coverage
 sphinx-build -b html -W docs docs/_build/html
 ```
 

@@ -27,6 +27,26 @@ The four checks
 To fix formatting: ``black src tests benchmarks && isort src tests benchmarks``.
 A failure there is a *formatting* problem, not a broken-code problem.
 
+What CI runs
+------------
+
+``.gitlab-ci.yml`` in four stages: **lint** (the four checks above, on its own so
+a formatting slip fails in seconds rather than after JAX installs), **test**
+(``pytest -m "not slow"`` with a 70 % branch-coverage floor, a 3.11/3.12 matrix
+and the slow tests on the default branch, plus ``bandit``), **build** (wheel,
+``twine check``, and the docs under ``-W``), and **publish** (tag-gated, manual
+for PyPI).
+
+Two things worth knowing before you edit it:
+
+* The docs are built with ``-W`` here *and* with ``fail_on_warning: true`` in
+  ``.readthedocs.yaml``.  Keep the two in step, or a build that passes CI will
+  still fail on Read the Docs.
+* ``[dev]`` pulls in ``[inference]`` and ``[plots]`` so that the lazy-import
+  branches -- ``cma``, ``h5py``, ``matplotlib``, ``corner`` -- actually execute
+  in CI.  A test that skips is not a test, and the job asserts the imports
+  succeed before running anything.
+
 House style
 -----------
 
