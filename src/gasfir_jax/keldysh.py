@@ -216,7 +216,7 @@ def gasfir_saddle_s(gamma, beta, n_newton: int = 40):
     r"""Solve :math:`\sinh^2 s + \beta\sinh 2s = \gamma^2` for real ``s``.
 
     The GASFIR generalisation of Keldysh's :math:`\sinh s = \gamma`.  Derived in
-    ``derivations/keldysh_comparison.py``.
+    ``derivations/keldysh_derivation.py``.
     """
     gamma = jnp.asarray(gamma, dtype=jnp.float64)
     beta = jnp.asarray(beta, dtype=jnp.float64)
@@ -242,7 +242,7 @@ def gasfir_f_closed(gamma, beta):
         \qquad \sinh^2 s + \beta\sinh 2s = \gamma^2
 
     Reduces to :func:`keldysh_f` identically at ``beta = 0`` (proved
-    symbolically in ``derivations/keldysh_comparison.py``).
+    symbolically in ``derivations/keldysh_derivation.py``).
 
     Expanding about ``beta = 0`` with the envelope theorem,
 

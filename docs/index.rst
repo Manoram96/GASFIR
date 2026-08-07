@@ -58,6 +58,13 @@ a side.
 
 .. toctree::
    :maxdepth: 2
+   :caption: Theory
+
+   theory/keldysh
+   theory/coulomb
+
+.. toctree::
+   :maxdepth: 2
    :caption: Reference
 
    api/index

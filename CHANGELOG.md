@@ -91,7 +91,12 @@ package has not had a tagged release yet, so everything here is pre-`0.1.0`.
   own numba code, agreeing in χ² to 3–4 significant figures across a 4× grid
   difference. Frozen data can only say "the same as before", never "correct".
   Regenerable with `tests/golden/generate.py`, which is kept.
-- The Coulomb-tail experiment, which did not work. `a4` stands as a real parameter.
+- **The explicit Coulomb tail.** Not because it failed to derive — the closed
+  form works, costs one sqrt and one log per grid point, and is checked
+  symbolically — but because `a4` was measured to already account for all but
+  ~4% of it. `a4` stands as a real parameter, not a placeholder. Parked on
+  `archive/coulomb`; the reasoning and the retracted argon numbers are written
+  up under Theory → The Coulomb tail (`docs/theory/coulomb.rst`).
 - The sparse T-grid and `T_fraction` knobs: measured, no speedup.
 
 ### Known limitations
