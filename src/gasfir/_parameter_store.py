@@ -111,7 +111,7 @@ _DEFAULT_PARAMETERS = {
         "a0_per_au3": 0.0194,
         "lattice_constant_au": 1.0,
     },
-    # alpha-quartz, retrieved (gasfir 1.1.0, joint rounding) from SALMON TBmBJ TDDFT
+    # alpha-quartz, retrieved (gasfir 1.1.1, joint rounding) from SALMON TBmBJ TDDFT
     # excitation n_e per 18-atom cell (V = 1525.2 bohr^3, so a0 = 60 per cell);
     # Acos8 1-cycle pulses, 0.7-1.7 V/A, 420-1400 nm.  red-chi2 0.47 (5 % errors).
     "SiO2_TBmBJ": {
