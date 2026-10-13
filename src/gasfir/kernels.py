@@ -319,10 +319,12 @@ def Kernel_jit_helper(
                 tj = N + nmin + j * n
                 tp = tj + Ti
                 tm = tj - Ti
-                EFp = EF[tp]
-                EFm = EF[tm]
                 # if abs(EFp * EFm) < 1e-7*EF_max: continue
                 if tp >= 0 and tp < EF.size and tm >= 0 and tm < EF.size:
+                    # read only inside the bounds check (Numba does not check
+                    # bounds: EF[tp] with tp >= EF.size read past the array)
+                    EFp = EF[tp]
+                    EFm = EF[tm]
                     VPt = VP[tj]
                     term1 = (VP[tp] - VP[tm]) ** 2 / 4
                     # --- THE HYBRID SUM SWAPS ---

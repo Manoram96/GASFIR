@@ -97,21 +97,14 @@ test:
       fi
     - flake8 src/ tests/
     - mypy src/
+    # coverage is measured in the separate `coverage` job (numba-aware)
     - pytest tests/ -m "not slow"
-        --cov=src/gasfir
-        --cov-report=xml
-        --cov-report=term-missing
         --junitxml=report.xml
         --lf --tb=short
-    - coverage report
-  coverage: '/TOTAL.*\s+(\d+%)$/'
   artifacts:
     when: always
     reports:
       junit: report.xml
-      coverage_report:
-        coverage_format: cobertura
-        path: coverage.xml
     paths:
       - report.xml
     expire_in: 1 week
@@ -146,6 +139,51 @@ test-matrix:
       junit: report.xml
     expire_in: 1 week
   rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes: *src-changes
+
+# ---------------------------------------------------------------------------
+# Coverage — numba-aware.  coverage.py cannot trace @njit code, so the kernels
+# counted as untested.  NUMBA_JIT_COVERAGE=1 makes numba report the lines it
+# compiles; an empty NUMBA_CACHE_DIR forces compilation (functions loaded from
+# the cache would not be reported).  Lines are counted when compiled, not when
+# executed.  This job feeds the coverage badge.
+# ---------------------------------------------------------------------------
+coverage:
+  stage: test
+  needs: [test]
+  image: python:${PYTHON_VERSION}-slim
+  cache:
+    - key:
+        files:
+          - pyproject.toml
+      paths:
+        - .pip-cache/
+      policy: pull
+  variables:
+    NUMBA_JIT_COVERAGE: "1"
+    NUMBA_CACHE_DIR: "$CI_PROJECT_DIR/.numba-cache-coverage"
+  before_script:
+    - pip install --upgrade pip
+    - pip install -e ".[dev]"
+    - rm -rf "$NUMBA_CACHE_DIR" && mkdir -p "$NUMBA_CACHE_DIR"
+  script:
+    - pytest tests/ -m "not slow" -q
+        --cov=src/gasfir
+        --cov-report=xml
+        --cov-report=term-missing
+    - coverage report
+  coverage: '/TOTAL.*\s+(\d+%)$/'
+  artifacts:
+    when: always
+    reports:
+      coverage_report:
+        coverage_format: cobertura
+        path: coverage.xml
+    expire_in: 1 week
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes: *src-changes
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
       changes: *src-changes
 

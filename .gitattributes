@@ -1,0 +1,12 @@
+# Repository language statistics (GitLab / GitHub linguist).
+# Count the package source, not data, plot exports, notebooks or scratch work:
+# the plotly HTML exports in Data/withFit alone (~25 MB) made the project
+# show up as ~93 % HTML.
+Data/**             linguist-vendored
+Data_to_archive/**  linguist-vendored
+*.html              linguist-generated
+*.ipynb             linguist-documentation
+scratch/**          linguist-documentation
+jupyter_logs/**     linguist-documentation
+*_TBmBJ/**          linguist-documentation
+SiO2_Ulmic/**       linguist-documentation

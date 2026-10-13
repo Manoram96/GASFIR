@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-10-13
+
+### Fixed
+- Kernel: in the GASFIR kernel loop `EF[tp]`, `EF[tm]` were read before the
+  bounds check; Numba does not check bounds, so near the grid ends this read
+  past the array (undefined behaviour; values unused, results unchanged).
+  Found by running the tests with `NUMBA_DISABLE_JIT=1`.
+
+### Changed
+- CI: coverage moved from `test` to a new `coverage` job that runs with
+  `NUMBA_JIT_COVERAGE=1` and an empty Numba cache, so `@njit` kernels are no
+  longer counted as untested (lines counted when compiled).  Local run: 34 %
+  → 42 %, 97 tests pass in ~5 min.
+- `.gitattributes`: data, plot exports (`*.html`), notebooks and scratch /
+  retrieval-run folders excluded from the repository language statistics
+  (the Data/withFit plotly HTML files made the project show as ~93 % HTML).
+
 ## [1.1.0] - 2026-10-13
 
 ### Fixed
