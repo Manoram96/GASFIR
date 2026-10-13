@@ -7,6 +7,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-10-13
+
+### Fixed
+- Retrieval: after MCMC each parameter was rounded on its own within its
+  marginal 1-σ interval (`get_cleanest_value` on the median).  For
+  correlated parameters this leaves the joint optimum (SiO2_TBmBJ: χ² 12.2 at
+  the least-squares optimum, 278 after rounding).  New
+  `snap_parameters_jointly`: starts from the best point (maximum-posterior
+  sample or least-squares input), rounds one parameter at a time within its
+  *conditional* σ (given those already rounded), re-optimises the rest with
+  least squares, and checks the total χ² increase (budget
+  `emcee_snap_dchi2`, default 1; falls back to unrounded values).
+- emcee chain too short and repeatedly discarded: after each `emcee_nsteps`
+  the drift check compared the posterior with the reference values (for cold
+  starts the generic defaults, so it always "drifted"), then reset the HDF5
+  chain and restarted from a 1e-4 ball at the rounded medians.  Now one chain
+  is extended in `emcee_nsteps` segments until it is `emcee_n_tau` (50)
+  autocorrelation times long and τ changed < 5 % over a segment (at most
+  `emcee_max_autocorr_loops` segments).  The chain is never reset; an existing
+  HDF5 chain is continued, so an unconverged run can simply be rerun.
+  `emcee_extend_chain=False` restores the old loop (restarts now from the
+  best point).
+- Rounding after MCMC prefers parameter-store values only (not cold-start
+  defaults or a user's starting point, which would be kept unrounded).
+
+### Changed
+- Default MCMC behaviour of the retrieval (results differ from 1.0.2): one
+  chain extended to convergence instead of drift restarts, and joint instead
+  of per-parameter rounding.  Set `emcee_extend_chain=False` and
+  `emcee_snap="independent"` to reproduce 1.0.2.
+
+### Added
+- Parameter set `SiO2_TBmBJ` (alpha-quartz, retrieved from SALMON TBmBJ
+  TDDFT excitation data with the 1.1.0 retrieval; a0 = 60 per 18-atom cell of
+  1525.2 bohr^3, stored per bohr^3 with lattice constant 1 like
+  `SiO2_Ulmic`).
+- `RetrievalConfig.emcee_snap` / `run_mcmc(snap=...)` /
+  `post_process_mcmc(snap=...)`: `"joint"` (default), `"independent"`
+  (previous behaviour) or `"none"`.  `post_process_mcmc` uses the Gaussian
+  (chain-covariance) variant, as no model is evaluated there.
+- `RetrievalConfig.emcee_extend_chain`, `emcee_n_tau`; `run_mcmc(extend_chain=,
+  n_tau=)`.
+- tests/test_retrieval_snap.py (joint rounding; chain extended to 50 τ and
+  resumed from HDF5).
+
 ## [1.0.2] - 2026-06-10
 
 ### Fixed

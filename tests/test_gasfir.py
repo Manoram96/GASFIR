@@ -268,13 +268,30 @@ class TestPulseCreation:
 class TestParameterStore:
     """Test class for parameter store functionality."""
 
+    def test_sio2_tbmbj_crystal_set(self):
+        """SiO2_TBmBJ: crystal set, a0 per bohr^3 (lattice constant 1)."""
+        p = get_parameters("SiO2_TBmBJ")
+        for key in ("E_g", "a1", "a2", "a3", "m_eff", "a0_per_au3"):
+            assert key in p
+        assert p["lattice_constant_au"] == 1.0
+        # 60 excited electrons per 18-atom TDDFT cell of 1525.2 bohr^3
+        assert p["a0_per_au3"] * 1525.2 == pytest.approx(60.0, rel=1e-3)
+
     def test_get_parameters_list(self):
         """Test parameter retrieval when no medium is specified."""
         params_list = get_parameters()
         assert isinstance(params_list, list)
         assert len(params_list) > 0
         # Check that some expected media are present
-        expected_media = ["H_SFA", "H_diabatic", "H_QS", "N2_Hacc5_QS", "He_Hacc5_QS"]
+        expected_media = [
+            "H_SFA",
+            "H_diabatic",
+            "H_QS",
+            "N2_Hacc5_QS",
+            "He_Hacc5_QS",
+            "SiO2_Ulmic",
+            "SiO2_TBmBJ",
+        ]
         for medium in expected_media:
             assert medium in params_list
 

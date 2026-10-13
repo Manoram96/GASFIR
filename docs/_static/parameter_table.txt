@@ -23,8 +23,9 @@ Pass any of these strings to ``get_parameters('...')``::
     N2_Hacc5_QS
     Ne_Hacc4_QS
     Rb_QS
+    SiO2_TBmBJ
     SiO2_Ulmic
     Si_TBmBJ
     TestGas
 
-Total: 23 parameter sets.
+Total: 24 parameter sets.

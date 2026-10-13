@@ -278,11 +278,23 @@ class RetrievalConfig:
         emcee_burn_fraction: Fraction of chain discarded as burn-in if
             autocorrelation time estimation fails.
         emcee_thin: Thinning factor applied when drawing flat samples.
-        emcee_max_autocorr_loops: Maximum auto-correction loops (re-centre
-            bounds and restart MCMC if parameters drift).
+        emcee_max_autocorr_loops: Maximum number of ``emcee_nsteps`` segments
+            (see ``emcee_extend_chain``), or of drift restarts when that is
+            ``False``.
         emcee_pool: Optional ``multiprocessing.Pool``-compatible object
             passed to :class:`emcee.EnsembleSampler`.  ``None`` (default)
             uses Numba thread-level parallelism instead.
+        emcee_snap: How the reported values are rounded after MCMC:
+            ``"joint"`` (default; correlated parameters rounded together from
+            the best point, see :func:`snap_parameters_jointly`),
+            ``"independent"`` (each marginal median on its own, the behaviour
+            up to 1.0.2) or ``"none"`` (best point, unrounded).
+        emcee_snap_dchi2: Total χ² increase allowed for ``"joint"`` rounding.
+        emcee_extend_chain: Extend one chain in ``emcee_nsteps`` segments
+            until it is ``emcee_n_tau`` autocorrelation times long (at most
+            ``emcee_max_autocorr_loops`` segments; an existing HDF5 chain is
+            continued).  ``False``: the drift-restart loop of 1.0.2.
+        emcee_n_tau: Required chain length in autocorrelation times.
         trial_run: If ``True``, run DE and MCMC with minimal iterations for
             a quick sanity check.
     """
@@ -316,6 +328,10 @@ class RetrievalConfig:
     emcee_thin: int = 10
     emcee_max_autocorr_loops: int = 5
     emcee_pool: Optional[object] = field(default=None, repr=False)
+    emcee_snap: str = "joint"
+    emcee_snap_dchi2: float = 1.0
+    emcee_extend_chain: bool = True
+    emcee_n_tau: float = 50.0
     trial_run: bool = False
     # --- reporting ---
     latex_mapping: Optional[Dict[str, str]] = field(default=None, repr=False)
@@ -575,6 +591,187 @@ def get_cleanest_value(
             if low <= candidate <= high:
                 return candidate
     return mcmc_median
+
+
+def snap_parameters_jointly(
+    var_names: List[str],
+    flat_samples: npt.NDArray[np.float64],
+    best: Dict[str, float],
+    residual_fn: Optional[Callable] = None,
+    params: Optional[lmfit.Parameters] = None,
+    stored: Optional[Dict[str, float]] = None,
+    dchi2_budget: float = 1.0,
+    order: Optional[List[str]] = None,
+    max_retries: int = 3,
+) -> Tuple[Dict[str, float], Dict[str, object]]:
+    """Round correlated parameters to clean values without leaving the best fit.
+
+    :func:`get_cleanest_value` applied to each parameter on its own uses the
+    *marginal* 1-σ interval.  For strongly correlated parameters the joint
+    posterior is a narrow ridge, so independently rounded values land far off
+    it (χ² can rise by orders of magnitude).  Here parameters are rounded one
+    at a time, each within its *conditional* uncertainty given the parameters
+    already rounded, and the remaining free parameters follow the ridge:
+
+    1. Start at the best point ``best`` (maximum posterior / least-squares
+       optimum), not at the marginal medians.
+    2. Order: least constrained first (largest σ/|value|), unless ``order``.
+    3. For the next parameter, its conditional σ given the already rounded
+       ones is the Schur complement of the posterior covariance (from
+       ``flat_samples``).  It is rounded with :func:`get_cleanest_value`
+       inside ``value ± k·σ_cond`` with ``k = sqrt(dchi2_budget / n)``, so all
+       *n* roundings together cost about ``dchi2_budget`` in χ².
+    4. The free parameters are then moved to the new conditional optimum:
+       re-optimised with least squares if ``residual_fn`` and ``params`` are
+       given ("profile" mode), otherwise shifted by the Gaussian conditional
+       mean from the sample covariance ("gaussian" mode, used when only a
+       chain is available).
+    5. Check: the χ² increase of the rounded point (exact in profile mode,
+       quadratic estimate in gaussian mode).  If it exceeds
+       ``2·dchi2_budget`` (non-Gaussian ridge), retry with ``k`` halved, up to
+       ``max_retries`` times; failing that, return ``best`` unrounded.
+
+    Args:
+        var_names: Names of the varied parameters (columns of ``flat_samples``).
+        flat_samples: Posterior samples, shape ``(n_samples, n_vars)``.
+        best: Best-fit values ``{name: value}`` to start from.
+        residual_fn: Residual callable ``f(params) -> array`` (residuals
+            already divided by the data uncertainty, χ² = Σ r²).
+        params: :class:`lmfit.Parameters` template (bounds, fixed constants);
+            required together with ``residual_fn``.
+        stored: Reference values; passed as ``initial_val`` to
+            :func:`get_cleanest_value` (kept if inside the interval).
+        dchi2_budget: Total allowed χ² increase from rounding (default 1, i.e.
+            the rounded point stays inside the 1-σ joint region).
+        order: Explicit rounding order (names); default least constrained first.
+        max_retries: Halvings of ``k`` before giving up on rounding.
+
+    Returns:
+        ``(values, report)``: rounded values for every name in ``var_names``,
+        and a report dict with keys ``mode``, ``k``, ``dchi2``, ``chi2_best``,
+        ``chi2_snapped``, ``rows`` (name, best, value before rounding,
+        conditional σ, rounded value) and ``accepted``.
+    """
+    stored = stored or {}
+    names = list(var_names)
+    n = len(names)
+    idx = {nm: i for i, nm in enumerate(names)}
+    x_best = np.array([float(best[nm]) for nm in names])
+    cov = np.atleast_2d(np.cov(flat_samples, rowvar=False))
+    sig = np.sqrt(np.clip(np.diag(cov), 0.0, None))
+    profile = residual_fn is not None and params is not None
+    mode = "profile" if profile else "gaussian"
+    if order is None:
+        rel = sig / np.maximum(np.abs(x_best), 1e-300)
+        order = [names[i] for i in np.argsort(-rel)]
+
+    def _chi2(x: npt.NDArray) -> float:
+        p = params.copy()
+        for nm, v in zip(names, x):
+            p[nm].value = v
+        return float(np.sum(np.asarray(residual_fn(p)) ** 2))
+
+    def _cond(fixed: List[int], free: List[int], x_fixed: npt.NDArray):
+        """Gaussian conditional mean (of all free) and covariance block."""
+        if not fixed:
+            return x_best[free].copy(), cov[np.ix_(free, free)]
+        S_ff = cov[np.ix_(free, free)]
+        S_fF = cov[np.ix_(free, fixed)]
+        S_FF_inv = np.linalg.pinv(cov[np.ix_(fixed, fixed)])
+        mean = x_best[free] + S_fF @ S_FF_inv @ (x_fixed - x_best[fixed])
+        return mean, S_ff - S_fF @ S_FF_inv @ S_fF.T
+
+    def _reoptimise(x: npt.NDArray, fixed: List[int]) -> npt.NDArray:
+        p = params.copy()
+        for nm, v in zip(names, x):
+            p[nm].value = v
+            p[nm].vary = idx[nm] not in fixed
+        if not any(p[nm].vary for nm in names):
+            return x
+        r = lmfit.Minimizer(residual_fn, p, nan_policy="omit").minimize(
+            method="least_squares"
+        )
+        return np.array([r.params[nm].value for nm in names])
+
+    chi2_best = _chi2(x_best) if profile else 0.0
+    k = float(np.sqrt(max(dchi2_budget, 0.0) / max(n, 1)))
+    for attempt in range(max_retries + 1):
+        x = x_best.copy()
+        fixed: List[int] = []
+        rows = []
+        for nm in order:
+            i = idx[nm]
+            free = [j for j in range(n) if j not in fixed]
+            mean, S = _cond(fixed, free, x[fixed])
+            s_c = float(np.sqrt(max(S[free.index(i), free.index(i)], 0.0)))
+            if not profile:
+                x[free] = mean
+            centre = float(x[i])
+            lo, hi = (
+                (params[nm].min, params[nm].max)
+                if params is not None
+                else (-np.inf, np.inf)
+            )
+            clean = get_cleanest_value(centre, k * s_c, stored.get(nm))
+            x[i] = float(np.clip(clean, lo, hi))
+            fixed.append(i)
+            if profile:
+                x = _reoptimise(x, fixed)
+            rows.append((nm, float(x_best[i]), centre, s_c, float(x[i])))
+        if profile:
+            chi2_snap = _chi2(x)
+            dchi2 = chi2_snap - chi2_best
+        else:
+            d = x - x_best
+            dchi2 = float(d @ np.linalg.pinv(cov) @ d)
+            chi2_snap = float("nan")
+        accepted = dchi2 <= 2.0 * dchi2_budget
+        if accepted:
+            break
+        _log.info(
+            "Joint snapping: Δχ² = %.3g > %.3g, halving k", dchi2, 2 * dchi2_budget
+        )
+        k /= 2.0
+    if not accepted:
+        x = x_best.copy()
+        chi2_snap = chi2_best if profile else float("nan")
+        dchi2 = 0.0
+    report = dict(
+        mode=mode,
+        k=k,
+        dchi2=dchi2,
+        chi2_best=chi2_best,
+        chi2_snapped=chi2_snap,
+        rows=rows,
+        accepted=accepted,
+    )
+    return {nm: float(x[idx[nm]]) for nm in names}, report
+
+
+def _print_snap_report(report: Dict[str, object]) -> None:
+    """Print the table produced by :func:`snap_parameters_jointly`."""
+    print(
+        f"\n  Joint snapping ({report['mode']} mode, k = {report['k']:.3g} σ_cond):",
+        flush=True,
+    )
+    print(
+        f"    {'param':8s} {'best':>12s} {'before':>12s} {'σ_cond':>10s} {'snapped':>12s}"
+    )
+    for nm, b, c, s, v in report["rows"]:
+        print(f"    {nm:8s} {b:12.6g} {c:12.6g} {s:10.3g} {v:12.6g}", flush=True)
+    if report["mode"] == "profile":
+        print(
+            f"    χ²: best {report['chi2_best']:.4g} → snapped {report['chi2_snapped']:.4g}"
+            f"  (Δχ² = {report['dchi2']:.3g})",
+            flush=True,
+        )
+    else:
+        print(f"    Δχ² (Gaussian estimate) = {report['dchi2']:.3g}", flush=True)
+    if not report["accepted"]:
+        print(
+            "    Rounding raised χ² too much; best-fit values kept unrounded.",
+            flush=True,
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -938,6 +1135,122 @@ def run_local_polish(
 # ---------------------------------------------------------------------------
 
 
+def _sample_to_convergence(
+    log_prob: "_LogProbability",
+    params: lmfit.Parameters,
+    var_names: List[str],
+    n_walkers: int,
+    steps: int,
+    max_segments: int,
+    n_tau: float,
+    backend_path: Optional[Union[str, Path]],
+    pool: Optional[object],
+    burn_fraction: float,
+    thin: int,
+) -> Tuple[object, npt.NDArray, npt.NDArray]:
+    """Sample one emcee chain in segments of ``steps`` until it has converged.
+
+    Converged: chain length ≥ ``n_tau`` · max τ and the τ estimate changed by
+    < 5 % over the last segment.  An existing HDF5 chain of the same shape is
+    continued (also when it already has more than ``steps`` steps).
+
+    Returns:
+        ``(sampler, flat_samples, lnprob)`` with burn-in 2·max τ discarded and
+        thinning τ_min/2.
+    """
+    ndim = len(var_names)
+    backend: Optional[emcee.backends.HDFBackend] = None
+    resume = False
+    if backend_path is not None:
+        bp = Path(backend_path)
+        bp.parent.mkdir(parents=True, exist_ok=True)
+        backend = emcee.backends.HDFBackend(str(bp))
+        resume = (
+            bp.exists() and backend.iteration > 0 and backend.shape == (n_walkers, ndim)
+        )
+    if resume:
+        _log.info("Continuing existing chain at step %d", backend.iteration)
+        print(f"  [emcee] continuing existing chain at step {backend.iteration}")
+        state = backend.get_last_sample()
+    else:
+        if backend is not None:
+            backend.reset(n_walkers, ndim)
+        x0 = np.array([params[n].value for n in var_names])
+        state = x0 + 1e-4 * np.random.default_rng(42).standard_normal((n_walkers, ndim))
+    sampler = emcee.EnsembleSampler(
+        n_walkers, ndim, log_prob, backend=backend, pool=pool
+    )
+
+    def _tau() -> Optional[npt.NDArray]:
+        try:
+            return np.asarray(sampler.get_autocorr_time(tol=0), dtype=float)
+        except Exception:
+            return None
+
+    prev_tau = _tau() if resume else None
+    converged = False
+    for seg in range(max_segments + (1 if resume else 0)):
+        n_done = sampler.iteration
+        if resume and seg == 0:  # judge the loaded chain before extending it
+            tau = prev_tau
+        else:
+            with tqdm(total=steps, desc=f"emcee segment {seg + 1}", unit="step") as pb:
+                for _ in sampler.sample(state, iterations=steps):
+                    pb.update(1)
+            state = sampler.get_last_sample()
+            n_done = sampler.iteration
+            tau = _tau()
+        if tau is None or not np.all(np.isfinite(tau)):
+            print(f"  [emcee] {n_done} steps: τ not yet estimable", flush=True)
+            continue
+        dtau = (
+            np.max(np.abs(prev_tau - tau) / tau)
+            if prev_tau is not None and np.all(np.isfinite(prev_tau))
+            else np.inf
+        )
+        loaded = resume and seg == 0  # a stored chain: no Δτ to compare yet
+        if loaded:
+            dtau = 0.0
+        converged = n_done >= n_tau * np.max(tau) and dtau < 0.05
+        print(
+            f"  [emcee] {n_done} steps{' (loaded)' if loaded else ''} | "
+            f"τ_max = {np.max(tau):.0f} | "
+            f"N/τ = {n_done / np.max(tau):.1f} (need {n_tau:g}) | "
+            + ("" if loaded else f"Δτ/τ = {dtau:.3f} | ")
+            + ("converged" if converged else "not converged"),
+            flush=True,
+        )
+        if converged:
+            break
+        prev_tau = tau
+    if not converged:
+        print(
+            f"  [emcee] chain not converged after {sampler.iteration} steps; rerun "
+            "to continue it (the HDF5 chain is resumed) or raise "
+            "emcee_max_autocorr_loops / emcee_nsteps.",
+            flush=True,
+        )
+        _log.warning("emcee chain not converged after %d steps", sampler.iteration)
+
+    n_stored = sampler.iteration
+    tau = _tau()
+    if tau is not None and np.all(np.isfinite(tau)):
+        burnin = int(2 * np.max(tau))
+        thin_auto = max(1, int(0.5 * np.min(tau)))
+    else:
+        burnin, thin_auto = int(n_stored * burn_fraction), thin
+    burnin = min(burnin, n_stored // 2)
+    flat = sampler.get_chain(discard=burnin, thin=thin_auto, flat=True)
+    lnp = sampler.get_log_prob(discard=burnin, thin=thin_auto, flat=True)
+    if len(flat) == 0:
+        flat, lnp = sampler.get_chain(flat=True), sampler.get_log_prob(flat=True)
+    print(
+        f"  [emcee] posterior: {len(flat)} samples (burn-in {burnin}, thin {thin_auto})",
+        flush=True,
+    )
+    return sampler, flat, lnp
+
+
 def run_mcmc(
     residual_fn: Callable,
     params: lmfit.Parameters,
@@ -950,12 +1263,29 @@ def run_mcmc(
     max_autocorr_loops: int = 5,
     initial_stored_params: Optional[Dict[str, float]] = None,
     trial_run: bool = False,
+    snap: str = "joint",
+    snap_dchi2: float = 1.0,
+    extend_chain: bool = True,
+    n_tau: float = 50.0,
 ) -> Tuple[lmfit.Parameters, npt.NDArray, npt.NDArray, object]:
     """Run emcee MCMC and return posterior summary.
 
-    Wraps the residual function in a log-probability callable, runs emcee
-    with optional HDF5 chain persistence and auto-correction for parameter
-    drift.
+    Wraps the residual function in a log-probability callable and runs emcee
+    with optional HDF5 chain persistence.
+
+    Chain length (``extend_chain=True``, default): one chain is sampled in
+    segments of ``n_steps`` and extended until it is at least ``n_tau``
+    integrated autocorrelation times long and the τ estimate changed by less
+    than 5 % over the last segment (emcee's recommendation), at most
+    ``max_autocorr_loops`` segments.  The chain is never reset: with an HDF5
+    backend an interrupted or unconverged run is continued on the next call.
+
+    ``extend_chain=False`` keeps the behaviour up to 1.0.2: after each
+    ``n_steps`` the posterior medians are compared with
+    ``initial_stored_params`` and, if any lies outside its 1-σ interval
+    ("drift"), the chain is reset and restarted from a 1e-4 ball.  For cold
+    starts the reference values are the generic defaults, so this always
+    drifts and every loop discards the previous chain.
 
     Args:
         residual_fn: Safe residual callable ``f(params) -> array``.
@@ -969,17 +1299,35 @@ def run_mcmc(
             skip persistence.
         pool: Optional ``multiprocessing.Pool`` for walker-level parallelism.
             Pass ``None`` (default) to rely on Numba intra-call parallelism.
-        max_autocorr_loops: Number of auto-correction cycles (re-centre
-            bounds around drifted parameters and restart).
-        initial_stored_params: Original parameter dict used as the reference
-            for drift detection (passed to :func:`get_cleanest_value`).
+        max_autocorr_loops: Maximum number of ``n_steps`` segments
+            (``extend_chain=True``) or of drift restarts (``False``).
+        initial_stored_params: Reference parameter dict: compared with the
+            posterior in the log, passed to :func:`get_cleanest_value`, and
+            (only with ``extend_chain=False``) used for drift restarts.
         trial_run: Use a very small step count for quick testing.
+        snap: How the reported values are chosen.
+            ``"joint"`` (default): start from the best point seen (maximum
+            posterior sample or the least-squares input, whichever has the
+            lower χ²) and round the correlated parameters together with
+            :func:`snap_parameters_jointly` (profile mode); restarts of the
+            auto-correction loop start from that best point.
+            ``"independent"``: the previous behaviour — each marginal median
+            rounded on its own with :func:`get_cleanest_value`, also used as
+            the restart point (can leave the joint optimum when parameters are
+            correlated).
+            ``"none"``: report the best point without rounding.
+        snap_dchi2: χ² budget for ``snap="joint"`` (default 1).
+        extend_chain: Extend one chain to convergence (default) instead of
+            the legacy drift restarts.
+        n_tau: Required chain length in autocorrelation times.
 
     Returns:
         ``(final_params, flat_samples, lnprob, sampler)`` where
         *final_params* has ``stderr`` set to posterior standard deviations and
-        values snapped to clean estimates via :func:`get_cleanest_value`.
+        values chosen according to ``snap``.
     """
+    if snap not in ("joint", "independent", "none"):
+        raise ValueError(f"snap must be 'joint', 'independent' or 'none', got {snap!r}")
     _require_lmfit()
     if not _HAS_EMCEE:
         raise ImportError(
@@ -997,6 +1345,9 @@ def run_mcmc(
     stored = initial_stored_params or {}
 
     log_prob = _LogProbability(residual_fn, var_names, params)
+    # best point seen so far: the input (least-squares optimum) to start with
+    best_x = np.array([params[n].value for n in var_names], dtype=float)
+    best_lp = log_prob(best_x)
 
     _log.info(
         "Phase 3: emcee  ndim=%d  nwalkers=%d  steps=%d  pool=%s",
@@ -1011,6 +1362,46 @@ def run_mcmc(
     flat_samples: npt.NDArray = np.empty(0)
     lnprob_arr: npt.NDArray = np.empty(0)
     sampler: Optional[object] = None
+
+    if extend_chain:
+        sampler, flat_samples, lnprob_arr = _sample_to_convergence(
+            log_prob,
+            params,
+            var_names,
+            n_walkers,
+            steps,
+            1 if trial_run else max_autocorr_loops,
+            n_tau,
+            backend_path,
+            pool,
+            burn_fraction,
+            thin,
+        )
+        lp_all = sampler.get_log_prob(flat=True)
+        if lp_all.size and np.max(lp_all) > best_lp:
+            best_lp = float(np.max(lp_all))
+            best_x = sampler.get_chain(flat=True)[int(np.argmax(lp_all))].copy()
+        for i, name in enumerate(var_names):
+            median = float(np.median(flat_samples[:, i]))
+            sigma = float(np.std(flat_samples[:, i]))
+            ref = stored.get(name)
+            final_params[name].value = (
+                get_cleanest_value(median, sigma, ref)
+                if snap == "independent"
+                else median
+            )
+            final_params[name].stderr = sigma
+            if ref is not None:
+                tag = "inside" if abs(ref - median) <= sigma else "OUTSIDE"
+                _log.info(
+                    "  %s: median %.4g ± %.2g; reference %.4g %s 1σ",
+                    name,
+                    median,
+                    sigma,
+                    ref,
+                    tag,
+                )
+        max_autocorr_loops = 0  # skip the legacy loop below
 
     for loop in range(max_autocorr_loops):
         _log.info("MCMC auto-correction loop %d/%d", loop + 1, max_autocorr_loops)
@@ -1079,6 +1470,12 @@ def run_mcmc(
             flat_samples = sampler.get_chain(flat=True)
             lnprob_arr = sampler.get_log_prob(flat=True)
 
+        # Best point seen (the chain's maximum posterior sample or earlier best)
+        lp_all = sampler.get_log_prob(flat=True)
+        if lp_all.size and np.max(lp_all) > best_lp:
+            best_lp = float(np.max(lp_all))
+            best_x = sampler.get_chain(flat=True)[int(np.argmax(lp_all))].copy()
+
         # Drift detection and snapping
         all_stable = True
         next_params = final_params.copy()
@@ -1088,7 +1485,8 @@ def run_mcmc(
             sigma = float(np.std(flat_samples[:, i]))
             init = stored.get(name)
             clean = get_cleanest_value(median, sigma, init)
-            next_params[name].value = clean
+            # restart point: the snapped medians (legacy) or the best point
+            next_params[name].value = clean if snap == "independent" else best_x[i]
             next_params[name].stderr = sigma
             if init is not None and clean != init:
                 _log.info(
@@ -1111,6 +1509,26 @@ def run_mcmc(
     for name in params:
         if not params[name].vary:
             final_params[name].value = params[name].value
+
+    if snap != "independent" and len(flat_samples):
+        best = dict(zip(var_names, best_x))
+        print(f"\n  Best point: χ² = {-2 * best_lp:.6g}", flush=True)
+        if snap == "joint":
+            template = final_params.copy()
+            for name in var_names:  # bounds of the sampled run
+                template[name].min, template[name].max = log_prob.bounds[name]
+            best, report = snap_parameters_jointly(
+                var_names,
+                flat_samples,
+                best,
+                residual_fn=residual_fn,
+                params=template,
+                stored=stored,
+                dchi2_budget=snap_dchi2,
+            )
+            _print_snap_report(report)
+        for name in var_names:
+            final_params[name].value = best[name]
 
     assert sampler is not None
     return final_params, flat_samples, lnprob_arr, sampler
@@ -1558,6 +1976,8 @@ def post_process_mcmc(
     derived_exprs: Optional[Dict[str, str]] = None,
     latex_mapping: Optional[Dict[str, str]] = None,
     is_crystal: bool = False,
+    snap: str = "joint",
+    snap_dchi2: float = 1.0,
 ) -> RetrievalResult:
     """Re-analyse an existing MCMC chain: drop/derive variables, snap, and re-plot.
 
@@ -1580,6 +2000,13 @@ def post_process_mcmc(
         latex_mapping: ``{name: latex_string}`` label overrides.
         is_crystal: If ``True``, ``lattice_constant_au`` is kept as a fixed
             constant in the reported tables.
+        snap: ``"joint"`` (default): round the correlated parameters together,
+            starting from the maximum-posterior sample, with
+            :func:`snap_parameters_jointly` in Gaussian mode (no model
+            evaluations; conditional means and σ from the chain covariance).
+            ``"independent"``: each marginal median rounded on its own (the
+            behaviour up to 1.0.2).  ``"none"``: maximum-posterior sample.
+        snap_dchi2: χ² budget for ``snap="joint"``.
 
     Returns:
         A new :class:`RetrievalResult` with post-processed parameters.
@@ -1624,6 +2051,7 @@ def post_process_mcmc(
     total_steps = backend.get_chain().shape[0]
     burnin = min(burnin, total_steps // 2)
     flat_samples = backend.get_chain(discard=burnin, thin=thin_val, flat=True)
+    flat_lnprob = backend.get_log_prob(discard=burnin, thin=thin_val, flat=True)
     df_chain = pd.DataFrame(flat_samples, columns=original_var_names)
     _section(f"Post-processing MCMC chain — {medium_name}")
     print(
@@ -1645,12 +2073,33 @@ def post_process_mcmc(
     # ---- snap parameters ----
     new_var_names = list(df_chain.columns)
     rebuilt = lmfit.Parameters()
+    if snap not in ("joint", "independent", "none"):
+        raise ValueError(f"snap must be 'joint', 'independent' or 'none', got {snap!r}")
+    if snap != "independent":
+        best_row = df_chain.iloc[int(np.argmax(flat_lnprob))]
+        joint = {n: float(best_row[n]) for n in new_var_names}
+        print(
+            f"\n  Maximum-posterior sample: χ² = {-2 * np.max(flat_lnprob):.6g}",
+            flush=True,
+        )
+        if snap == "joint":
+            joint, report = snap_parameters_jointly(
+                new_var_names,
+                df_chain.values,
+                joint,
+                stored=original_stored_params,
+                dchi2_budget=snap_dchi2,
+            )
+            _print_snap_report(report)
     print("\n  Snapping posteriors to cleanest values:", flush=True)
     for name in new_var_names:
         median = float(np.median(df_chain[name]))
         sigma = float(np.std(df_chain[name]))
         init = original_stored_params.get(name)
-        clean = get_cleanest_value(median, sigma, init)
+        if snap == "independent":
+            clean = get_cleanest_value(median, sigma, init)
+        else:
+            clean = joint[name]
         tag = "STABLE" if init is not None and clean == init else "SNAPPED"
         print(f"    [{tag}] {name}: {clean:.4g}  (σ={sigma:.3g})", flush=True)
         rebuilt.add(name, value=clean, vary=True)
@@ -1993,6 +2442,20 @@ def retrieve(
 
     if run_mcmc_flag:
         backend_path = output_dir / f"{config.medium_name}_emcee_chain.h5"
+        # Reference values for the MCMC: the drift-restart loop (1.0.2) uses the
+        # starting values; otherwise only parameter-store values are a meaningful
+        # reference (preferred when rounding, compared in the log).  Cold-start
+        # defaults or a user's start point would be kept unrounded.
+        if config.emcee_extend_chain:
+            mcmc_ref: Dict[str, float] = {}
+            if _stored_ref is not None:
+                mcmc_ref = dict(_stored_ref)
+                if "a0_per_au3" in mcmc_ref and "lattice_constant_au" in mcmc_ref:
+                    mcmc_ref["a0"] = (
+                        mcmc_ref["a0_per_au3"] * mcmc_ref["lattice_constant_au"] ** 3
+                    )
+        else:
+            mcmc_ref = stored
         params, flat_samples, lnprob_arr, sampler = run_mcmc(
             residual_fn,
             params,
@@ -2003,8 +2466,12 @@ def retrieve(
             backend_path=backend_path,
             pool=config.emcee_pool,
             max_autocorr_loops=config.emcee_max_autocorr_loops,
-            initial_stored_params=stored,
+            initial_stored_params=mcmc_ref,
             trial_run=config.trial_run,
+            snap=config.emcee_snap,
+            snap_dchi2=config.emcee_snap_dchi2,
+            extend_chain=config.emcee_extend_chain,
+            n_tau=config.emcee_n_tau,
         )
         phases_run.append("emcee")
         covar = np.cov(flat_samples, rowvar=False) if flat_samples.ndim == 2 else None
@@ -2030,7 +2497,7 @@ def retrieve(
             flat_samples,
             ndata=ndata,
             n_walkers=max(32, 4 * nvarys),
-            n_steps=config.emcee_nsteps,
+            n_steps=int(getattr(sampler, "iteration", config.emcee_nsteps)),
             chisqr=chisqr,
         )
         _section("Phase 3 — MCMC Posterior Report")
