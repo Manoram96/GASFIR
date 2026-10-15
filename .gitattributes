@@ -1,0 +1,33 @@
+# Repository language statistics (GitLab / GitHub linguist).
+#
+# Count the package source, not the data, the plot exports, the notebooks or the
+# scratch work.  Measured before this file existed, the language bar read:
+#
+#     HTML 94.2 %   Python 3.2 %   Jupyter 1.7 %   rest < 1 %
+#
+# The six plotly exports in Data/withFit are 24.3 MB on their own, against
+# 0.82 MB of Python -- so the bar described the data directory, not the project.
+# (Legacy GASFIR has the same layout and hit the same thing at ~93 % HTML.)
+#
+# CSV and the other data formats are already excluded by linguist as data types;
+# these rules cover what it *does* count.
+
+# Input and output data, including the plotly exports and their SVG companions.
+Data/**             linguist-vendored
+Data_to_archive/**  linguist-vendored
+*.html              linguist-generated
+
+# Exploratory and reference material: real work, but not the library.
+*.ipynb             linguist-documentation
+scratch/**          linguist-documentation
+jupyter_logs/**     linguist-documentation
+
+# Per-material parameter sets and their supporting files.
+*_TBmBJ/**          linguist-documentation
+SiO2_Ulmic/**       linguist-documentation
+Models/**           linguist-documentation
+
+# The Keldysh derivation: a LaTeX document and the SymPy script that writes it.
+# Provenance for the theory pages rather than library code, so it should not
+# show up as the project being part TeX.
+derivations/**      linguist-documentation
