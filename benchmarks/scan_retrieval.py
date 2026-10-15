@@ -43,6 +43,11 @@ sys.path.insert(0, str(HERE))
 
 from gasfir_jax.datasets import build_dataset, fwhm_au_from_row  # noqa: E402
 from gasfir_jax.kernel import KernelParams  # noqa: E402
+from gasfir_jax.normalization import (  # noqa: E402
+    A0_PER_ATOM_BOUNDS,
+    Cell,
+    convert_units,
+)
 from gasfir_jax.observables import ionization_probability_batch  # noqa: E402
 from gasfir_jax.resources import (  # noqa: E402
     calibrate_bytes_per_element,
@@ -85,6 +90,11 @@ LOG_PARAMS = ("a0",)
 #: three italic variables.
 LATEX_LABELS = {"log10_a0": r"$\log_{10} a_0$"}
 
+#: ``cell`` is the cell the data's ``Y`` is counted over, and it decides what
+#: ``a0`` *means*: for an atom, Y is a probability per atom and there is no
+#: cell, so ``None``.  For a solid it is required -- SALMON reports n_e per
+#: whichever cell was specified, so without one a0 is defined only up to the
+#: supercell.  See :mod:`gasfir_jax.normalization`.
 MEDIA = {
     "Ar": dict(
         csv="Ar_SAE.csv",
@@ -92,6 +102,7 @@ MEDIA = {
         E_g=0.5791543,
         start=dict(a0=16.4, a1=4.4, a2=2.8, a3=0.0),
         fixed=dict(a4=0.0),
+        cell=None,
     ),
     # H_TDSE, not H_SFA: TDSE is the exact numerical reference (the analogue of
     # Ar_SAE), and fitting the kernel to SFA data would be fitting one
@@ -107,13 +118,36 @@ MEDIA = {
         E_g=0.5,
         start=dict(a0=10.0, a1=3.0, a2=1.0, a3=0.0, a4=0.0),
         fixed={},
+        cell=None,
+    ),
+    # A solid, as the worked example of the cell requirement.  a0 here is per
+    # atom; the data's own Y is n_e per 18-atom cell, and the conversion is
+    # what the cell is for.
+    "SiO2": dict(
+        csv="SiO2_TBmBJ_P_fit.csv",
+        intensity=None,
+        E_g=0.366,
+        start=dict(a0=3.333, a1=1.015, a2=4.0, a3=-30.0),
+        fixed={},
+        cell=Cell.orthorhombic(
+            (9.28489985, 16.08192007, 10.21426262),
+            18,
+            name="SiO2",
+            source="SALMON TBmBJ, alpha-quartz",
+        ),
     ),
 }
 
 #: Boxes are as free as the kernel is finite, which was mapped rather than
 #: guessed (``probe_box_H`` / ``probe_a2a3_H``, results in the docstring below).
 BOUNDS = {
-    "a0": (1.0e-6, 1.0e2),
+    # a0 is PER ATOM (gasfir_jax.normalization): for an atom that is what it
+    # always was, and for a solid it is a0_cell / n_atoms.  Every published
+    # set -- nine atoms and three solids -- lands in 0.82-16.4, so this box is
+    # one physical statement rather than eight decades of ignorance.  It was
+    # (1e-6, 1e2) before, which had to be wide enough for any normalization
+    # anyone might have used.
+    "a0": A0_PER_ATOM_BOUNDS,
     "a1": (1.0e-6, 100.0),
     "a2": (-5.0, 20.0),
     "a3": (-5.0, 20.0),
@@ -477,6 +511,31 @@ def make_residual(buckets, chunk, e_g):
     return residual
 
 
+def _report_a0_units(res, cell):
+    """Print the fitted ``a0`` in every unit the cell makes available.
+
+    This is what storing the cell is *for*: the fit works in per-atom units
+    because that is the only normalization a supercell cannot change, but the
+    number a reader wants is usually per cell -- or per cm^3 for a plot.  All
+    three are the same result divided differently.
+    """
+    key = fit_name("a0")
+    if key not in res.params:
+        return
+    a0 = res.params[key].value
+    if key in [fit_name(k) for k in LOG_PARAMS]:
+        a0 = float(10**a0)
+    if cell is None:
+        print(f"\n  a0 = {a0:.6g} per atom (atomic target: no cell, no other unit)")
+        return
+    print(
+        f"\n  a0, from the stored cell ({cell.n_atoms} atoms, "
+        f"{cell.volume_au3:.4g} bohr^3):"
+    )
+    for unit in ("per_atom", "per_cell", "per_bohr3", "per_cm3"):
+        print(f"    {unit:10s} {convert_units(a0, cell, 'per_atom', unit):14.6g}")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--medium", default="H", choices=sorted(MEDIA))
@@ -486,6 +545,27 @@ def main() -> None:
     ap.add_argument("--val-buckets", dest="val_buckets", type=int, default=32)
     ap.add_argument("--chunk", default="auto")
     ap.add_argument("--cma-evals", type=int, default=600)
+    ap.add_argument(
+        "--cma-restarts",
+        type=int,
+        default=None,
+        help=(
+            "extra CMA-ES runs from fresh starting points, best kept.  This "
+            "is what makes a wide bound usable: a single run on a wide box is "
+            "unreliable rather than coarse, and running it ten times LONGER "
+            "does not help (median unchanged in the measurement behind "
+            "RetrievalConfig.cma_restarts) while ten restarts move the median "
+            "onto the better optimum.  Costs roughly (1 + n) times the global "
+            "phase.  Default: the package default (15).  If CMA-ES is taking "
+            "too long and your bounds are well known, reduce it -- or better, "
+            "narrow the bounds.  Pass 0 for a single run."
+        ),
+    )
+    ap.add_argument(
+        "--cma-log-restarts",
+        action="store_true",
+        help="sample a0 log-uniformly when restarting (a decade is its natural unit)",
+    )
     #: 0 disables the plateau stop, letting CMA-ES spend its whole budget.
     ap.add_argument(
         "--cma-plateau",
@@ -705,6 +785,9 @@ def main() -> None:
         output_dir=str(out_dir),
         cma_maxfevals=args.cma_evals,
         cma_seed=42,
+        **({} if args.cma_restarts is None else {"cma_restarts": args.cma_restarts}),
+        cma_log_params=(("log10_a0",) if args.cma_log_restarts else ()),
+        cell=spec.get("cell"),
         **({} if args.cma_plateau is None else {"cma_plateau_thr": args.cma_plateau}),
         **(
             {}
@@ -721,6 +804,8 @@ def main() -> None:
 
     # Bound outside the f-string: `f"{ {...} }"` needs literal spaces inside the
     # braces to avoid being read as an escaped brace, which flake8 flags.
+    _report_a0_units(res, spec.get("cell"))
+
     rounded_timings = {k: round(v) for k, v in res.timings.items()}
     print(
         f"\n== {res.method} ==  {sum(res.timings.values()):.0f}s  " f"{rounded_timings}"

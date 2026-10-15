@@ -309,7 +309,32 @@ class RetrievalConfig:
     #: CMA-ES's resolution (step-size adaptation is scale-invariant, so width
     #: costs a logarithmic number of generations); what it does is make a
     #: single run unreliable, and restarts are what buys reliability back.
-    cma_restarts: int = 0
+    #: How many: measured on the same problem, 12 trials each, where
+    #: "good" means reaching the better basin at all --
+    #:
+    #: ========  ===========  =========  =====
+    #: restarts  median chi2  P(good)    cost
+    #: ========  ===========  =========  =====
+    #: 0         14.72        17%        1.0x
+    #: 1         14.72        25%        2.1x
+    #: 4         14.72        50%        5.5x
+    #: 9         0.134        67%        11.0x
+    #: **15**    **0.134**    **92%**    **16.2x**
+    #: ========  ===========  =========  =====
+    #:
+    #: One restart already removes the catastrophic case (worst chi2 3.2e4 ->
+    #: 14.72); nine is where the *median* flips onto the good basin.  The
+    #: default is 15, which reached the good basin in 92% of trials -- the
+    #: global phase is a small share of a run whose cost is dominated by
+    #: sampling, so paying for reliability here is cheap in context.
+    #:
+    #: **If CMA-ES is taking too long and your bounds are well known, reduce
+    #: this.**  Restarts buy coverage of a box you are unsure about; a box you
+    #: trust does not need 15 of them, and 4 or even 0 is reasonable when the
+    #: starting point is already close.  Narrowing the bounds -- via a cell
+    #: for ``a0`` and the gap at Gamma for ``E_g`` -- is the cheaper fix, and
+    #: does more good.
+    cma_restarts: int = 15
     #: Population multiplier per restart, as in IPOP-CMA-ES.
     #:
     #: Defaults to ``1.0`` -- no growth -- because growth was measured to
@@ -894,6 +919,24 @@ def run_global_search(
     lo, hi = params.search_bounds()
     log_names = set(config.cma_log_params or ())
     rng = np.random.default_rng(config.cma_seed or 1)
+    if not config.cma_seed:
+        # Say so rather than quietly overriding: the caller asked for a seed
+        # that cma reads as the clock, and the restart loop is substituting 1
+        # so the sequence is reproducible.  Silently changing someone's seed
+        # is exactly the kind of thing that makes a run unexplainable later.
+        warnings.warn(
+            "cma_seed is 0/None, which cma treats as a time seed and is "
+            "therefore NOT reproducible; the restart loop is using seed 1 "
+            "instead. Set cma_seed explicitly to choose.",
+            RuntimeWarning,
+            stacklevel=2,
+        )
+        if config.verbose:
+            print(
+                "    [cma] cma_seed is 0/None (cma would treat that as time, "
+                "NOT reproducible); using seed 1 for the restart sequence",
+                flush=True,
+            )
 
     def sampled_start() -> np.ndarray:
         x = np.empty(len(free))

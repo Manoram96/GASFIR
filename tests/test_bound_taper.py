@@ -170,12 +170,30 @@ def test_global_search_can_cross_a_tapered_bound():
 
 
 def test_zero_cma_seed_is_reported_as_irreproducible(capsys):
-    """cma silently treats seed 0 as a time seed; that must not pass unremarked."""
+    """cma silently treats seed 0 as a time seed; that must not pass unremarked.
+
+    Checked with restarts off, where the seed reaches cma unchanged.  With
+    restarts on the loop substitutes 1 and warns instead -- see the test
+    below, because substituting someone's seed silently would be worse than
+    the problem it fixes.
+    """
     residual, params, _ = _pulled_problem(n=2)
     run_global_search(
-        residual, params, RetrievalConfig(cma_maxfevals=32, cma_seed=0, verbose=True)
+        residual,
+        params,
+        RetrievalConfig(cma_maxfevals=32, cma_seed=0, verbose=True, cma_restarts=0),
     )
     assert "NOT reproducible" in capsys.readouterr().out
+
+
+def test_zero_cma_seed_with_restarts_warns_about_the_substitution():
+    residual, params, _ = _pulled_problem(n=2)
+    with pytest.warns(RuntimeWarning, match="using seed 1"):
+        run_global_search(
+            residual,
+            params,
+            RetrievalConfig(cma_maxfevals=32, cma_seed=0, cma_restarts=1),
+        )
 
 
 def test_global_search_refuses_a_single_parameter():
