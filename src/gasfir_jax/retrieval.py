@@ -49,6 +49,7 @@ from __future__ import annotations
 
 import re
 import time
+import warnings
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
@@ -364,6 +365,35 @@ class RetrievalConfig:
     mcmc_burn_fraction: float = 0.3
     mcmc_thin: int = 10
     mcmc_seed: int = 0
+    #: Keep sampling in ``mcmc_nsteps`` segments until the chain is long
+    #: enough to believe, instead of stopping at a step count picked in
+    #: advance.  ``mcmc_nsteps`` becomes the segment length rather than the
+    #: total.  Set ``False`` for exactly ``mcmc_nsteps`` steps and no
+    #: convergence test -- which is what this package did before, and why
+    #: "run it to 600 and see whether the plateau rule held" was an
+    #: experiment that had to be run by hand.
+    mcmc_extend_chain: bool = True
+    #: Converged when the chain is this many autocorrelation times long.  50
+    #: is the usual rule of thumb and what ``emcee`` documents; below ~10 the
+    #: tau estimate is not trustworthy enough to be worth testing against.
+    mcmc_n_tau: float = 50.0
+    #: ...and when tau itself has stopped moving, to this relative tolerance
+    #: over one segment.  Length alone is not enough: a chain still finding
+    #: the typical set has a tau that is still growing, and will satisfy
+    #: ``N >= 50 tau`` against an underestimate.
+    mcmc_tau_rtol: float = 0.05
+    #: Hard ceiling on segments, so an unconverged run stops rather than
+    #: sampling forever.  It reports that it did not converge.
+    mcmc_max_segments: int = 8
+    #: Take burn-in as ``2*max(tau)`` and thinning as ``min(tau)/2`` instead of
+    #: ``mcmc_burn_fraction`` and ``mcmc_thin``.  Falls back to the fixed
+    #: values whenever tau is not estimable, which is the honest behaviour on
+    #: a chain too short to measure.
+    mcmc_auto_burn_thin: bool = True
+    #: Continue an existing chain on disk rather than starting a new one, when
+    #: ``output_dir`` already holds one of matching shape.  This is what makes
+    #: an unconverged run recoverable by rerunning it.
+    mcmc_resume: bool = False
     #: Sample without the parameter box.  A bound is a *prior* to a sampler,
     #: not a search constraint: a hard edge asserts the value is impossible
     #: there, truncates the marginal and understates sigma.  Measured here,
@@ -1224,19 +1254,6 @@ def run_mcmc(
     if not config.mcmc_unbounded:
         start = np.clip(start, lo, hi)
 
-    x = jnp.asarray(start)
-    lp = log_prob_batch(x)
-    key = jax.random.PRNGKey(config.mcmc_seed)
-    if config.mcmc_unbounded:
-        lo_j = jnp.full_like(jnp.asarray(lo), -jnp.inf)
-        hi_j = jnp.full_like(jnp.asarray(hi), jnp.inf)
-    else:
-        lo_j, hi_j = jnp.asarray(lo), jnp.asarray(hi)
-
-    chain = np.empty((n_steps, n_walk, d))
-    lnp = np.empty((n_steps, n_walk))
-    n_acc = 0
-
     # Checkpoint to disk when there is somewhere to put it.  Sampling is the
     # longest phase by far, so a whole-array write at the end is the one place
     # a crash costs everything.
@@ -1251,7 +1268,35 @@ def run_mcmc(
             n_walk,
             d,
             flush_every=max(1, config.mcmc_flush_every),
+            resume=config.mcmc_resume,
         )
+
+    # --- resume: continue the stored chain rather than restarting ---------
+    prior_chain = prior_lnp = None
+    if writer is not None and writer.resumed_from > 0:
+        prior_chain, prior_lnp = load_chain(writer.path)
+        start = np.asarray(prior_chain[-1])
+        if config.verbose:
+            print(
+                f"    [mcmc] continuing a stored chain at step "
+                f"{writer.resumed_from}",
+                flush=True,
+            )
+
+    x = jnp.asarray(start)
+    lp = log_prob_batch(x)
+    # Offset the key by what is already on disk.  Reusing PRNGKey(seed) would
+    # replay the same random stream over a continued chain, which correlates
+    # the new samples with the old ones for no reason.
+    key = jax.random.PRNGKey(config.mcmc_seed + (writer.resumed_from if writer else 0))
+    if config.mcmc_unbounded:
+        lo_j = jnp.full_like(jnp.asarray(lo), -jnp.inf)
+        hi_j = jnp.full_like(jnp.asarray(hi), jnp.inf)
+    else:
+        lo_j, hi_j = jnp.asarray(lo), jnp.asarray(hi)
+
+    n_acc = 0
+    n_drawn = 0
     if config.verbose:
         box = "unbounded (likelihood only)" if config.mcmc_unbounded else "boxed"
         where = (
@@ -1267,36 +1312,120 @@ def run_mcmc(
 
     every = max(1, config.mcmc_progress_every)
     t0 = time.perf_counter()
+    max_segments = max(1, config.mcmc_max_segments) if config.mcmc_extend_chain else 1
+    segments: List[np.ndarray] = (
+        [] if prior_chain is None else [np.asarray(prior_chain)]
+    )
+    lnp_segments: List[np.ndarray] = (
+        [] if prior_lnp is None else [np.asarray(prior_lnp)]
+    )
+    tau = None
+    prev_tau = None
+    converged = False
+    n_segments = 0
     try:
-        for i in range(n_steps):
-            x, lp, key, acc = _stretch_step(
-                log_prob_batch, x, lp, key, config.mcmc_stretch_a, lo_j, hi_j
+        for seg in range(max_segments):
+            seg_chain = np.empty((n_steps, n_walk, d))
+            seg_lnp = np.empty((n_steps, n_walk))
+            for i in range(n_steps):
+                x, lp, key, acc = _stretch_step(
+                    log_prob_batch, x, lp, key, config.mcmc_stretch_a, lo_j, hi_j
+                )
+                seg_chain[i] = np.asarray(x)
+                seg_lnp[i] = np.asarray(lp)
+                n_acc += int(acc)
+                n_drawn += 1
+                if writer is not None:
+                    writer.append(seg_chain[i], seg_lnp[i])
+                if config.verbose and ((i + 1) % every == 0 or i == n_steps - 1):
+                    el = time.perf_counter() - t0
+                    rate = el / n_drawn
+                    # Acceptance is the diagnostic that matters live: a stretch
+                    # move drifting towards 0 or 1 is not sampling, and waiting
+                    # until the end to discover that wastes the whole run.
+                    print(
+                        f"    [mcmc] segment {seg+1}/{max_segments} "
+                        f"step {i+1:4d}/{n_steps}  "
+                        f"accept {n_acc / (n_drawn * n_walk):.3f}  "
+                        f"median lnP {np.median(seg_lnp[i]):+.6e}  "
+                        f"{rate:.1f}s/step  "
+                        f"eta {(n_steps - i - 1) * rate / 60:.0f} min",
+                        flush=True,
+                    )
+            segments.append(seg_chain)
+            lnp_segments.append(seg_lnp)
+            n_segments = seg + 1
+            if not config.mcmc_extend_chain:
+                break
+
+            # --- is it long enough to believe yet? ------------------------
+            so_far = np.concatenate(segments, axis=0)
+            tau = autocorr_time(so_far)
+            n_done = so_far.shape[0]
+            if not np.all(np.isfinite(tau)) or np.any(tau <= 0):
+                if config.verbose:
+                    print(
+                        f"    [mcmc] {n_done} steps: tau not yet estimable",
+                        flush=True,
+                    )
+                prev_tau = None
+                continue
+            # Length alone is not enough.  A chain still finding the typical
+            # set has a tau that is still growing, so N >= 50 tau can be
+            # satisfied against an underestimate; requiring tau to have
+            # settled is what makes the test mean something.
+            if prev_tau is None or not np.all(np.isfinite(prev_tau)):
+                dtau = np.inf
+            else:
+                dtau = float(np.max(np.abs(prev_tau - tau) / tau))
+            converged = bool(
+                n_done >= config.mcmc_n_tau * np.max(tau)
+                and dtau < config.mcmc_tau_rtol
             )
-            chain[i] = np.asarray(x)
-            lnp[i] = np.asarray(lp)
-            n_acc += int(acc)
-            if writer is not None:
-                writer.append(chain[i], lnp[i])
-            if config.verbose and ((i + 1) % every == 0 or i == n_steps - 1):
-                el = time.perf_counter() - t0
-                rate = el / (i + 1)
-                # Acceptance is the diagnostic that matters live: a stretch move
-                # drifting towards 0 or 1 is not sampling, and waiting until the
-                # end to discover that wastes the whole run.
+            if config.verbose:
                 print(
-                    f"    [mcmc] step {i+1:4d}/{n_steps}  "
-                    f"accept {n_acc / ((i + 1) * n_walk):.3f}  "
-                    f"median lnP {np.median(lnp[i]):+.6e}  "
-                    f"{rate:.1f}s/step  "
-                    f"eta {(n_steps - i - 1) * rate / 60:.0f} min",
+                    f"    [mcmc] {n_done} steps | tau_max = {np.max(tau):.0f} | "
+                    f"N/tau = {n_done / np.max(tau):.1f} "
+                    f"(need {config.mcmc_n_tau:g}) | "
+                    f"dtau/tau = {dtau:.3f} | "
+                    + ("converged" if converged else "not converged"),
                     flush=True,
                 )
+            if converged:
+                break
+            prev_tau = tau
     finally:
         if writer is not None:
             writer.close()
 
-    burn = int(config.mcmc_burn_fraction * n_steps)
-    thin = max(1, config.mcmc_thin)
+    chain = np.concatenate(segments, axis=0)
+    lnp = np.concatenate(lnp_segments, axis=0)
+    n_total = chain.shape[0]
+    if config.mcmc_extend_chain and not converged:
+        msg = (
+            f"MCMC chain not converged after {n_total} steps. Rerun with "
+            f"mcmc_resume=True to continue it, or raise mcmc_max_segments / "
+            f"mcmc_nsteps."
+        )
+        warnings.warn(msg, RuntimeWarning, stacklevel=2)
+        if config.verbose:
+            print(f"    [mcmc] {msg}", flush=True)
+
+    # Burn-in and thinning from tau where tau is known.  A fixed 30%/10 is a
+    # guess about a chain nobody has measured; 2*max(tau) and min(tau)/2 are
+    # the standard choices and adapt to the chain that was actually produced.
+    tau_final = autocorr_time(chain) if tau is None else tau
+    if (
+        config.mcmc_auto_burn_thin
+        and tau_final is not None
+        and np.all(np.isfinite(tau_final))
+        and np.all(tau_final > 0)
+    ):
+        burn = min(int(2 * np.max(tau_final)), n_total // 2)
+        thin = max(1, int(0.5 * np.min(tau_final)))
+    else:
+        burn = int(config.mcmc_burn_fraction * n_total)
+        thin = max(1, config.mcmc_thin)
     flat = chain[burn::thin].reshape(-1, d)
     flat_lnp = lnp[burn::thin].reshape(-1)
 
@@ -1319,9 +1448,16 @@ def run_mcmc(
     info = dict(
         method="ensemble-mcmc",
         n_walkers=n_walk,
-        n_steps=n_steps,
+        n_steps=n_total,
+        n_steps_drawn=n_drawn,
+        n_segments=n_segments,
+        resumed_from=(writer.resumed_from if writer is not None else 0),
+        autocorr_time=(None if tau_final is None else np.asarray(tau_final)),
+        converged=converged,
+        burn=burn,
+        thin=thin,
         sigma_scale=sigma_scale,
-        acceptance_fraction=n_acc / (n_steps * n_walk),
+        acceptance_fraction=n_acc / max(n_drawn * n_walk, 1),
         seconds=time.perf_counter() - t0,
         flat_samples=flat,
         lnprob=flat_lnp,
@@ -2056,7 +2192,14 @@ class ChainWriter:
             for ... : w.append(x, lp)
     """
 
-    def __init__(self, path, n_walkers: int, n_dim: int, flush_every: int = 50):
+    def __init__(
+        self,
+        path,
+        n_walkers: int,
+        n_dim: int,
+        flush_every: int = 50,
+        resume: bool = False,
+    ):
         from pathlib import Path
 
         self.path = Path(path)
@@ -2065,11 +2208,31 @@ class ChainWriter:
         self._buf_x: List[np.ndarray] = []
         self._buf_l: List[np.ndarray] = []
         self._n = 0
+        #: Steps already on disk when this writer opened.  Zero unless resuming.
+        self.resumed_from = 0
         self._h5 = None
         try:
             import h5py
 
-            self._h5 = h5py.File(self.path.with_suffix(".h5"), "w")
+            h5_path = self.path.with_suffix(".h5")
+            # The datasets are resizable, so continuing one costs nothing but
+            # opening "a" instead of "w" -- and "w" truncates, which is how a
+            # resumed run would otherwise throw away the chain it meant to
+            # extend.  Shapes must match, or the two halves are not one chain.
+            if resume and h5_path.exists():
+                f = h5py.File(h5_path, "a")
+                ok = (
+                    "chain" in f
+                    and "lnprob" in f
+                    and f["chain"].shape[1:] == (n_walkers, n_dim)
+                )
+                if ok:
+                    self._h5 = f
+                    self._dx, self._dl = f["chain"], f["lnprob"]
+                    self.resumed_from = int(self._dx.shape[0])
+                    return
+                f.close()
+            self._h5 = h5py.File(h5_path, "w")
             self._dx = self._h5.create_dataset(
                 "chain",
                 shape=(0, n_walkers, n_dim),

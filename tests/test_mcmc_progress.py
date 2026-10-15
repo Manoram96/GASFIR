@@ -40,12 +40,18 @@ def _gaussian_problem(d=3):
 
 
 def _cfg(**kw):
+    # Extension and tau-driven burn-in are switched off here on purpose: these
+    # tests are about progress output and checkpointing, so they want exactly
+    # mcmc_nsteps steps and exactly the burn/thin they ask for.  The extension
+    # behaviour itself is tested in test_mcmc_convergence.py.
     base = dict(
         mcmc_nsteps=20,
         mcmc_nwalkers=8,
         mcmc_seed=0,
         mcmc_burn_fraction=0.25,
         mcmc_thin=1,
+        mcmc_extend_chain=False,
+        mcmc_auto_burn_thin=False,
         verbose=True,
     )
     base.update(kw)
@@ -59,7 +65,7 @@ def test_progress_lines_are_emitted(capsys):
     residual, params, _, _ = _gaussian_problem()
     run_mcmc(residual, params, _cfg(mcmc_progress_every=5))
     out = capsys.readouterr().out
-    steps = [ln for ln in out.splitlines() if "[mcmc] step" in ln]
+    steps = [ln for ln in out.splitlines() if "[mcmc] segment" in ln and "step" in ln]
     assert steps, out
     # every 5 of 20, plus the final step
     assert len(steps) >= 4
