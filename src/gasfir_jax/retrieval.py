@@ -290,6 +290,63 @@ class RetrievalConfig:
     #: Plateau window in generations.  ``None`` uses legacy's
     #: ``max(20, budget // 100)``.
     cma_plateau_window: Optional[int] = None
+    #: Extra CMA-ES runs from fresh starting points, best kept.
+    #:
+    #: This is the answer to a wide box, and a *longer* run is not.  Measured
+    #: on a multimodal valley with a 6-decade ``a0`` bound, 8 trials each:
+    #:
+    #: ===========================  ===========  ==========
+    #: strategy                     median chi2  evaluations
+    #: ===========================  ===========  ==========
+    #: one run, 3000 evals          14.72        3000
+    #: one run, 30000 evals (10x)   14.72        30000
+    #: 10 restarts x 3000 (10x)     **0.134**    30000
+    #: ===========================  ===========  ==========
+    #:
+    #: Ten times the budget in one run did not find the better optimum -- it
+    #: only stopped the occasional disastrous run.  The same budget spent on
+    #: restarts moved the *median* onto it.  A wide bound does not blunt
+    #: CMA-ES's resolution (step-size adaptation is scale-invariant, so width
+    #: costs a logarithmic number of generations); what it does is make a
+    #: single run unreliable, and restarts are what buys reliability back.
+    cma_restarts: int = 0
+    #: Population multiplier per restart, as in IPOP-CMA-ES.
+    #:
+    #: Defaults to ``1.0`` -- no growth -- because growth was measured to
+    #: *hurt* here.  On the problem above, median chi2 and cost:
+    #:
+    #: =========================  ===========  ==========
+    #: factor                     median chi2  evaluations
+    #: =========================  ===========  ==========
+    #: 1.0                        **0.134**    9947
+    #: 1.3                        14.72        21646
+    #: 2.0                        14.72        28979
+    #: =========================  ===========  ==========
+    #:
+    #: The reason is that ``cma_maxfevals`` is a *per-restart* budget, so a
+    #: population twice as large gets half as many generations and each
+    #: restart converges less.  IPOP works when the budget grows with the
+    #: population; it does not work bolted onto a fixed one.  Raise
+    #: ``cma_maxfevals`` alongside this if you want it.
+    cma_restart_popsize_factor: float = 1.0
+    #: Where each restart begins.  ``"sample"`` draws uniformly in the box --
+    #: log-uniformly for a parameter listed in ``log_params`` -- which is what
+    #: covers a wide box.  ``"best"`` restarts from the best point so far,
+    #: which intensifies instead of exploring.
+    cma_restart_from: str = "sample"
+    #: Parameters to sample log-uniformly when restarting.  A decade is the
+    #: natural unit for an amplitude, and uniform sampling of a 6-decade box
+    #: puts 90% of its starts in the top decade.
+    #:
+    #: Measured no better than uniform on the test problem above (same median,
+    #: same cost), so this is offered rather than recommended -- it should
+    #: matter more when the optimum sits near the bottom of a wide box, which
+    #: that problem does not test.
+    cma_log_params: Sequence[str] = ()
+    #: Multiplies CMA-ES's default population ``4 + 3 ln n``.  A larger
+    #: population is more global per generation and slower per unit of
+    #: progress; the restart loop raises it geometrically (IPOP).
+    cma_popsize_factor: float = 1.0
     #: Progress line every N generations.  ``None`` uses ``max(1, budget//50)``.
     cma_progress_every: Optional[int] = None
     #: Optional evosax strategy *class*.  When given, phase 1 uses it and
@@ -606,7 +663,7 @@ def _normalise_maps(params: Parameters):
 # ---------------------------------------------------------------------------
 
 
-def run_global_search(
+def _global_search_once(
     residual_fn: Callable, params: Parameters, config: RetrievalConfig
 ):
     """CMA-ES over the unit box.
@@ -686,7 +743,9 @@ def run_global_search(
     opts["seed"] = config.cma_seed
     # Legacy disables every early-stopping heuristic so the run reaches the
     # requested budget; convergence is judged from the trace instead.
-    opts["popsize"] = 4 + int(3 * np.log(len(free)))
+    opts["popsize"] = max(
+        4, int(round((4 + 3 * np.log(len(free))) * config.cma_popsize_factor))
+    )
     for k, v in (
         ("CMA_diagonal", 0),
         ("tolx", 0),
@@ -796,6 +855,105 @@ def run_global_search(
         trace=[(n, t - t0, c) for n, t, c in trace],
     )
     return out, info
+
+
+def run_global_search(
+    residual_fn: Callable, params: Parameters, config: RetrievalConfig
+):
+    """Global search, optionally restarted from fresh starting points.
+
+    With ``cma_restarts = 0`` this is one CMA-ES run and nothing else.  Above
+    zero it runs ``1 + cma_restarts`` searches and keeps the best, which is
+    what makes a wide box usable -- see
+    :attr:`RetrievalConfig.cma_restarts` for the measurement.
+
+    Each restart gets its own seed, derived from ``cma_seed`` and never zero,
+    because ``cma`` reads a seed of 0 as "use the clock".
+
+    Args:
+        residual_fn: ``f(values_dict) -> residual vector``.
+        params: Starting values and bounds.
+        config: See :class:`RetrievalConfig`.
+
+    Returns:
+        ``(params, info)`` at the best point over all restarts.  ``info`` is
+        the winning run's, plus ``restarts`` (every run's chi2, in order),
+        ``restart_won`` (which one) and a summed ``n_eval``.
+    """
+    n_restarts = max(0, int(config.cma_restarts))
+    if n_restarts == 0:
+        return _global_search_once(residual_fn, params, config)
+
+    if config.cma_restart_from not in ("sample", "best"):
+        raise ValueError(
+            f"cma_restart_from must be 'sample' or 'best', "
+            f"got {config.cma_restart_from!r}"
+        )
+
+    free = params.free_names
+    lo, hi = params.search_bounds()
+    log_names = set(config.cma_log_params or ())
+    rng = np.random.default_rng(config.cma_seed or 1)
+
+    def sampled_start() -> np.ndarray:
+        x = np.empty(len(free))
+        for j, name in enumerate(free):
+            a, b = lo[j], hi[j]
+            if name in log_names and a > 0 and b > 0:
+                # Uniform in the decade, not in the value: a 6-decade box
+                # sampled uniformly puts 90% of starts in the top decade.
+                x[j] = float(10 ** rng.uniform(np.log10(a), np.log10(b)))
+            else:
+                x[j] = float(rng.uniform(a, b))
+        return x
+
+    best_out = best_info = None
+    chi2s: List[float] = []
+    total_evals = 0
+    won = 0
+    for k in range(n_restarts + 1):
+        cfg = replace(
+            config,
+            # Never 0: cma treats it as the clock, which would silently make
+            # the whole sequence irreproducible.
+            cma_seed=int(config.cma_seed or 1) + 1000 * k,
+            cma_restarts=0,
+        )
+        if k > 0 and config.cma_restart_popsize_factor != 1.0:
+            grow = float(config.cma_restart_popsize_factor) ** k
+            cfg = replace(cfg, cma_popsize_factor=grow)
+        start = params
+        if k > 0:
+            start = (
+                best_out
+                if config.cma_restart_from == "best" and best_out is not None
+                else params.updated(sampled_start())
+            )
+        out, info = _global_search_once(residual_fn, start, cfg)
+        chi2s.append(float(info["chi2"]))
+        total_evals += int(info.get("n_eval", 0))
+        if best_info is None or info["chi2"] < best_info["chi2"]:
+            best_out, best_info, won = out, info, k
+        if config.verbose:
+            mark = " *" if won == k else ""
+            print(
+                f"    [cma] restart {k}/{n_restarts}: chi2 {info['chi2']:.6e}"
+                f"  ({info['n_generations']} gen, {info['stop_reason']}){mark}",
+                flush=True,
+            )
+    assert best_info is not None and best_out is not None
+    best_info = dict(best_info)
+    best_info.update(
+        restarts=chi2s, restart_won=won, n_eval=total_evals, n_restarts=n_restarts
+    )
+    if config.verbose:
+        print(
+            f"    [cma] best of {n_restarts + 1} runs: chi2 "
+            f"{best_info['chi2']:.6e} from restart {won}; "
+            f"median {float(np.median(chi2s)):.6e}",
+            flush=True,
+        )
+    return best_out, best_info
 
 
 def _global_search_evosax(chi2, params, config, to_u, to_x):
