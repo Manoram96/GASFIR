@@ -60,6 +60,10 @@ __all__ = [
     "REFERENCE_CELLS",
     "Cell",
     "CellRequiredError",
+    "A0_UNITS",
+    "BOHR_CM",
+    "convert_units",
+    "normalize_residual",
     "gap_bounds",
     "a0_bounds_for_cell",
 ]
@@ -324,6 +328,56 @@ class Cell:
             warnings.warn(msg, UserWarning, stacklevel=2)
 
 
+#: 1 bohr in cm, for the ``per_cm3`` output unit.
+BOHR_CM = 5.29177210903e-9
+
+#: Units an ``n_e`` (or ``a0``) can be expressed in.
+#:
+#: ``per_atom`` is canonical: it is what is fitted and what the parameter store
+#: holds, because it is the only one that does not change when the cell does.
+#: The others are output conveniences, reached through the stored
+#: :class:`Cell`.
+A0_UNITS = ("per_atom", "per_cell", "per_bohr3", "per_cm3")
+
+
+def convert_units(value, cell: "Cell", frm: str = "per_atom", to: str = "per_cell"):
+    """Re-express an ``n_e``-like quantity in another unit, via ``cell``.
+
+    This is the reason the cell is stored with the parameters.  GASFIR's
+    canonical output is per atom; an experiment counts per cell, a plot may
+    want per cm^3, and another group's supercell is different again.  All of
+    those are the same physics divided differently, and the cell is what makes
+    the division well defined.
+
+    Args:
+        value: Scalar or array in units ``frm``.
+        cell: The cell the parameters were stored with.
+        frm: Unit of ``value``; one of :data:`A0_UNITS`.
+        to: Unit to return; one of :data:`A0_UNITS`.
+
+    Returns:
+        ``value`` in units ``to``, same shape.
+
+    Example:
+        >>> from gasfir_jax.normalization import Cell, convert_units
+        >>> cell = Cell.orthorhombic((9.2849, 16.0819, 10.2143), 18)
+        >>> round(convert_units(3.333, cell, "per_atom", "per_cell"), 2)
+        60.0
+    """
+    for name, u in (("frm", frm), ("to", to)):
+        if u not in A0_UNITS:
+            raise ValueError(f"{name} must be one of {A0_UNITS}, got {u!r}")
+    # Everything goes through per_atom, so there is one table of factors
+    # rather than sixteen pairwise conversions.
+    to_atom = {
+        "per_atom": 1.0,
+        "per_cell": 1.0 / cell.n_atoms,
+        "per_bohr3": cell.volume_au3 / cell.n_atoms,  # density -> per atom
+        "per_cm3": (cell.volume_au3 * BOHR_CM**3) / cell.n_atoms,
+    }
+    return value * to_atom[frm] / to_atom[to]
+
+
 def gap_bounds(
     e_g_hartree: float, window_ev: float = GAP_WINDOW_EV, floor: float = 1e-3
 ) -> Tuple[float, float]:
@@ -362,3 +416,30 @@ def a0_bounds_for_cell(
     if not (0 < lo < hi):
         raise ValueError(f"per_atom_bounds must satisfy 0 < lo < hi, got {(lo, hi)}")
     return (cell.from_per_atom(lo), cell.from_per_atom(hi))
+
+
+def normalize_residual(residual_fn, cell: "Cell"):
+    """Wrap a residual so the fitted ``a0`` is **per atom**.
+
+    The model must reproduce the user's data in the user's own units, so
+    somewhere ``a0`` has to be multiplied back up by the atom count.  Doing it
+    here, at the boundary, means the optimiser, the stored value and the
+    reported value are all the canonical per-atom quantity, and the data's
+    units never leak past this wrapper.
+
+    Args:
+        residual_fn: ``f(values_dict) -> residuals``, expecting ``a0`` in the
+            data's units.
+        cell: The cell that data's ``Y`` is counted over.
+
+    Returns:
+        ``f(values_dict)`` expecting ``a0`` per atom.
+    """
+
+    def f(values):
+        v = dict(values)
+        if "a0" in v:
+            v["a0"] = cell.from_per_atom(v["a0"])
+        return residual_fn(v)
+
+    return f

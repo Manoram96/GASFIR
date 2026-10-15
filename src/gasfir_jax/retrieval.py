@@ -57,6 +57,16 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from .normalization import (
+    A0_PER_ATOM_BOUNDS,
+    GAP_WINDOW_EV,
+    Cell,
+    CellRequiredError,
+    convert_units,
+    gap_bounds,
+    normalize_residual,
+)
+
 #: How many taper widths past a bound the search may go, and therefore how far a
 #: reported value may sit outside it.  At 3 widths the penalty is 9 in chi2 --
 #: steep enough to be a real edge, shallow enough that the data can overrule it.
@@ -81,6 +91,13 @@ __all__ = [
     "clean_report",
     "snap_jointly",
     "format_snap_report",
+    "Cell",
+    "CellRequiredError",
+    "convert_units",
+    "normalize_residual",
+    "gap_bounds",
+    "A0_PER_ATOM_BOUNDS",
+    "GAP_WINDOW_EV",
     "setup_parameters",
     "SOFT_BOUND_WIDTHS",
     "apply_bound_taper",
@@ -455,6 +472,9 @@ class RetrievalConfig:
     #: legacy's equivalent default is 1.0, which permits rounding right up to
     #: the 1-sigma boundary and is more aggressive than is usually wanted.
     snap_dchi2_budget: float = 0.25
+    #: The cell the data's ``Y`` is counted over.  Required for crystals;
+    #: see :class:`~gasfir_jax.normalization.Cell`.  Recorded on the result.
+    cell: Optional[Cell] = field(default=None, repr=False)
     #: Report every non-finite objective evaluation with the parameters that
     #: produced it.  Worth turning on whenever ``a4`` is free: it enters as
     #: ``term0**(1.5 + a4)`` and ``term0 ~ i/T``, so ``a4 < -1.5`` makes the
@@ -494,6 +514,10 @@ class RetrievalResult:
     snap_joint: Optional[Dict[str, Any]] = None
     #: chi2 at the snapped values, when snapping was applied.
     chisqr_snapped: Optional[float] = None
+    #: The cell a0 was normalized against, for crystals.  Stored with the
+    #: result because a0 is meaningless without it: the same number means
+    #: different things per cell and per atom.
+    cell: Optional[Cell] = None
 
 
 # ---------------------------------------------------------------------------
@@ -1947,6 +1971,7 @@ def retrieve(
         snap=snap,
         snap_joint=snap_joint,
         chisqr_snapped=chisqr_snapped,
+        cell=config.cell,
     )
 
 
@@ -1991,6 +2016,10 @@ def setup_parameters(
     is_crystal: bool = False,
     param_bounds: Optional[Dict[str, tuple]] = None,
     lattice_constant_au: Optional[float] = None,
+    cell: Optional[Cell] = None,
+    a0_units: str = "per_atom",
+    gap_window_ev: Optional[float] = GAP_WINDOW_EV,
+    verbose: bool = False,
 ) -> Parameters:
     """Bounded :class:`Parameters` from a stored parameter dict.
 
@@ -1999,17 +2028,61 @@ def setup_parameters(
     fit move it.  Bounds are ``value +- relative_bound * |value|`` unless
     overridden.
 
+    For a crystal, two of those bounds are set from physics instead:
+
+    * ``a0`` from :data:`~gasfir_jax.normalization.A0_PER_ATOM_BOUNDS` scaled
+      by ``cell.n_atoms``, so the box is the same physical statement whatever
+      cell the data was counted over.  ``cell`` is therefore **required** when
+      ``is_crystal`` -- see :class:`~gasfir_jax.normalization.Cell`.
+    * ``E_g`` to the direct gap at Gamma plus or minus ``gap_window_ev``,
+      floored positive, rather than a multiplicative range.
+
     Args:
         params_dict: Stored values, e.g. from the legacy parameter store.
         relative_bound: Half-width as a multiple of ``|value|``.
         fixed_params: Names held fixed.  Defaults to ``("E_g", "m_eff")`` for
             atomic media -- ``E_g`` is a measured ionization potential, not a
             fitted convenience -- and to nothing for crystals.
-        is_crystal: Fit ``m_eff``, and convert ``a0_per_au3`` to ``a0``.
-        param_bounds: Explicit ``{name: (min, max)}`` overrides.
-        lattice_constant_au: Needed only for the ``a0_per_au3`` conversion.
+        is_crystal: Fit ``m_eff``, and normalize ``a0`` against ``cell``.
+        param_bounds: Explicit ``{name: (min, max)}`` overrides.  These win
+            over the physics bounds above, so an unusual material is never
+            locked out.
+        lattice_constant_au: Legacy's cubic-only form; used to build a ``Cell``
+            when one is not supplied and ``n_atoms`` can be taken from
+            ``params_dict["n_atoms"]``.
+        cell: The cell the data's ``Y`` is counted over.  Required for
+            crystals.
+        a0_units: Unit of ``params_dict['a0']``.  The canonical store is
+            ``"per_atom"``; pass ``"per_cell"`` to hand in a legacy value.
+        gap_window_ev: Half-width of the ``E_g`` window in eV; ``None`` keeps
+            the relative bound.
+        verbose: Print what the cell implies for the search box.
+
+    Raises:
+        CellRequiredError: ``is_crystal`` without a usable ``cell``.
     """
     param_bounds = dict(param_bounds or {})
+    cell = _resolve_cell(params_dict, is_crystal, cell, lattice_constant_au)
+    if cell is not None:
+        cell.warn_if_unexpected()
+        if verbose:
+            print(cell.describe(), flush=True)
+        if a0_units != "per_atom" and "a0" in params_dict:
+            params_dict = dict(params_dict)
+            params_dict["a0"] = convert_units(
+                params_dict["a0"], cell, a0_units, "per_atom"
+            )
+        # a0 IS the per-atom quantity from here on, so the box is the
+        # per-atom box itself -- no scaling, which is the point.
+        if "a0" not in param_bounds:
+            param_bounds["a0"] = A0_PER_ATOM_BOUNDS
+    if (
+        is_crystal
+        and gap_window_ev is not None
+        and "E_g" not in param_bounds
+        and float(params_dict.get("E_g", 0.0)) > 0
+    ):
+        param_bounds["E_g"] = gap_bounds(float(params_dict["E_g"]), gap_window_ev)
     if fixed_params is None:
         fixed_params = () if is_crystal else ("E_g", "m_eff")
     fixed_names = set(fixed_params)
@@ -2058,17 +2131,72 @@ def setup_parameters(
     return out
 
 
+def _resolve_cell(
+    params_dict: Dict[str, float],
+    is_crystal: bool,
+    cell: Optional[Cell],
+    lattice_constant_au: Optional[float],
+) -> Optional[Cell]:
+    """The cell to normalize against, or ``None`` for an atomic target.
+
+    Accepts legacy's cubic ``lattice_constant_au`` as a fallback, but only
+    together with an atom count: the basis is not derivable from a lattice
+    constant, and silently assuming one would be the 4x error that
+    :meth:`Cell.validate` exists to catch.
+    """
+    if cell is not None:
+        return cell
+    if not is_crystal:
+        return None
+    lat = lattice_constant_au
+    if lat is None:
+        lat = params_dict.get("lattice_constant_au")
+    n_atoms = params_dict.get("n_atoms")
+    if lat is not None and n_atoms:
+        return Cell.cubic(
+            float(lat), int(n_atoms), name=None, source="lattice_constant_au"
+        )
+    raise CellRequiredError(
+        "A crystal retrieval needs the cell its data's Y was counted over, to "
+        "normalize a0 per atom and set the global-search box.  Pass "
+        "cell=Cell.orthorhombic((a, b, c), n_atoms) -- or Cell.cubic(a, "
+        "n_atoms) -- using the cell THE SIMULATION RAN AT.  Lattice constants "
+        "alone are not enough: the atom count for that same cell is required, "
+        "because the basis cannot be derived from them."
+    )
+
+
 def cold_start_params(
     medium_params: Dict[str, float],
+    cell: Optional[Cell] = None,
+    gap_window_ev: Optional[float] = GAP_WINDOW_EV,
 ) -> tuple[Dict[str, float], Dict[str, tuple]]:
     """``(initial, absolute_bounds)`` for a run with no trustworthy prior.
 
     Physical boxes rather than bounds relative to a stored guess -- the point of
     a cold start is not to trust that guess.
+
+    What *is* trusted, because it is not a fitted quantity:
+
+    * ``cell``, if given: ``a0`` gets
+      :data:`~gasfir_jax.normalization.A0_PER_ATOM_BOUNDS` scaled by the atom
+      count, replacing a blanket ``(1e-3, 1e3)`` that had to be wide enough for
+      any normalization anyone might have used.
+    * ``E_g``, if the medium supplies one: the direct gap at Gamma is known
+      from the band structure the data came from, so it gets a
+      ``gap_window_ev`` window instead of being searched over decades.
+
+    Args:
+        medium_params: Stored values; only ``E_g`` is read.
+        cell: The cell the data's ``Y`` is counted over.  Without it ``a0``
+            keeps the wide default, which is the honest box when the units of
+            ``Y`` are unknown.
+        gap_window_ev: Half-width of the ``E_g`` window in eV; ``None`` leaves
+            ``E_g`` unbounded here.
     """
     initial = {
         "E_g": medium_params.get("E_g", 0.5),
-        "a0": 10.0,
+        "a0": 10.0 if cell is None else 3.0,  # per atom; the published median
         "a1": 4.0,
         "a2": 2.0,
         "a3": 0.0,
@@ -2076,12 +2204,17 @@ def cold_start_params(
     }
     initial.update({k: v for k, v in medium_params.items() if k == "E_g"})
     bounds = {
-        "a0": (1e-3, 1e3),
+        # Wide, because without a cell the units of Y are unknown and any
+        # narrower box would be a guess about someone else's normalization.
+        "a0": (1e-3, 1e3) if cell is None else A0_PER_ATOM_BOUNDS,
         "a1": (0.5, 20.0),
         "a2": (0.0, 10.0),
         "a3": (-5.0, 5.0),
         "a4": (-5.0, 5.0),
     }
+    e_g = float(initial["E_g"])
+    if gap_window_ev is not None and e_g > 0:
+        bounds["E_g"] = gap_bounds(e_g, gap_window_ev)
     return initial, bounds
 
 
@@ -2353,6 +2486,7 @@ def save_result(result: "RetrievalResult", path) -> None:
         "val_stats": result.val_stats,
         "method": result.method,
         "timings": result.timings,
+        "cell": None if result.cell is None else result.cell.to_dict(),
     }
     if result.flat_samples is not None:
         samples = path.with_suffix(".samples.npz")
@@ -2401,6 +2535,7 @@ def load_result(path) -> "RetrievalResult":
         val_stats=d.get("val_stats", {}),
         method=d.get("method", ""),
         timings=d.get("timings", {}),
+        cell=(None if d.get("cell") is None else Cell.from_dict(d["cell"])),
     )
 
 
