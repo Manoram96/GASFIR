@@ -50,7 +50,7 @@ from __future__ import annotations
 import re
 import time
 from dataclasses import dataclass, field, replace
-from typing import Callable, Dict, List, Optional, Sequence, Tuple, Union
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 import jax
 import jax.numpy as jnp
@@ -78,6 +78,8 @@ __all__ = [
     "validation_metrics",
     "cleanest_value",
     "clean_report",
+    "snap_jointly",
+    "format_snap_report",
     "setup_parameters",
     "SOFT_BOUND_WIDTHS",
     "apply_bound_taper",
@@ -401,6 +403,28 @@ class RetrievalConfig:
     snap_values: bool = False
     #: Published values snapping should prefer if they survive the interval.
     snap_reference: Optional[Dict[str, float]] = field(default=None, repr=False)
+    #: How rounding treats correlations.
+    #:
+    #: ``"joint"`` (default) rounds one parameter at a time inside its
+    #: *conditional* uncertainty given those already rounded, re-fitting the
+    #: rest after each so they follow the ridge -- see :func:`snap_jointly`.
+    #: ``"independent"`` rounds each inside its own marginal 1-sigma interval,
+    #: which is what legacy did before 1.1.0 and what this package did before
+    #: the dial existed.  On correlated parameters that walks off the joint
+    #: optimum: legacy measured chi2 12.2 -> 278 on SiO2_TBmBJ, and ``a0``/``a4``
+    #: here are correlated at 0.98, which is a sharper ridge than that.
+    #: ``"none"`` reports the tidy values without ever substituting them.
+    snap_mode: str = "joint"
+    #: How much chi2 all the roundings together are allowed to cost, in units
+    #: where 1.0 is the edge of the joint 1-sigma region.
+    #:
+    #: This is the aggressiveness dial.  Each parameter is rounded inside
+    #: ``k * sigma_conditional`` with ``k = sqrt(budget / n_free)``, so a
+    #: smaller budget means a narrower interval and therefore more significant
+    #: figures kept.  The default 0.25 spends at most half a sigma on tidiness;
+    #: legacy's equivalent default is 1.0, which permits rounding right up to
+    #: the 1-sigma boundary and is more aggressive than is usually wanted.
+    snap_dchi2_budget: float = 0.25
     #: Report every non-finite objective evaluation with the parameters that
     #: produced it.  Worth turning on whenever ``a4`` is free: it enters as
     #: ``term0**(1.5 + a4)`` and ``term0 ~ i/T``, so ``a4 < -1.5`` makes the
@@ -434,6 +458,10 @@ class RetrievalResult:
     #: Per-parameter fitted value, interval and tidiest value (see
     #: :func:`clean_report`).  Populated whenever stderr is available.
     snap: Dict[str, dict] = field(default_factory=dict)
+    #: The joint-snapping report (:func:`snap_jointly`), when ``snap_mode`` was
+    #: ``"joint"`` and snapping ran.  Carries the conditional sigmas actually
+    #: used and what the rounding cost, so a rejected snap says why.
+    snap_joint: Optional[Dict[str, Any]] = None
     #: chi2 at the snapped values, when snapping was applied.
     chisqr_snapped: Optional[float] = None
 
@@ -1418,6 +1446,234 @@ def clean_report(
     return out
 
 
+def _conditional(
+    cov: np.ndarray, x_best: np.ndarray, fixed: List[int], free: List[int], x_fixed
+):
+    """Gaussian conditional mean of the free block, and its covariance.
+
+    The Schur complement of the already-rounded block.  ``pinv`` rather than
+    ``inv`` because a ridge this sharp routinely gives a numerically singular
+    sub-block -- which is precisely the case the whole function exists for, so
+    failing there would be failing on the only interesting input.
+    """
+    if not fixed:
+        return x_best[free].copy(), cov[np.ix_(free, free)]
+    S_ff = cov[np.ix_(free, free)]
+    S_fF = cov[np.ix_(free, fixed)]
+    S_FF_inv = np.linalg.pinv(cov[np.ix_(fixed, fixed)])
+    mean = x_best[free] + S_fF @ S_FF_inv @ (np.asarray(x_fixed) - x_best[fixed])
+    return mean, S_ff - S_fF @ S_FF_inv @ S_fF.T
+
+
+def snap_jointly(
+    params: Parameters,
+    cov: Optional[np.ndarray],
+    *,
+    residual_fn: Optional[Callable] = None,
+    config: Optional["RetrievalConfig"] = None,
+    reference: Optional[Dict[str, float]] = None,
+    dchi2_budget: float = 0.25,
+    order: Optional[Sequence[str]] = None,
+    max_retries: int = 3,
+) -> Tuple[Parameters, Dict[str, Any]]:
+    """Round correlated parameters to tidy values without leaving the best fit.
+
+    :func:`cleanest_value` applied per parameter uses the *marginal* 1-sigma
+    interval.  When parameters are correlated the joint posterior is a narrow
+    ridge, and a point that is comfortably inside every marginal interval can
+    be far off that ridge -- the marginals describe the bounding box, not the
+    region.  Here each parameter is instead rounded inside its *conditional*
+    uncertainty given those already rounded, and the rest are moved to follow:
+
+    1. Start from the current (best-fit) values, not the marginal medians.
+    2. Round least-constrained first, by ``sigma / |value|``, unless ``order``
+       is given.  The loosest parameter can absorb the most tidying, and doing
+       it first leaves the tightly-determined ones the most room to respond.
+    3. Round parameter *i* inside ``k * sigma_cond`` where
+       ``k = sqrt(dchi2_budget / n)``, so that *n* roundings together cost
+       about ``dchi2_budget`` in chi2.
+    4. Move the rest: re-fit them with ``residual_fn`` if one is given
+       ("profile" mode, exact), otherwise shift them by the Gaussian
+       conditional mean ("gaussian" mode, which evaluates no model and is what
+       a bare chain supports).
+    5. Check the total cost.  Above ``2 * dchi2_budget`` the ridge is not
+       locally Gaussian, so halve ``k`` and retry; if that never passes, give
+       the unrounded values back rather than a tidy wrong answer.
+
+    Ported from legacy ``snap_parameters_jointly`` (GASFIR 1.1.0), with a
+    ``dchi2_budget`` default of 0.25 against legacy's 1.0 -- see
+    :attr:`RetrievalConfig.snap_dchi2_budget` for why.
+
+    Args:
+        params: Fitted parameters.  Only ``vary`` ones are rounded.
+        cov: Covariance over the free parameters, in their order.  From the
+            Laplace step or from the chain (``np.cov(flat_samples.T)``).
+        residual_fn: ``f(values_dict) -> residuals``.  Supplying it selects
+            profile mode; its absence selects gaussian mode.
+        config: Used for the re-fits in profile mode.  A cheap default is
+            constructed if omitted.
+        reference: Published values to keep when the interval contains them.
+        dchi2_budget: Total chi2 the rounding may spend.
+        order: Explicit rounding order; default is least constrained first.
+        max_retries: Halvings of ``k`` before giving up.
+
+    Returns:
+        ``(params, report)``.  ``params`` is a new object -- rounded if that
+        came in under budget, otherwise the input values unchanged.  ``report``
+        carries ``mode``, ``k``, ``budget``, ``dchi2``, ``chi2_best``,
+        ``chi2_snapped``, ``accepted``, ``reason`` and a ``rows`` list of
+        ``{name, best, centre, sigma_cond, value}``.
+    """
+    names = list(params.free_names)
+    n = len(names)
+    report: Dict[str, Any] = {
+        "mode": "profile" if residual_fn is not None else "gaussian",
+        "k": 0.0,
+        "budget": float(dchi2_budget),
+        "dchi2": 0.0,
+        "chi2_best": float("nan"),
+        "chi2_snapped": float("nan"),
+        "rows": [],
+        "accepted": False,
+        "reason": "",
+    }
+    if n == 0:
+        report["reason"] = "no free parameters"
+        return params, report
+    cov = None if cov is None else np.atleast_2d(np.asarray(cov, dtype=float))
+    if cov is None or cov.shape != (n, n) or not np.all(np.isfinite(cov)):
+        # Without a covariance there is no conditional interval, and falling
+        # back to the marginal one silently would reintroduce the exact bug
+        # this function exists to fix.
+        report["reason"] = "no usable covariance; nothing rounded"
+        return params, report
+
+    idx = {nm: i for i, nm in enumerate(names)}
+    x_best = params.to_vector()
+    reference = reference or {}
+    # Bound once, non-Optional, so the closures below do not each have to
+    # re-establish that profile mode implies both of these are present.
+    profile = residual_fn is not None
+    resid: Callable = residual_fn if residual_fn is not None else (lambda d: ())
+    cfg: RetrievalConfig = config if config is not None else RetrievalConfig()
+
+    def chi2_of(x: np.ndarray) -> float:
+        r = np.asarray(resid(params.updated(x).values_dict), dtype=np.float64)
+        return float(np.sum(r * r))
+
+    def reoptimise(x: np.ndarray, fixed: List[int]) -> np.ndarray:
+        """Re-fit the not-yet-rounded parameters at the rounded ones."""
+        p = params.updated(x)
+        for j, nm in enumerate(names):
+            p[nm].vary = j not in fixed
+        if not p.free_names:
+            return x
+        out, _ = run_local_polish(resid, p, cfg)
+        return np.array([out[nm].value for nm in names], dtype=float)
+
+    if order is None:
+        sig = np.sqrt(np.clip(np.diag(cov), 0.0, None))
+        rel = sig / np.maximum(np.abs(x_best), 1e-300)
+        order = [names[i] for i in np.argsort(-rel)]
+
+    chi2_best = chi2_of(x_best) if profile else float("nan")
+    cov_pinv = None if profile else np.linalg.pinv(cov)
+    k = float(np.sqrt(max(float(dchi2_budget), 0.0) / n))
+
+    x = x_best.copy()
+    rows: List[Dict[str, Any]] = []
+    accepted = False
+    dchi2 = 0.0
+    chi2_snap = float("nan")
+    for _ in range(max_retries + 1):
+        x = x_best.copy()
+        fixed: List[int] = []
+        rows = []
+        for nm in order:
+            i = idx[nm]
+            free = [j for j in range(n) if j not in fixed]
+            mean, S = _conditional(cov, x_best, fixed, free, x[fixed])
+            s_c = float(np.sqrt(max(float(S[free.index(i), free.index(i)]), 0.0)))
+            if not profile:
+                x[free] = mean
+            centre = float(x[i])
+            x[i] = params[nm].clipped(
+                cleanest_value(centre, k * s_c, reference.get(nm))
+            )
+            fixed.append(i)
+            if profile:
+                x = reoptimise(x, fixed)
+            rows.append(
+                {
+                    "name": nm,
+                    "best": float(x_best[i]),
+                    "centre": centre,
+                    "sigma_cond": s_c,
+                    "value": float(x[i]),
+                }
+            )
+        if profile:
+            chi2_snap = chi2_of(x)
+            dchi2 = chi2_snap - chi2_best
+        else:
+            d = x - x_best
+            dchi2 = float(d @ cov_pinv @ d)
+        accepted = bool(np.isfinite(dchi2) and dchi2 <= 2.0 * float(dchi2_budget))
+        if accepted:
+            break
+        k /= 2.0
+
+    if not accepted:
+        x = x_best.copy()
+        chi2_snap = chi2_best
+        dchi2 = 0.0
+        report["reason"] = (
+            f"rounding cost more than {2 * float(dchi2_budget):.3g} in chi2 even "
+            f"after {max_retries} halvings of k; values left unrounded"
+        )
+
+    out = params.updated(x)
+    for nm in names:  # a rounding does not make the error bars narrower
+        out[nm].stderr = params[nm].stderr
+    report.update(
+        k=k,
+        dchi2=float(dchi2),
+        chi2_best=float(chi2_best),
+        chi2_snapped=float(chi2_snap),
+        rows=rows,
+        accepted=accepted,
+    )
+    return out, report
+
+
+def format_snap_report(report: Dict[str, Any]) -> str:
+    """Render :func:`snap_jointly`'s report as a table."""
+    rows = report.get("rows") or []
+    if not rows:
+        return f"  [snap] nothing rounded ({report.get('reason') or 'no rows'})"
+    head = (
+        f"  Joint snapping ({report['mode']} mode, "
+        f"k = {float(report['k']):.3g} sigma_cond, "
+        f"budget {float(report['budget']):.3g})"
+    )
+    w = max(len(str(r["name"])) for r in rows)
+    lines = [
+        head,
+        f"    {'name':<{w}}  {'best':>12}  {'sigma_cond':>12}  {'rounded':>12}",
+        f"    {'-' * w}  {'-' * 12}  {'-' * 12}  {'-' * 12}",
+    ]
+    for r in rows:
+        lines.append(
+            f"    {str(r['name']):<{w}}  {float(r['best']):>12.6g}  "
+            f"{float(r['sigma_cond']):>12.3g}  {float(r['value']):>12.6g}"
+        )
+    verdict = "accepted" if report["accepted"] else "REJECTED"
+    lines.append(f"    total dchi2 = {float(report['dchi2']):.4g}  [{verdict}]")
+    if report.get("reason"):
+        lines.append(f"    {report['reason']}")
+    return "\n".join(lines)
+
+
 # ---------------------------------------------------------------------------
 # Orchestration
 # ---------------------------------------------------------------------------
@@ -1495,14 +1751,38 @@ def retrieve(
 
     # Snapping is reported unconditionally and *applied* only on request: the
     # report is information, the substitution is a decision.
+    #
+    # The per-parameter report is still built, because it is what says whether
+    # a published constant survives its own error bar.  But its "clean" column
+    # is marginal, so it is no longer what gets substituted unless the caller
+    # asks for "independent" -- on correlated parameters those values are off
+    # the ridge.  See RetrievalConfig.snap_mode.
     snap = clean_report(params, config.snap_reference)
+    snap_joint: Optional[Dict[str, Any]] = None
     chisqr_snapped = None
-    if config.snap_values and snap:
-        snapped = params.updated([snap[k]["clean"] for k in params.free_names])
+    if config.snap_values and snap and config.snap_mode != "none":
+        if config.snap_mode == "independent":
+            snapped = params.updated([snap[k]["clean"] for k in params.free_names])
+            for k in params.free_names:  # keep the fitted error bars
+                snapped[k].stderr = params[k].stderr
+        elif config.snap_mode == "joint":
+            snapped, snap_joint = snap_jointly(
+                params,
+                cov,
+                residual_fn=residual_fn,
+                config=config,
+                reference=config.snap_reference,
+                dchi2_budget=config.snap_dchi2_budget,
+            )
+            if config.verbose:
+                print(format_snap_report(snap_joint), flush=True)
+        else:
+            raise ValueError(
+                f"snap_mode must be 'joint', 'independent' or 'none', "
+                f"got {config.snap_mode!r}"
+            )
         rs = np.asarray(_free_residual(residual_fn, snapped)(snapped.to_vector()))
         chisqr_snapped = float(rs @ rs)
-        for k in params.free_names:  # keep the fitted error bars
-            snapped[k].stderr = params[k].stderr
         params = snapped
         if config.verbose:
             print(
@@ -1529,6 +1809,7 @@ def retrieve(
         method=",".join(ran),
         timings=timings,
         snap=snap,
+        snap_joint=snap_joint,
         chisqr_snapped=chisqr_snapped,
     )
 
@@ -1971,6 +2252,7 @@ def post_process_mcmc(
     drop: Optional[Sequence[str]] = None,
     snap: bool = True,
     snap_reference: Optional[Dict[str, float]] = None,
+    snap_dchi2_budget: float = 0.25,
     burn_fraction: Optional[float] = None,
     thin: Optional[int] = None,
     verbose: bool = True,
@@ -2021,9 +2303,20 @@ def post_process_mcmc(
         params[k].stderr = float(e)
 
     rep = clean_report(params, snap_reference)
+    snap_joint = None
     if snap:
-        for k in names:
-            params[k].value = params[k].clipped(rep[k]["clean"])
+        # Joint, in gaussian mode: the chain gives a covariance, and this
+        # function is explicitly the no-resampling path, so it must not call
+        # the model.  Rounding each parameter inside its own marginal interval
+        # here would walk straight off a correlated ridge.
+        params, snap_joint = snap_jointly(
+            params,
+            np.cov(flat, rowvar=False),
+            reference=snap_reference,
+            dchi2_budget=snap_dchi2_budget,
+        )
+        if verbose:
+            print(format_snap_report(snap_joint), flush=True)
 
     for k in drop or ():
         if k in params:
@@ -2055,6 +2348,7 @@ def post_process_mcmc(
         method=(result.method + ",post") if result.method else "post",
         timings=dict(result.timings),
         snap=rep,
+        snap_joint=snap_joint,
     )
     if verbose:
         print(
@@ -2063,15 +2357,16 @@ def post_process_mcmc(
         )
         for k in names:
             r_ = rep[k]
+            tidy = _tidy_value(out, k, r_["value"])
             status = (
                 "fixed"
                 if k not in var_names
-                else ("snapped" if snap and r_["clean"] != r_["value"] else "kept")
+                else ("snapped" if snap and tidy != r_["value"] else "kept")
             )
             print(
                 f"  {k:6s} {r_['value']:12.5g} "
                 f"{(r_['stderr'] or float('nan')):10.4g} "
-                f"{r_['clean']:12.5g}  {status}"
+                f"{tidy:12.5g}  {status}"
             )
         print(
             f"  chi2 {result.chisqr:.6e} -> {chisqr:.6e}   "
@@ -2113,6 +2408,23 @@ _LATEX_RE = re.compile("|".join(re.escape(k) for k in _LATEX_SPECIALS))
 def _latex_escape(text) -> str:
     """Escape text destined for LaTeX prose, captions or table cells."""
     return _LATEX_RE.sub(lambda m: _LATEX_SPECIALS[m.group()], str(text))
+
+
+def _tidy_value(result: "RetrievalResult", name: str, fallback: float) -> float:
+    """The tidy value safe to publish for ``name``.
+
+    Prefers the joint-snapping result when there is one: ``snap[k]["clean"]``
+    is computed from the *marginal* interval, and on correlated parameters a
+    table of those is a table of values that do not fit together.  Falls back
+    to the marginal one when no joint snap ran, which is the only thing
+    available then, and to the fitted value when neither exists.
+    """
+    joint = result.snap_joint
+    if joint and joint.get("accepted"):
+        for r in joint.get("rows") or ():
+            if r.get("name") == name:
+                return float(r["value"])
+    return float(result.snap.get(name, {}).get("clean", fallback))
 
 
 def _latex_num(v, fmt: str = ".5g") -> str:
@@ -2169,7 +2481,7 @@ def generate_latex_summary(
     for k in result.var_names:
         p = result.params[k]
         e = "--" if p.stderr is None else f"{p.stderr:.3g}"
-        clean = result.snap.get(k, {}).get("clean", p.value)
+        clean = _tidy_value(result, k, p.value)
         row = (
             f"{_latex_label(k, latex_mapping)} & {p.value:.5g} & {e} " f"& {clean:.5g}"
         )
@@ -2746,7 +3058,7 @@ def generate_latex_report(
     for k in result.var_names:
         p_ = result.params[k]
         e = "--" if p_.stderr is None else f"{p_.stderr:.3g}"
-        clean = result.snap.get(k, {}).get("clean", p_.value)
+        clean = _tidy_value(result, k, p_.value)
         row = (
             f"{_latex_label(k, latex_mapping)} & {p_.value:.5g} & {e} " f"& {clean:.5g}"
         )
