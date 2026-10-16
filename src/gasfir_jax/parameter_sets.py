@@ -6,14 +6,15 @@ comparable to each other, and it is why each solid carries a
 :class:`~gasfir_jax.normalization.Cell`: without one, ``a0`` cannot be turned
 back into the per-cell or per-cm^3 figure an experiment or a plot wants.
 
-Legacy stores ``a0_per_au3`` plus ``lattice_constant_au`` and reconstructs
-``a0 = a0_per_au3 * lattice_constant_au**3``.  That form is not used here.  It
-cannot express a non-cubic cell -- the SALMON alpha-quartz cell is
-9.285 x 16.082 x 10.214 bohr -- and its meaning is not consistent across
-entries: SiO2 sets ``lattice_constant_au = 1`` because the Ulmic data was
-already converted, while Si and Diamond use a real lattice constant.  Each
-entry below records where its number came from, so the conversion can be
-checked rather than trusted.
+Legacy stored ``a0_per_au3`` plus ``lattice_constant_au`` and reconstructed
+``a0 = a0_per_au3 * lattice_constant_au**3``, which is per cell.  That form is
+not used here: it cannot express a non-cubic cell -- the SALMON alpha-quartz
+cell is 9.285 x 16.082 x 10.214 bohr -- and its meaning was not consistent
+across entries (SiO2 set ``lattice_constant_au = 1`` because the Ulmic data was
+already a density; Si and Diamond used a real lattice constant).  Each legacy
+value was converted **once** to the per-atom number stored below, and the
+comment beside it records the conversion, so it can be checked rather than
+trusted.  The cells are the ones the TBmBJ simulations ran at.
 """
 
 from __future__ import annotations
@@ -44,14 +45,6 @@ _DIAMOND_CELL = Cell.cubic(
 _SI_CELL = Cell.cubic(
     10.26, 8, name="Si", source="SALMON config/silicon.yaml, cubic, 8 atoms"
 )
-
-# The lattice constants legacy divided by to get its a0_per_au3.  They differ
-# from SALMON's (diamond 6.74 vs 6.72, Si 10.21 vs 10.26 bohr), so per-atom a0
-# is reconstructed with *these*: the fitted quantity is per cell, and using the
-# SALMON cell here would shift it by (a_legacy / a_salmon)^3 -- +0.9 % for
-# diamond, -1.5 % for Si -- for no physical reason.  Only the per-bohr^3
-# figure changes with the cell.
-_LEGACY_DIAMOND_A, _LEGACY_SI_A = 6.74, 10.21
 
 
 @dataclass(frozen=True)
@@ -121,8 +114,8 @@ PARAMETER_SETS: Dict[str, ParameterSet] = {
     "SiO2_Ulmic": ParameterSet(
         values=dict(
             E_g=0.347,
-            # legacy a0_per_au3 = 0.0194, x Omega_WS 84.73 bohr^3/atom
-            a0=0.0194 * _SIO2_CELL.omega_ws,
+            # legacy a0_per_au3 0.0194 x Omega_WS 84.73 bohr^3/atom (SALMON cell)
+            a0=1.6438090518,
             a1=1.015,
             m_eff=0.26,
         ),
@@ -138,10 +131,9 @@ PARAMETER_SETS: Dict[str, ParameterSet] = {
     "SiO2_TBmBJ": ParameterSet(
         values=dict(
             E_g=0.366,
-            # 60 per 18-atom cell is the primary number; legacy's stored
-            # a0_per_au3 = 0.03934 is that divided by V and rounded, so
-            # deriving from it instead would reintroduce the rounding.
-            a0=60.0 / 18,
+            # 60 per 18-atom cell / 18.  Not from legacy's a0_per_au3 0.03934,
+            # which is that 60 divided by V and rounded.
+            a0=3.3333333333,
             a1=1.015,
             m_eff=0.26,
             a2=4.0,
@@ -155,15 +147,20 @@ PARAMETER_SETS: Dict[str, ParameterSet] = {
         ),
     ),
     "Diamond_TBmBJ": ParameterSet(
-        values=dict(E_g=0.235, a0=0.35 * _LEGACY_DIAMOND_A**3 / 8, a1=14.0),
+        # legacy a0_per_au3 0.35 x 6.74^3 bohr^3 (its lattice constant) = 107.16
+        # per 8-atom cell, / 8
+        values=dict(E_g=0.235, a0=13.39546355, a1=14.0),
         cell=_DIAMOND_CELL,
         note=(
             "diamond, TBmBJ. Legacy a0_per_au3 = 0.35 at lattice constant "
-            "6.74 bohr; per bohr^3 it is 0.353 in the SALMON 6.72 bohr cell."
+            "6.74 bohr = 107.16 per cell; per bohr^3 it is 0.353 in the "
+            "SALMON 6.72 bohr cell."
         ),
     ),
     "Si_TBmBJ": ParameterSet(
-        values=dict(E_g=0.108, a0=25.4 * _LEGACY_SI_A**3 / 8),
+        # legacy a0_per_au3 25.4 x 10.21^3 bohr^3 (its lattice constant) =
+        # 27034 per 8-atom cell, / 8
+        values=dict(E_g=0.108, a0=3379.2549287),
         cell=_SI_CELL,
         note=(
             "UNVERIFIED. Legacy a0_per_au3 = 25.4 gives 3380 per atom, against "

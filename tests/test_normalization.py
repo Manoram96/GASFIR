@@ -313,15 +313,15 @@ def test_crystal_a0_box_is_the_per_atom_box_whatever_the_cell():
         assert p["a0"].value == pytest.approx(60.0 / 18)
 
 
-def test_legacy_per_volume_a0_enters_per_atom():
-    """a0_per_au3 is converted per atom, never left per cell for the kernel."""
-    cell = Cell.cubic(6.74, 8)
-    p = setup_parameters(
-        dict(E_g=0.235, a0_per_au3=0.35, a1=14.0, a2=1.7, a3=-3.0),
-        is_crystal=True,
-        cell=cell,
-    )
-    assert p["a0"].value == pytest.approx(0.35 * 6.74**3 / 8)
+@pytest.mark.parametrize("key", ["a0_per_au3", "lattice_constant_au"])
+def test_legacy_per_volume_input_is_refused(key):
+    """a0 enters per atom only; legacy per-volume input must be converted."""
+    with pytest.raises(ValueError, match="per atom"):
+        setup_parameters(
+            {"E_g": 0.235, "a0": 13.4, key: 0.35, "a1": 14.0},
+            is_crystal=True,
+            cell=Cell.cubic(6.72, 8),
+        )
 
 
 def test_legacy_per_cell_a0_enters_per_atom():

@@ -2215,7 +2215,6 @@ def setup_parameters(
     fixed_params: Optional[Sequence[str]] = None,
     is_crystal: bool = False,
     param_bounds: Optional[Dict[str, tuple]] = None,
-    lattice_constant_au: Optional[float] = None,
     cell: Optional[Cell] = None,
     a0_units: str = "per_atom",
     gap_window_ev: Optional[float] = GAP_WINDOW_EV,
@@ -2251,9 +2250,6 @@ def setup_parameters(
         param_bounds: Explicit ``{name: (min, max)}`` overrides.  These win
             over the physics bounds above, so an unusual material is never
             locked out.
-        lattice_constant_au: Legacy's cubic-only form; used to build a ``Cell``
-            when one is not supplied and ``n_atoms`` can be taken from
-            ``params_dict["n_atoms"]``.
         cell: The simulation cell of the data.  Required for crystals.
         a0_units: Unit of ``params_dict['a0']``.  The canonical store is
             ``"per_atom"``; pass ``"per_cell"`` to hand in a legacy value,
@@ -2263,10 +2259,19 @@ def setup_parameters(
         verbose: Print the cell and the per-atom conversion it defines.
 
     Raises:
-        CellRequiredError: ``is_crystal`` without a usable ``cell``.
+        CellRequiredError: ``is_crystal`` without a ``cell``.
+        ValueError: A legacy ``a0_per_au3`` / ``lattice_constant_au`` entry.
+            Convert it once to a per-atom ``a0``, as the parameter store does.
     """
+    legacy = {"a0_per_au3", "lattice_constant_au"} & set(params_dict)
+    if legacy:
+        raise ValueError(
+            f"{sorted(legacy)}: legacy per-volume input is not accepted.  a0 is "
+            f"per atom -- convert once with convert_units(a0_per_au3, cell, "
+            f"'per_bohr3', 'per_atom'), using the lattice constant legacy used."
+        )
     param_bounds = dict(param_bounds or {})
-    cell = _resolve_cell(params_dict, is_crystal, cell, lattice_constant_au)
+    cell = _resolve_cell(is_crystal, cell)
     if cell is not None:
         cell.warn_if_unexpected()
         if verbose:
@@ -2294,22 +2299,8 @@ def setup_parameters(
 
     out = Parameters()
     for name, val in params_dict.items():
-        if name == "lattice_constant_au":
-            continue
         if name in fixed_names:
             out.add(name, val, vary=False)
-            continue
-
-        if name == "a0_per_au3" and is_crystal:
-            # Legacy's per-volume a0, converted per atom through the cell --
-            # never left per cell, which would hand the kernel the wrong a0.
-            assert cell is not None  # _resolve_cell raised for a crystal without
-            a0 = convert_units(val, cell, "per_bohr3", "per_atom")
-            lo, hi = param_bounds.get("a0", (None, None))
-            if lo is None:
-                off = relative_bound * abs(a0)
-                lo, hi = max(1e-8, a0 - off), a0 + off
-            out.add("a0", a0, vary=True, min=lo, max=hi)
             continue
 
         if name in param_bounds:
@@ -2336,38 +2327,16 @@ def setup_parameters(
     return out
 
 
-def _resolve_cell(
-    params_dict: Dict[str, float],
-    is_crystal: bool,
-    cell: Optional[Cell],
-    lattice_constant_au: Optional[float],
-) -> Optional[Cell]:
-    """The cell to normalize against, or ``None`` for an atomic target.
-
-    Accepts legacy's cubic ``lattice_constant_au`` as a fallback, but only
-    together with an atom count: the basis is not derivable from a lattice
-    constant, and silently assuming one would be the 4x error that
-    :meth:`Cell.validate` exists to catch.
-    """
-    if cell is not None:
+def _resolve_cell(is_crystal: bool, cell: Optional[Cell]) -> Optional[Cell]:
+    """The data's simulation cell, or ``None`` for an atomic target."""
+    if cell is not None or not is_crystal:
         return cell
-    if not is_crystal:
-        return None
-    lat = lattice_constant_au
-    if lat is None:
-        lat = params_dict.get("lattice_constant_au")
-    n_atoms = params_dict.get("n_atoms")
-    if lat is not None and n_atoms:
-        return Cell.cubic(
-            float(lat), int(n_atoms), name=None, source="lattice_constant_au"
-        )
     raise CellRequiredError(
-        "A crystal retrieval needs the cell its data's Y was counted over, to "
-        "normalize a0 per atom and set the global-search box.  Pass "
-        "cell=Cell.orthorhombic((a, b, c), n_atoms) -- or Cell.cubic(a, "
-        "n_atoms) -- using the cell THE SIMULATION RAN AT.  Lattice constants "
-        "alone are not enough: the atom count for that same cell is required, "
-        "because the basis cannot be derived from them."
+        "A crystal retrieval needs the simulation cell its data came from, "
+        "stored with the result so the per-atom a0 can be re-expressed per cell "
+        "or per volume.  Pass cell=Cell.orthorhombic((a, b, c), n_atoms) -- or "
+        "Cell.cubic(a, n_atoms) -- using the cell THE SIMULATION RAN AT, the "
+        "same one Y was converted per atom with."
     )
 
 
