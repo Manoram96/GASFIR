@@ -361,3 +361,15 @@ def test_mismatched_volume_and_atom_count_is_caught():
     assert mismatched.to_per_atom(1.0) == pytest.approx(4 * good.to_per_atom(1.0))
     msg = mismatched.validate()
     assert msg is not None and "simulation actually ran at" in msg
+
+
+def test_cold_start_box_contains_the_sio2_tbmbj_optimum():
+    """a3 = -30 fits SiO2 TBmBJ (red-chi2 0.6); a cold start must reach it."""
+    from gasfir_jax.parameter_sets import get_parameters
+    from gasfir_jax.retrieval import cold_start_params
+
+    stored = get_parameters("SiO2_TBmBJ").values
+    _, bounds = cold_start_params(stored, cell=SIO2)
+    for k in ("a0", "a1", "a3"):
+        lo, hi = bounds[k]
+        assert lo <= stored[k] <= hi, k

@@ -120,6 +120,8 @@ __all__ = [
     "format_validation_report",
     "generate_validation_latex",
     "generate_validation_heatmap",
+    "scan_curves",
+    "generate_points_plot",
     "METRIC_SPECS",
     "retrieve",
 ]
@@ -2382,7 +2384,11 @@ def cold_start_params(
         "a0": (1e-3, 1e3) if cell is None else A0_PER_ATOM_BOUNDS,
         "a1": (0.5, 20.0),
         "a2": (0.0, 10.0),
-        "a3": (-5.0, 5.0),
+        # Down to -50: SiO2 TBmBJ fits at a3 = -30 (with a1 ~ 1), so a box
+        # ending at -5 would exclude a known optimum.  The cost is that very
+        # negative a3 with large a1 makes exp() overflow; those evaluations
+        # come back non-finite and the derivative-free search rejects them.
+        "a3": (-50.0, 5.0),
         "a4": (-5.0, 5.0),
     }
     e_g = float(initial["E_g"])
@@ -3708,4 +3714,188 @@ def generate_trace_plot(
     axes[-1].set_xlabel("step")
     fig.tight_layout()
     fig.savefig(str(path), bbox_inches="tight")
+    plt.close(fig)
+
+
+# ---------------------------------------------------------------------------
+# Data and fit against wavelength, for field-resolved scans (solids)
+# ---------------------------------------------------------------------------
+
+
+def scan_curves(
+    values: Dict[str, float],
+    fields_VA: Sequence[float],
+    wavelengths_nm: Sequence[float],
+    fwhm_cycles: float = 1.0,
+    cep: float = 0.0,
+    return_electron_density: bool = True,
+    n_buckets: int = 4,
+    dT_target: float = 1e-3,
+) -> np.ndarray:
+    """The model on a field x wavelength grid, per atom like ``a0`` and ``Y``.
+
+    What :func:`generate_points_plot` draws as lines.  Each (field,
+    wavelength) pair is one pulse; the wavelengths are split into
+    ``n_buckets`` shared grids so a short pulse is not evaluated on the
+    longest one's window.
+
+    Args:
+        values: Kernel parameters, e.g. ``result.params.values_dict``.
+        fields_VA: Peak fields, V/A.
+        wavelengths_nm: Central wavelengths, nm.
+        fwhm_cycles: Pulse FWHM in optical cycles.
+        cep: Carrier-envelope phase, rad.
+        return_electron_density: The bare rate integral (uncapped ``n_e``),
+            as fitted for solids, instead of ``1 - exp(-integral)``.
+        n_buckets: Shared grids to split the wavelengths into.
+        dT_target: Accuracy target of the automatic ``dT``, as in
+            :func:`~gasfir_jax.datasets.build_dataset`.  Pass the fit's own
+            value, so the curves are evaluated as the fit was.
+
+    Returns:
+        ``(len(fields_VA), len(wavelengths_nm))``.
+    """
+    import pandas as pd
+
+    from .datasets import build_dataset
+    from .kernel import KernelParams
+    from .observables import ionization_probability_batch
+    from .units import AtomicUnits
+
+    params = KernelParams(
+        **{k: float(v) for k, v in values.items() if k in KernelParams._fields}
+    )
+    wl = np.asarray(wavelengths_nm, dtype=float)
+    out = np.empty((len(fields_VA), len(wl)))
+    for idx in np.array_split(np.argsort(wl), min(n_buckets, len(wl))):
+        rows = [
+            dict(
+                wavel=wl[j],
+                intens=float(
+                    AtomicUnits.field_au_to_intensity_Wcm2(AtomicUnits.VA_to_au(e0))
+                ),
+                cep=cep,
+                FWHM_OC=fwhm_cycles,
+                Y=0.0,
+                i_field=i,
+                i_wl=j,
+            )
+            for i, e0 in enumerate(fields_VA)
+            for j in idx
+        ]
+        table = pd.DataFrame(rows)
+        ds = build_dataset(table, dT_target=dT_target)
+        y = ionization_probability_batch(
+            ds.fields,
+            ds.grid,
+            params,
+            return_electron_density=return_electron_density,
+        )
+        out[table.i_field.to_numpy(), table.i_wl.to_numpy()] = np.asarray(y)
+    return out
+
+
+def generate_points_plot(
+    fit,
+    path,
+    held_out=None,
+    excluded=None,
+    curves: Optional[Dict[str, Any]] = None,
+    cell: Optional[Cell] = None,
+    title: Optional[str] = None,
+) -> None:
+    """Data and fit against wavelength, coloured by peak field.
+
+    Fitted points are open black circles, held-out points are filled in
+    their field's colour, and points excluded from both (e.g. below a noise
+    floor) are grey crosses, so the figure shows at a glance what the fit saw.
+
+    Args:
+        fit: DataFrame of the fitted points: ``wavel`` (nm), ``E0`` (V/A),
+            ``Y`` (per atom).
+        path: Output file; the format follows the suffix.
+        held_out: Validation points, same columns; optional.
+        excluded: Points left out of fit and validation; optional.
+        curves: ``{"fields_VA", "wavelengths_nm", "Y"}``, ``Y`` from
+            :func:`scan_curves`; one line per field.
+        cell: Plot ``n_e`` per nm^3, converted from per atom through the
+            cell, instead of ``Y`` per atom.
+        title: Figure title.
+    """
+    try:
+        import matplotlib
+
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+        from matplotlib.lines import Line2D
+    except ImportError as e:  # pragma: no cover - optional extra
+        raise ImportError(
+            "generate_points_plot needs `matplotlib`: pip install matplotlib"
+        ) from e
+
+    # Y per atom -> n_e per nm^3 (1 nm = 1 / 0.0529177 bohr).
+    scale = (
+        1.0
+        if cell is None
+        else convert_units(1.0, cell, "per_atom", "per_bohr3") / 0.0529177210903**3
+    )
+    sets = [s for s in (fit, held_out, excluded) if s is not None and len(s)]
+    fields = [float(e) for s in sets for e in s.E0]
+    if curves is not None:
+        fields += [float(e) for e in curves["fields_VA"]]
+    norm = matplotlib.colors.Normalize(min(fields), max(fields))
+    cmap = plt.get_cmap("tab20b")
+
+    fig, ax = plt.subplots(figsize=(6.4, 4.2))
+    handles = []
+    if curves is not None:
+        x = np.asarray(curves["wavelengths_nm"]) / 1e3
+        for e0, y in zip(curves["fields_VA"], np.asarray(curves["Y"])):
+            # A log axis cannot draw a model that has rounded to <= 0, and a
+            # line dropped to the bottom edge would read as data.
+            ax.plot(x, np.where(y > 0, y * scale, np.nan), color=cmap(norm(e0)), lw=1)
+        handles.append(Line2D([], [], color="0.5", lw=1, label="GASFIR fit"))
+    if held_out is not None and len(held_out):
+        ax.scatter(
+            held_out.wavel / 1e3,
+            held_out.Y * scale,
+            c=cmap(norm(held_out.E0.to_numpy(float))),
+            s=18,
+            zorder=3,
+        )
+        handles.append(Line2D([], [], marker="o", ls="", color="0.5", label="Held out"))
+    if excluded is not None and len(excluded):
+        ax.scatter(
+            excluded.wavel / 1e3,
+            excluded.Y * scale,
+            marker="x",
+            color="0.45",
+            s=26,
+            zorder=3,
+        )
+        handles.append(
+            Line2D([], [], marker="x", ls="", color="0.45", label="Excluded")
+        )
+    ax.scatter(
+        fit.wavel / 1e3,
+        fit.Y * scale,
+        facecolors="none",
+        edgecolors="k",
+        s=34,
+        zorder=4,
+    )
+    handles.append(
+        Line2D([], [], marker="o", ls="", mfc="none", mec="k", label="Fitted")
+    )
+
+    ax.set_yscale("log")
+    ax.set_xlabel(r"Wavelength ($\mu$m)")
+    ax.set_ylabel(r"$n_e$ (nm$^{-3}$)" if cell is not None else "Y per atom")
+    ax.legend(handles=handles, fontsize=7, loc="lower left")
+    sm = matplotlib.cm.ScalarMappable(norm=norm, cmap=cmap)
+    fig.colorbar(sm, ax=ax, label=r"Field $E_0$ (V/$\AA$)")
+    if title:
+        ax.set_title(title)
+    fig.tight_layout()
+    fig.savefig(str(path), bbox_inches="tight", dpi=150)
     plt.close(fig)
