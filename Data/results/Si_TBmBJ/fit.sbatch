@@ -26,6 +26,13 @@ export XLA_PYTHON_CLIENT_MEM_FRACTION=0.90
 # of the 36 GB above keeps every bucket in one pass, with margin, and also
 # sizes the MCMC walker batches.
 export GASFIR_JAX_MEM_FRACTION=0.60
+# The pulse data is captured in the compiled objective as constants, and
+# XLA's constant folding then precomputes the kernel's gathers into it: GBs
+# of baked-in arrays.  On the GPU that program failed to load next to the
+# 90 % preallocation (CUDA_ERROR_OUT_OF_MEMORY loading the CUBIN).  Measured
+# on CPU without the pass: compile 26.5 -> 0.9 s, evaluation 0.83 -> 0.39 s,
+# chi2 identical to 5e-14.
+export XLA_FLAGS="${XLA_FLAGS:+$XLA_FLAGS }--xla_disable_hlo_passes=constant_folding"
 
 nvidia-smi --query-gpu=name,memory.total --format=csv
 python -u Data/results/Si_TBmBJ/fit.py "$@"
