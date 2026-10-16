@@ -22,9 +22,8 @@ Data_to_archive/**  linguist-vendored
 scratch/**          linguist-documentation
 jupyter_logs/**     linguist-documentation
 
-# Per-material parameter sets and their supporting files.
-*_TBmBJ/**          linguist-documentation
-SiO2_Ulmic/**       linguist-documentation
+# Per-material model files.  (The per-material fit results now live under
+# Data/results/, which the Data/** rule above already covers.)
 Models/**           linguist-documentation
 
 # The Keldysh derivation: a LaTeX document and the SymPy script that writes it.

@@ -1,0 +1,37 @@
+# Si xc_PZ: single-pulse TDDFT runs, n_ex from <sys>_nex.data, J/A/E from <sys>_rt.data | created 2026-10-08T13:53:18, git 58e16e3
+# n_e_final: linear fit of the last 10 n_ex points at t_end_au (final_fit_dev = rel. deviation from the last point); rt series every 1 a.u.
+# columns: shape = ae_shape1, fwhm_optcyc = FWHM in optical cycles, cep = phi_cep1 (x 2pi), pol = epdir_re1; status: complete / incomplete (stopped after the pulse) / unknown
+# path: absolute run directory = run ID (its input_tddft.inp has every setting)
+# units: time_au, dt_au, Jm, Ac_ext, E_ext a.u.; n_e, n_h per unit cell; wavelength_nm nm; E0_V_A V/A
+# conversion: 1 a.u. time = 0.02418884 fs; 1 a.u. field = 51.42207 V/A
+# series: Si_xc_PZ_nex.csv.gz, Si_xc_PZ_rt.csv.gz
+# how to read (pandas only; the indented lines are python; 'path' links the files):
+#   import pandas as pd
+#   s  = pd.read_csv('Si_xc_PZ.csv', comment='#')         # this file: one row per run
+#   T = {'time_au': float}
+#   ne = pd.read_csv('Si_xc_PZ_nex.csv.gz', comment='#', dtype=T)  # one row per (path, time_au)
+#   rt = pd.read_csv('Si_xc_PZ_rt.csv.gz', comment='#', dtype=T)   # J, A, E vs time
+#   ne = ne.merge(s, on='path')                       # attach wavelength, E0, ... to every row
+#   one = ne[(ne.wavelength_nm == 800) & (ne.E0_V_A == 0.3)]   # one run
+#   wide = ne.pivot_table(index='time_au', columns=['wavelength_nm', 'E0_V_A'], values='n_e')
+#   # single dataframe: rt rows, n_e/n_h where a projection sample exists, per-run scalars
+#   d = pd.merge_asof(rt.sort_values('time_au'),
+#                     ne[['path', 'time_au', 'n_e', 'n_h']].sort_values('time_au'),
+#                     on='time_au', by='path', direction='nearest', tolerance=1e-6)
+#   d = d.merge(s, on='path')
+wavelength_nm,E0_V_A,n_e_final,n_h_final,shape,fwhm_optcyc,cep,pol,kgrid,dt_au,status,t_end_au,final_fit_dev,path
+600,0.2,0.1530239396,0.1530684921,Acos8,1,0,z,16x16x16,0.05,complete,544.75,2.105344569e-05,/viper/u1/gaf/SALMON_data/results/Si/tddft/xc_PZ/kgrid_16x16x16/dt0.05/w600_E0.2V_per_A_fwhm1optical_cycle
+600,0.3,0.4423713504,0.4431697817,Acos8,1,0,z,16x16x16,0.05,complete,544.75,2.534952061e-05,/viper/u1/gaf/SALMON_data/results/Si/tddft/xc_PZ/kgrid_16x16x16/dt0.05/w600_E0.3V_per_A_fwhm1optical_cycle
+600,0.4,1.069527089,1.07516557,Acos8,1,0,z,16x16x16,0.05,complete,544.75,6.217475657e-05,/viper/u1/gaf/SALMON_data/results/Si/tddft/xc_PZ/kgrid_16x16x16/dt0.05/w600_E0.4V_per_A_fwhm1optical_cycle
+700,0.2,0.1289106817,0.1289399231,Acos8,1,0,z,16x16x16,0.05,complete,618.9,2.646191477e-05,/viper/u1/gaf/SALMON_data/results/Si/tddft/xc_PZ/kgrid_16x16x16/dt0.05/w700_E0.2V_per_A_fwhm1optical_cycle
+700,0.3,0.4919877856,0.4927661721,Acos8,1,0,z,16x16x16,0.05,complete,618.9,3.109502608e-06,/viper/u1/gaf/SALMON_data/results/Si/tddft/xc_PZ/kgrid_16x16x16/dt0.05/w700_E0.3V_per_A_fwhm1optical_cycle
+700,0.4,1.008534133,1.015709125,Acos8,1,0,z,16x16x16,0.05,complete,618.9,2.165819835e-08,/viper/u1/gaf/SALMON_data/results/Si/tddft/xc_PZ/kgrid_16x16x16/dt0.05/w700_E0.4V_per_A_fwhm1optical_cycle
+800,0.2,0.1281467723,0.1281724555,Acos8,1,0,z,16x16x16,0.05,complete,693,4.66165437e-06,/viper/u1/gaf/SALMON_data/results/Si/tddft/xc_PZ/kgrid_16x16x16/dt0.05/w800_E0.2V_per_A_fwhm1optical_cycle
+800,0.3,0.3968905273,0.3978723762,Acos8,1,0,z,16x16x16,0.05,complete,693,1.068672932e-05,/viper/u1/gaf/SALMON_data/results/Si/tddft/xc_PZ/kgrid_16x16x16/dt0.05/w800_E0.3V_per_A_fwhm1optical_cycle
+800,0.4,0.7978346734,0.8076168895,Acos8,1,0,z,16x16x16,0.05,complete,693,1.009002513e-05,/viper/u1/gaf/SALMON_data/results/Si/tddft/xc_PZ/kgrid_16x16x16/dt0.05/w800_E0.4V_per_A_fwhm1optical_cycle
+900,0.2,0.09115236627,0.09117756573,Acos8,1,0,z,16x16x16,0.05,complete,767.15,7.335392871e-06,/viper/u1/gaf/SALMON_data/results/Si/tddft/xc_PZ/kgrid_16x16x16/dt0.05/w900_E0.2V_per_A_fwhm1optical_cycle
+900,0.3,0.2945374922,0.2956995771,Acos8,1,0,z,16x16x16,0.05,complete,767.15,9.568577403e-07,/viper/u1/gaf/SALMON_data/results/Si/tddft/xc_PZ/kgrid_16x16x16/dt0.05/w900_E0.3V_per_A_fwhm1optical_cycle
+900,0.4,0.7436382491,0.7554699902,Acos8,1,0,z,16x16x16,0.05,complete,767.15,1.491062189e-05,/viper/u1/gaf/SALMON_data/results/Si/tddft/xc_PZ/kgrid_16x16x16/dt0.05/w900_E0.4V_per_A_fwhm1optical_cycle
+1000,0.2,0.05991206001,0.05993766736,Acos8,1,0,z,16x16x16,0.05,complete,841.25,9.465440855e-06,/viper/u1/gaf/SALMON_data/results/Si/tddft/xc_PZ/kgrid_16x16x16/dt0.05/w1000_E0.2V_per_A_fwhm1optical_cycle
+1000,0.3,0.2860230528,0.2873302797,Acos8,1,0,z,16x16x16,0.05,complete,841.25,8.515148894e-06,/viper/u1/gaf/SALMON_data/results/Si/tddft/xc_PZ/kgrid_16x16x16/dt0.05/w1000_E0.3V_per_A_fwhm1optical_cycle
+1000,0.4,0.7162777906,0.7303443191,Acos8,1,0,z,16x16x16,0.05,complete,841.25,3.367972555e-05,/viper/u1/gaf/SALMON_data/results/Si/tddft/xc_PZ/kgrid_16x16x16/dt0.05/w1000_E0.4V_per_A_fwhm1optical_cycle

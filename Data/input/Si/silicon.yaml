@@ -1,0 +1,152 @@
+system:
+  name: "Si"
+  periodic: "y"
+  al: [
+    [10.26, 0.0, 0.0],
+    [0.0, 10.26, 0.0],
+    [0.0, 0.0, 10.26]
+  ]
+  nstate: 32
+  nelec: 32
+  nelem: 1  # Only one element type (Silicon)
+  natom: 8
+
+# Pseudopotential information for each element type
+pseudo:
+  - file_pseudo: "Si_rps.dat"  # Just the filename - path will be constructed automatically
+    izatom: 14
+    lloc_ps: 2
+    index: 1  # This index is referenced in atomic_structure
+
+# Atomic positions in reduced coordinates
+atomic_structure:
+  coordinate_type: "reduced"  # can be "reduced" or "cartesian"
+  atoms:
+    - symbol: "Si"
+      position: [0.0, 0.0, 0.0]
+      element_idx: 1  # References the pseudo index
+    - symbol: "Si"
+      position: [0.25, 0.25, 0.25]
+      element_idx: 1
+    - symbol: "Si"
+      position: [0.5, 0.0, 0.5]
+      element_idx: 1
+    - symbol: "Si"
+      position: [0.0, 0.5, 0.5]
+      element_idx: 1
+    - symbol: "Si"
+      position: [0.5, 0.5, 0.0]
+      element_idx: 1
+    - symbol: "Si"
+      position: [0.75, 0.25, 0.75]
+      element_idx: 1
+    - symbol: "Si"
+      position: [0.25, 0.75, 0.75]
+      element_idx: 1
+    - symbol: "Si"
+      position: [0.75, 0.75, 0.25]
+      element_idx: 1
+
+dft:
+  xc_functional_variations: [
+    #"PZ" #,      # Perdew-Zunger LDA
+    "TBmBJ"   # PBE revised for solids
+  ]
+  convergence:
+    nscf: 1000
+    threshold: 1.0e-10
+  kgrid_variations: [
+    [16, 16, 16]  # Starting with the k-grid from your input
+  ]
+  rgrid:
+    num_rgrid: [16, 16, 16]  
+  restart: false  # corresponds to yn_restart='n'
+
+# Analysis settings
+analysis:
+  output_tm: true  # corresponds to yn_out_tm = "y"
+
+# Time-dependent calculation parameters
+tddft:
+  dt: 0.05 # around 1.25 attoseconds
+  use_electric_field: "electric_field"  # Reference to shared configuration
+
+# Slurm resource planning for TDDFT (scripts/walltime.py). Per run, from nt and the k-grid.
+# Measured on Viper with scripts/benchmark.py (TBmBJ, 16^3 k, 4 nodes, nt=100/300, projection 'td'
+# every 100 steps included): 16x16 3529, 32x8 3830, 64x4 4000 steps/h/node. Peak memory per rank
+# 0.9 / 0.5 / 0.4 GB, fitted as GB/node = ranks_per_node*mem_rank_gb + (nk/nodes)*mem_per_k_gb.
+cluster:
+  ptmp_root: /ptmp/gaf             # scratch for TDDFT/SBE runs (or set $SALMON_PTMP)
+  steps_per_hour_per_node: 4000.0
+  steps_reference_nk: 4096         # k-points at which the rate above was measured
+  init_minutes: 10.0
+  safety: 1.3
+  shutdown_margin_min: 15.0
+  ranks_per_node: 64               # x 4 threads (benchmark winner)
+  hw_threads_per_node: 256
+  max_hours: 24.0
+  target_hours: 6.0
+  min_nodes: 1                     # small system (16 occupied orbitals, 16^3 grid)
+  max_nodes: 32                    # nproc_k = 64 * nodes must divide nk (4096: 1,2,4,...,64 nodes)
+  # memory guard: a layout is used only if mem_safety x predicted GB/node <= node_mem_gb;
+  # otherwise more nodes, then fewer ranks per node (halving) are tried
+  node_mem_gb: 512
+  mem_rank_gb: 0.2                 # fixed per-rank overhead
+  mem_per_k_gb: 0.0107             # per k-point held by a node (nproc_ob = 1)
+  mem_safety: 1.5
+  # rate_source: yaml             # nps_scan.py: 'yaml' (default when steps_per_hour_per_node is set) or 'records'
+
+# scripts/nps_scan.py: physics settings (no built-in defaults; command-line flags override).
+# Values of the first NPS scan (docs/figures/nps_si_first_scan.png).
+pumpprobe:
+  xc: TBmBJ
+  dt: 0.05                         # = tddft.dt
+  shape_n: 8                       # Acos8 envelope for both pulses
+  cubic_axes: true                 # cubic cell + grids: x, y, z equivalent before the pump (probe-only reuse)
+  pump:
+    wavelength_nm: 925.0           # 2 hv = 2.68 eV: two-photon gate, n_ex ~ E^4
+    fwhm_cycles: 1.0
+    E0_V_A: [0.3]                  # n_ex 0.14 per 8-atom cell (0.4 % of 32 valence electrons)
+    cep: [0.0]
+    pol: [0.0, 0.0, 1.0]
+  probe:
+    wavelength_nm: 1200.0
+    fwhm_cycles: 1.0
+    E0_V_A: [0.01]                 # ~3 % of the pump; J_x linear in it
+    cep: [0.0]
+    pol_nps: [1.0, 0.0, 0.0]       # orthogonal to the pump (NPS); TIPTOE uses the pump polarization
+
+sbe:
+  dt: 0.02 # around 0.5 attoseconds
+  use_electric_field: "electric_field"  # Reference to shared configuration
+  # Bands 1..nstate_sbe enter the SBE density matrix; must be > nelec/2 (=16 occupied)
+  # and <= nstate. (The old num_sbe_state: 4 / sbe_band_min/max were never passed to SALMON;
+  # 4 bands would have been valence-only, i.e. no excitation.)
+  nstate_sbe: 32
+
+# Shared electric field configuration for both TDDFT and SBE
+electric_field:
+  pulse:
+    shape: "Acos8"
+    polarization: [0.0, 0.0, 1.0]
+    variations:
+      wavelengths: [700, 800, 900, 1000, 1100, 1200, 1300, 1400, 1500]   # in nm
+      # wavelengths: [600]
+      # intensities: [1.0e12, 1.0e13, 1.0e14]  # in W/cm^2
+      field_strengths:
+        - value: 0.5
+          unit: "V/A"
+        # - value: 0.1
+        #   unit: "V/A"
+        # - value: 0.2
+        #   unit: "V/A"
+      durations: 
+        - type: "fwhm"
+          value: 1
+          unit: "optical_cycle"
+        # - type: "fwhm" 
+        #   value: 2
+        #   unit: "optical_cycle"
+        # - type: "fwhm"
+        #   value: 3
+        #   unit: "optical_cycle"
