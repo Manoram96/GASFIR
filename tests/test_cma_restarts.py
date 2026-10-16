@@ -193,3 +193,24 @@ def test_each_restart_logs_its_parameters(capsys):
     ]
     assert len(lines) == 3
     assert all(f"{n}=" in ln for ln in lines for n in ("a0", "a1", "a2", "a3"))
+
+
+# --- the plateau stop -------------------------------------------------------
+
+
+def test_default_plateau_window_is_60_generations_for_3000_evals():
+    from gasfir_jax.retrieval import PLATEAU_THR, default_plateau_window
+
+    assert PLATEAU_THR == pytest.approx(1e-3)
+    assert default_plateau_window(3000) == 60
+    assert default_plateau_window(500) == 50  # never shorter than 50
+
+
+def test_steady_slow_progress_is_not_a_plateau():
+    """0.41 % over 30 generations stopped a real Si run; under the 0.1 %-over-60
+    rule a sequence improving like that keeps going."""
+    from gasfir_jax.retrieval import PLATEAU_THR, default_plateau_window
+
+    win = default_plateau_window(3000)
+    per_gen = 0.0041 / 30
+    assert (1 - per_gen) ** win < 1 - PLATEAU_THR

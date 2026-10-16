@@ -577,7 +577,7 @@ def main() -> None:
         "--cma-plateau-window",
         type=int,
         default=None,
-        help="plateau window in generations (default max(20, budget/100))",
+        help="plateau window in generations (default max(50, budget/50))",
     )
     ap.add_argument("--phases", default="global,local,mcmc")
     ap.add_argument("--mcmc-steps", type=int, default=400)

@@ -62,6 +62,9 @@ DT_TARGET = 1e-3
 INITIAL, BOUNDS = cold_start_params(get_parameters(NAME).values, cell=CELL)
 INITIAL["m_eff"] = 0.2
 BOUNDS["m_eff"] = (0.02, 2.0)
+#: a2 >= 0: the stored set's a2 = -0.32 gives a 1800 nm TIPTOE trace whose
+#: side lobes outgrow the zero-delay peak, unlike the probe field it samples.
+BOUNDS["a2"] = (0.0, BOUNDS["a2"][1])
 FIXED = ["a4"]
 # -----------------------------------------------------------------------------
 
@@ -153,9 +156,22 @@ def main():
     ap.add_argument("--phases", default="global,local,mcmc")
     ap.add_argument("--cma-evals", type=int, default=3000)
     ap.add_argument("--cma-restarts", type=int, default=None)
+    ap.add_argument(
+        "--cma-plateau",
+        type=float,
+        default=None,
+        help="plateau stop threshold; default: the package's (0.1 %%); 0 = off",
+    )
     ap.add_argument("--mcmc-steps", type=int, default=3000)
     ap.add_argument("--plot-only", action="store_true")
     ap.add_argument("--out", type=Path, default=HERE, help="default: this folder")
+    ap.add_argument(
+        "--start-from",
+        type=Path,
+        default=None,
+        help="start from a saved result's values, e.g. the *_local_result.json "
+        "a run writes before MCMC; use with --phases local,mcmc",
+    )
     args = ap.parse_args()
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -168,8 +184,13 @@ def main():
         result = load_result(result_path)
     else:
         sets = build_buckets(fitted)
+        initial = dict(INITIAL)
+        if args.start_from is not None:
+            start = load_result(args.start_from).params
+            initial.update({k: start[k].value for k in initial if k in start})
+            print(f"starting from {args.start_from}: {initial}")
         params = setup_parameters(
-            INITIAL,
+            initial,
             fixed_params=FIXED,
             is_crystal=True,
             cell=CELL,
@@ -181,6 +202,11 @@ def main():
             output_dir=str(out),
             cell=CELL,
             cma_maxfevals=args.cma_evals,
+            **(
+                {}
+                if args.cma_plateau is None
+                else {"cma_plateau_thr": args.cma_plateau}
+            ),
             **(
                 {} if args.cma_restarts is None else {"cma_restarts": args.cma_restarts}
             ),

@@ -73,8 +73,19 @@ from .normalization import (
 #: the optimiser may explore and what may be reported never disagree.
 SOFT_BOUND_WIDTHS = 3.0
 
-#: Plateau rule from legacy ``retrieval.py:818-859``.
-PLATEAU_THR = 0.005
+#: Plateau rule: stop when the best chi2 improves by less than this fraction
+#: over :func:`default_plateau_window` generations.  Legacy (``retrieval.py:818-859``)
+#: used 0.5 % over ``max(20, budget // 100)``; that stopped a Si TBmBJ run at
+#: red-chi2 39 with 67 % of its budget unused, while it was still improving
+#: 1-2 % every few generations (0.41 % over the last 30).  Stricter on both
+#: axes, so the rule only fires on a genuine stall.
+PLATEAU_THR = 0.001
+
+
+def default_plateau_window(budget: int) -> int:
+    """Default plateau window in generations for a budget of ``budget`` evals."""
+    return max(50, budget // 50)
+
 
 __all__ = [
     "Parameter",
@@ -281,14 +292,14 @@ class RetrievalConfig:
     #: :attr:`cma_plateau_window` generations.  ``<= 0`` disables the rule and
     #: lets the search spend its whole budget.
     #:
-    #: Inherited from legacy unchanged, and worth questioning: with popsize 8 in
-    #: 5 dimensions the default window is 20 generations, which is about where
-    #: covariance adaptation has *begun*.  Progress is legitimately slow until
-    #: the covariance has learned the valley, and that is exactly the signature
-    #: this rule reads as convergence.
+    #: Default 0.1 %, stricter than legacy's 0.5 % (see :data:`PLATEAU_THR`).
+    #: A short window is the trap: progress is legitimately slow while the
+    #: covariance is still learning the valley, and that is exactly the
+    #: signature a loose rule reads as convergence.
     cma_plateau_thr: float = PLATEAU_THR
-    #: Plateau window in generations.  ``None`` uses legacy's
-    #: ``max(20, budget // 100)``.
+    #: Plateau window in generations.  ``None`` uses
+    #: ``max(50, budget // 50)`` -- 60 for a 3000-evaluation budget, against
+    #: legacy's ``max(20, budget // 100)`` = 30.
     cma_plateau_window: Optional[int] = None
     #: Extra CMA-ES runs from fresh starting points, best kept.
     #:
@@ -801,7 +812,7 @@ def _global_search_once(
     # diverges from legacy's and the evaluation count stops matching what the
     # objective actually saw.  Measured: same seed and budget gave chi2 2.15e4
     # here against legacy's 9.57e3 until this was made a plain loop.
-    plateau_win = int(config.cma_plateau_window or max(20, budget // 100))
+    plateau_win = int(config.cma_plateau_window or default_plateau_window(budget))
     every = int(config.cma_progress_every or max(1, budget // 50))
     n_data = int(np.asarray(f(params.to_vector())).size)
     history: List[float] = []
@@ -2123,6 +2134,39 @@ def retrieve(
 
     m_info = None
     if "mcmc" in want:
+        if l_info is not None and config.output_dir:
+            # The optimum is otherwise only written after sampling, so a crash
+            # there lost the whole run.  Restart from this with
+            # ``--start-from`` and ``--phases local,mcmc``.
+            from pathlib import Path
+
+            local_path = Path(config.output_dir) / (
+                f"{config.medium_name}_local_result.json"
+            )
+            save_result(
+                RetrievalResult(
+                    params=params,
+                    var_names=params.free_names,
+                    chisqr=float(l_info["chi2"]),
+                    redchi=float(l_info["chi2"])
+                    / max(n_data - len(params.free_names), 1),
+                    ndata=n_data,
+                    nvarys=len(params.free_names),
+                    covar=cov,
+                    method=",".join(ran),
+                    timings=dict(timings),
+                    cell=config.cell,
+                ),
+                local_path,
+            )
+            if config.verbose:
+                print(f"    [local] optimum saved to {local_path}", flush=True)
+        # Every program compiled so far stays loaded on the device, outside
+        # XLA's preallocated pool.  After 16 CMA runs and the LM Jacobian that
+        # filled the remaining headroom on an A100, and the first MCMC step
+        # failed to load a kernel (CUDA_ERROR_OUT_OF_MEMORY).  Recompiling the
+        # objective costs about a second.
+        jax.clear_caches()
         # Same widening the Laplace step applied, so both phases describe one
         # posterior.  redchi >> 1 means the stated sigma is optimistic; the
         # honest reading is that the true uncertainty is sqrt(redchi) larger.
