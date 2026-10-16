@@ -124,7 +124,7 @@ MEDIA = {
     # atom; the data's own Y is n_e per 18-atom cell, and the conversion is
     # what the cell is for.
     "SiO2": dict(
-        csv="SiO2_TBmBJ_P_fit.csv",
+        csv="SiO2_xc_TBmBJ.csv",
         intensity=None,
         E_g=0.366,
         start=dict(a0=3.333, a1=1.015, a2=4.0, a3=-30.0),

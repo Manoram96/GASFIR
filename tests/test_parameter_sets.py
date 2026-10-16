@@ -53,19 +53,30 @@ def test_si_is_outside_the_default_box():
 
 
 @pytest.mark.parametrize(
-    "name,per_bohr3,per_cell",
+    "name,per_bohr3,per_cell,cell_ratio",
     [
-        ("SiO2_Ulmic", 0.0194, 29.59),
-        ("SiO2_TBmBJ", 0.03934, 60.0),  # per_bohr3 is legacy's rounded value
-        ("Diamond_TBmBJ", 0.35, 107.2),
-        ("Si_TBmBJ", 25.4, 27033.0),
+        ("SiO2_Ulmic", 0.0194, 29.59, 1.0),
+        ("SiO2_TBmBJ", 0.03934, 60.0, 1.0),  # per_bohr3 is legacy's rounded value
+        # Legacy divided by 6.74 / 10.21 bohr; the cells are now SALMON's
+        # 6.72 / 10.26, so only per-bohr^3 moves, by (a_legacy / a_salmon)^3.
+        ("Diamond_TBmBJ", 0.35, 107.2, (6.74 / 6.72) ** 3),
+        ("Si_TBmBJ", 25.4, 27033.0, (10.21 / 10.26) ** 3),
     ],
 )
-def test_solid_conversions_match_legacy(name, per_bohr3, per_cell):
-    """Converting back must give legacy's own a0_per_au3 and per-cell figure."""
+def test_solid_conversions_match_legacy(name, per_bohr3, per_cell, cell_ratio):
+    """Legacy's per-cell figure is reproduced exactly; its a0_per_au3 up to the
+    change of cell volume."""
     ps = PARAMETER_SETS[name]
-    assert ps.a0_in("per_bohr3") == pytest.approx(per_bohr3, rel=1e-3)
     assert ps.a0_in("per_cell") == pytest.approx(per_cell, rel=1e-3)
+    assert ps.a0_in("per_bohr3") == pytest.approx(per_bohr3 * cell_ratio, rel=1e-3)
+
+
+@pytest.mark.parametrize("name,a", [("Diamond_TBmBJ", 6.72), ("Si_TBmBJ", 10.26)])
+def test_cubic_cells_are_salmons(name, a):
+    """The cell must be the one the SALMON data's n_e is counted over."""
+    cell = PARAMETER_SETS[name].cell
+    assert cell.n_atoms == 8
+    assert cell.volume_au3 == pytest.approx(a**3)
 
 
 def test_sio2_tbmbj_is_the_documented_sixty_per_cell():

@@ -35,8 +35,23 @@ _SIO2_CELL = Cell.orthorhombic(
     name="SiO2",
     source="SALMON, alpha-quartz",
 )
-_DIAMOND_CELL = Cell.cubic(6.74, 8, name="Diamond", source="conventional cubic cell")
-_SI_CELL = Cell.cubic(10.21, 8, name="Si", source="conventional cubic cell")
+# The 8-atom conventional cubic cells SALMON simulates (config/diamond.yaml and
+# config/silicon.yaml, al in bohr), so n_e "per cell" in the data and a0 per
+# cell here count over the same 8 atoms.
+_DIAMOND_CELL = Cell.cubic(
+    6.72, 8, name="Diamond", source="SALMON config/diamond.yaml, cubic, 8 atoms"
+)
+_SI_CELL = Cell.cubic(
+    10.26, 8, name="Si", source="SALMON config/silicon.yaml, cubic, 8 atoms"
+)
+
+# The lattice constants legacy divided by to get its a0_per_au3.  They differ
+# from SALMON's (diamond 6.74 vs 6.72, Si 10.21 vs 10.26 bohr), so per-atom a0
+# is reconstructed with *these*: the fitted quantity is per cell, and using the
+# SALMON cell here would shift it by (a_legacy / a_salmon)^3 -- +0.9 % for
+# diamond, -1.5 % for Si -- for no physical reason.  Only the per-bohr^3
+# figure changes with the cell.
+_LEGACY_DIAMOND_A, _LEGACY_SI_A = 6.74, 10.21
 
 
 @dataclass(frozen=True)
@@ -140,12 +155,15 @@ PARAMETER_SETS: Dict[str, ParameterSet] = {
         ),
     ),
     "Diamond_TBmBJ": ParameterSet(
-        values=dict(E_g=0.235, a0=0.35 * _DIAMOND_CELL.omega_ws, a1=14.0),
+        values=dict(E_g=0.235, a0=0.35 * _LEGACY_DIAMOND_A**3 / 8, a1=14.0),
         cell=_DIAMOND_CELL,
-        note="diamond, TBmBJ. Legacy a0_per_au3 = 0.35, lattice constant 6.74 bohr.",
+        note=(
+            "diamond, TBmBJ. Legacy a0_per_au3 = 0.35 at lattice constant "
+            "6.74 bohr; per bohr^3 it is 0.353 in the SALMON 6.72 bohr cell."
+        ),
     ),
     "Si_TBmBJ": ParameterSet(
-        values=dict(E_g=0.108, a0=25.4 * _SI_CELL.omega_ws),
+        values=dict(E_g=0.108, a0=25.4 * _LEGACY_SI_A**3 / 8),
         cell=_SI_CELL,
         note=(
             "UNVERIFIED. Legacy a0_per_au3 = 25.4 gives 3380 per atom, against "
