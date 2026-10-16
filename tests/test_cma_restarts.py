@@ -180,3 +180,16 @@ def test_restarts_are_reproducible():
         )[1]["restarts"]
 
     assert run() == pytest.approx(run())
+
+
+def test_each_restart_logs_its_parameters(capsys):
+    """The log must show every restart's best point, not only the winner's."""
+    cfg = RetrievalConfig(cma_seed=3, verbose=True, cma_restarts=2, cma_maxfevals=60)
+    run_global_search(_multimodal(), _params(), cfg)
+    lines = [
+        ln
+        for ln in capsys.readouterr().out.splitlines()
+        if ln.startswith("    [cma]   a0=")
+    ]
+    assert len(lines) == 3
+    assert all(f"{n}=" in ln for ln in lines for n in ("a0", "a1", "a2", "a3"))

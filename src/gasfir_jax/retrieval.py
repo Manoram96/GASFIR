@@ -993,6 +993,13 @@ def run_global_search(
                 f"  ({info['n_generations']} gen, {info['stop_reason']}){mark}",
                 flush=True,
             )
+            # The run's best point, so the log shows which basin each restart
+            # found -- otherwise only the overall winner is ever reported.
+            print(
+                "    [cma]   "
+                + "  ".join(f"{n}={out[n].value:.6g}" for n in out.free_names),
+                flush=True,
+            )
     assert best_info is not None and best_out is not None
     best_info = dict(best_info)
     best_info.update(
@@ -2405,15 +2412,16 @@ def cold_start_params(
         # Wide, because without a cell the units of Y are unknown and any
         # narrower box would be a guess about someone else's normalization.
         "a0": (1e-3, 1e3) if cell is None else A0_PER_ATOM_BOUNDS,
-        # Wide boxes for a search from scratch.  a1 up to 100: the legacy
-        # diamond fit sat at a1 ~ 70 in one basin.  a2 and a3 to +-50: SiO2
+        # Wide boxes for a search from scratch.  a1 up to 30: the stored sets
+        # and the legacy Si fit all have a1 <= 19, and a large a1 is what
+        # turns a very negative a2 or a3 into overflow (below).  a2 and a3 to +-50: SiO2
         # TBmBJ fits at a3 = -30 (with a1 ~ 1), so a box ending at -5 would
         # exclude a known optimum, and a2 weights the other damping term the
         # same way.  The cost: the damping is -a1 * (a2 xi1 + a3 xi2 ...), so a
         # very negative a2 or a3 with a large a1 turns decay into growth and
         # exp() overflows.  Those evaluations come back non-finite and the
         # derivative-free search rejects them; expect more of them in this box.
-        "a1": (0.5, 100.0),
+        "a1": (0.5, 30.0),
         "a2": (-50.0, 50.0),
         "a3": (-50.0, 50.0),
         "a4": (-5.0, 5.0),
