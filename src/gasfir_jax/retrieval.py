@@ -64,7 +64,6 @@ from .normalization import (
     CellRequiredError,
     convert_units,
     gap_bounds,
-    normalize_residual,
 )
 
 #: How many taper widths past a bound the search may go, and therefore how far a
@@ -94,7 +93,6 @@ __all__ = [
     "Cell",
     "CellRequiredError",
     "convert_units",
-    "normalize_residual",
     "gap_bounds",
     "A0_PER_ATOM_BOUNDS",
     "GAP_WINDOW_EV",
@@ -331,9 +329,9 @@ class RetrievalConfig:
     #: **If CMA-ES is taking too long and your bounds are well known, reduce
     #: this.**  Restarts buy coverage of a box you are unsure about; a box you
     #: trust does not need 15 of them, and 4 or even 0 is reasonable when the
-    #: starting point is already close.  Narrowing the bounds -- via a cell
-    #: for ``a0`` and the gap at Gamma for ``E_g`` -- is the cheaper fix, and
-    #: does more good.
+    #: starting point is already close.  Narrowing the bounds -- the
+    #: per-atom box for ``a0`` and the gap at Gamma for ``E_g`` -- is the
+    #: cheaper fix, and does more good.
     cma_restarts: int = 15
     #: Population multiplier per restart, as in IPOP-CMA-ES.
     #:
@@ -554,8 +552,10 @@ class RetrievalConfig:
     #: legacy's equivalent default is 1.0, which permits rounding right up to
     #: the 1-sigma boundary and is more aggressive than is usually wanted.
     snap_dchi2_budget: float = 0.25
-    #: The cell the data's ``Y`` is counted over.  Required for crystals;
-    #: see :class:`~gasfir_jax.normalization.Cell`.  Recorded on the result.
+    #: The simulation cell of a solid's data, which ``Y`` was converted to per
+    #: atom with.  Required for crystals, as metadata: the fit does not use
+    #: it.  Recorded on the result so ``a0`` can be re-expressed per cell or
+    #: per volume -- see :class:`~gasfir_jax.normalization.Cell`.
     cell: Optional[Cell] = field(default=None, repr=False)
     #: Report every non-finite objective evaluation with the parameters that
     #: produced it.  Worth turning on whenever ``a4`` is free: it enters as
@@ -596,9 +596,8 @@ class RetrievalResult:
     snap_joint: Optional[Dict[str, Any]] = None
     #: chi2 at the snapped values, when snapping was applied.
     chisqr_snapped: Optional[float] = None
-    #: The cell a0 was normalized against, for crystals.  Stored with the
-    #: result because a0 is meaningless without it: the same number means
-    #: different things per cell and per atom.
+    #: The cell of a crystal's data.  ``a0`` is per atom regardless; stored so
+    #: it can be converted per cell or per volume reliably.
     cell: Optional[Cell] = None
 
 
@@ -2229,12 +2228,15 @@ def setup_parameters(
     fit move it.  Bounds are ``value +- relative_bound * |value|`` unless
     overridden.
 
+    ``a0`` is per atom, and the data the resulting fit is given must be too:
+    for a solid, ``Y`` is ``n_e`` per atom, not per cell.
+
     For a crystal, two of those bounds are set from physics instead:
 
-    * ``a0`` from :data:`~gasfir_jax.normalization.A0_PER_ATOM_BOUNDS` scaled
-      by ``cell.n_atoms``, so the box is the same physical statement whatever
-      cell the data was counted over.  ``cell`` is therefore **required** when
-      ``is_crystal`` -- see :class:`~gasfir_jax.normalization.Cell`.
+    * ``a0`` to :data:`~gasfir_jax.normalization.A0_PER_ATOM_BOUNDS`, the same
+      per-atom box as every other medium.  ``cell`` is **required** when
+      ``is_crystal``, as the metadata that records how ``Y`` was converted
+      per atom -- see :class:`~gasfir_jax.normalization.Cell`.
     * ``E_g`` to the direct gap at Gamma plus or minus ``gap_window_ev``,
       floored positive, rather than a multiplicative range.
 
@@ -2244,20 +2246,21 @@ def setup_parameters(
         fixed_params: Names held fixed.  Defaults to ``("E_g", "m_eff")`` for
             atomic media -- ``E_g`` is a measured ionization potential, not a
             fitted convenience -- and to nothing for crystals.
-        is_crystal: Fit ``m_eff``, and normalize ``a0`` against ``cell``.
+        is_crystal: Fit ``m_eff``; use the per-atom ``a0`` box and the gap
+            window; require ``cell``.
         param_bounds: Explicit ``{name: (min, max)}`` overrides.  These win
             over the physics bounds above, so an unusual material is never
             locked out.
         lattice_constant_au: Legacy's cubic-only form; used to build a ``Cell``
             when one is not supplied and ``n_atoms`` can be taken from
             ``params_dict["n_atoms"]``.
-        cell: The cell the data's ``Y`` is counted over.  Required for
-            crystals.
+        cell: The simulation cell of the data.  Required for crystals.
         a0_units: Unit of ``params_dict['a0']``.  The canonical store is
-            ``"per_atom"``; pass ``"per_cell"`` to hand in a legacy value.
+            ``"per_atom"``; pass ``"per_cell"`` to hand in a legacy value,
+            which is converted per atom on the way in.
         gap_window_ev: Half-width of the ``E_g`` window in eV; ``None`` keeps
             the relative bound.
-        verbose: Print what the cell implies for the search box.
+        verbose: Print the cell and the per-atom conversion it defines.
 
     Raises:
         CellRequiredError: ``is_crystal`` without a usable ``cell``.
@@ -2298,14 +2301,15 @@ def setup_parameters(
             continue
 
         if name == "a0_per_au3" and is_crystal:
-            lat = (
-                lattice_constant_au
-                if lattice_constant_au is not None
-                else params_dict.get("lattice_constant_au", 1.0)
-            )
-            a0 = val * lat**3
-            off = relative_bound * abs(a0)
-            out.add("a0", a0, vary=True, min=max(1e-8, a0 - off), max=a0 + off)
+            # Legacy's per-volume a0, converted per atom through the cell --
+            # never left per cell, which would hand the kernel the wrong a0.
+            assert cell is not None  # _resolve_cell raised for a crystal without
+            a0 = convert_units(val, cell, "per_bohr3", "per_atom")
+            lo, hi = param_bounds.get("a0", (None, None))
+            if lo is None:
+                off = relative_bound * abs(a0)
+                lo, hi = max(1e-8, a0 - off), a0 + off
+            out.add("a0", a0, vary=True, min=lo, max=hi)
             continue
 
         if name in param_bounds:
@@ -2379,19 +2383,18 @@ def cold_start_params(
 
     What *is* trusted, because it is not a fitted quantity:
 
-    * ``cell``, if given: ``a0`` gets
-      :data:`~gasfir_jax.normalization.A0_PER_ATOM_BOUNDS` scaled by the atom
-      count, replacing a blanket ``(1e-3, 1e3)`` that had to be wide enough for
-      any normalization anyone might have used.
+    * ``cell``, if given: the data is a solid's ``n_e`` converted per atom,
+      so ``a0`` gets the per-atom box
+      :data:`~gasfir_jax.normalization.A0_PER_ATOM_BOUNDS` rather than a
+      blanket ``(1e-3, 1e3)``.
     * ``E_g``, if the medium supplies one: the direct gap at Gamma is known
       from the band structure the data came from, so it gets a
       ``gap_window_ev`` window instead of being searched over decades.
 
     Args:
         medium_params: Stored values; only ``E_g`` is read.
-        cell: The cell the data's ``Y`` is counted over.  Without it ``a0``
-            keeps the wide default, which is the honest box when the units of
-            ``Y`` are unknown.
+        cell: The simulation cell of a solid's data.  Without it ``a0`` keeps
+            the wide default.
         gap_window_ev: Half-width of the ``E_g`` window in eV; ``None`` leaves
             ``E_g`` unbounded here.
     """

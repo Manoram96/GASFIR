@@ -7,7 +7,13 @@ SALMON reports ``n_e`` for whichever cell was specified, so running the same
 material in a supercell multiplies ``a0`` by the number of repetitions.  Two
 fits of one material can then disagree by an integer factor that is not physics.
 
-The canonical form here is therefore **per atom**:
+The canonical form here is therefore **per atom**, everywhere: ``a0`` in the
+kernel, in a fit and in the parameter store is per atom, and so is the ``Y``
+a fit is given.  For a solid the user converts first -- ``n_e`` per cell
+divided by the atoms in that cell, or ``n_e`` per volume times the volume per
+atom -- with :func:`convert_units`.  The :class:`Cell` is stored alongside the
+data and the result so that conversion can be made, and undone, reliably; the
+fit itself never rescales ``a0``.
 
 .. math::
     a_0^{\mathrm{atom}} = \frac{a_0^{\mathrm{cell}}}{N_{\mathrm{atoms}}}
@@ -63,9 +69,7 @@ __all__ = [
     "A0_UNITS",
     "BOHR_CM",
     "convert_units",
-    "normalize_residual",
     "gap_bounds",
-    "a0_bounds_for_cell",
 ]
 
 HARTREE_EV = 27.211386245988
@@ -110,13 +114,15 @@ class CellRequiredError(ValueError):
 
 @dataclass(frozen=True)
 class Cell:
-    """The cell the data's ``Y`` is counted over.
+    """The simulation cell a solid's data was produced in.
 
-    **Required for any solid.**  Without it there is no way to turn an ``n_e``
-    per cell into a per-atom number, so there is no way to put ``a0`` in a box
-    that means anything -- see :func:`a0_bounds_for_cell`.  The retrieval
-    refuses rather than guessing, because guessing here is silent: a wrong cell
-    does not fail, it rescales the published ``a0``.
+    **Required for any solid**, as metadata: it is what turns the simulation's
+    ``n_e`` per cell (or per volume) into the per-atom ``Y`` a fit is given,
+    and what turns the per-atom ``a0`` back into other units afterwards -- see
+    :func:`convert_units`.  The fit does not use it; storing it with the data
+    and the result is what keeps those conversions reliable.  The retrieval
+    refuses to run without one rather than guessing, because a wrong cell does
+    not fail, it silently rescales every converted number.
 
     Give the cell **the simulation ran at**.  A relaxed DFT geometry is
     routinely a per cent or two off the experimental lattice constant, and that
@@ -229,11 +235,10 @@ class Cell:
         )
 
     def describe(self) -> str:
-        """What the cell is, and what it is being used for.
+        """What the cell is, and the per-atom conversion it defines.
 
-        Printed when a crystal retrieval starts.  The normalization is not
-        something a user should have to read the source to discover: it
-        silently sets the box the global search explores.
+        Printed when a crystal retrieval starts, so the run log records which
+        cell the per-atom ``Y`` and ``a0`` refer to.
         """
         e = self.lattice_constants_au
         edges = (
@@ -247,26 +252,23 @@ class Cell:
             else f", angles {tuple(self.angles_deg)}"
         )
         who = f" [{self.source}]" if self.source else ""
-        lo, hi = a0_bounds_for_cell(self)
         return (
             f"  [cell] {self.name or 'unnamed'}{who}: {edges}{ang}, "
             f"{self.n_atoms} atoms\n"
             f"  [cell] V = {self.volume_au3:.4g} bohr^3, "
             f"Omega_WS = {self.omega_ws:.4g} bohr^3/atom\n"
-            f"  [cell] a0 is normalized per atom (a0_cell / n_atoms) to set the "
-            f"global-search box:\n"
-            f"  [cell]   {A0_PER_ATOM_BOUNDS[0]:g}-{A0_PER_ATOM_BOUNDS[1]:g} "
-            f"per atom  ->  a0 in [{lo:.4g}, {hi:.4g}] in this data's units.\n"
-            f"  [cell] Use the cell the simulation ran at; a0 per atom scales "
-            f"with the cell volume."
+            f"  [cell] Y and a0 are per atom: n_e per cell / {self.n_atoms}, "
+            f"or n_e per bohr^3 x {self.omega_ws:.4g}.\n"
+            f"  [cell] Use the cell the simulation ran at; converting with "
+            f"another one rescales every number."
         )
 
     def to_per_atom(self, a0_cell: float) -> float:
-        """``a0`` as fitted against this cell -> ``a0`` per atom."""
+        """A per-cell quantity (``n_e`` or ``a0``) -> per atom."""
         return float(a0_cell) / self.n_atoms
 
     def from_per_atom(self, a0_per_atom: float) -> float:
-        """``a0`` per atom -> ``a0`` in the units this cell's data uses."""
+        """A per-atom quantity (``n_e`` or ``a0``) -> per cell."""
         return float(a0_per_atom) * self.n_atoms
 
     def density(self, a0_cell: float) -> float:
@@ -343,11 +345,12 @@ A0_UNITS = ("per_atom", "per_cell", "per_bohr3", "per_cm3")
 def convert_units(value, cell: "Cell", frm: str = "per_atom", to: str = "per_cell"):
     """Re-express an ``n_e``-like quantity in another unit, via ``cell``.
 
-    This is the reason the cell is stored with the parameters.  GASFIR's
-    canonical output is per atom; an experiment counts per cell, a plot may
-    want per cm^3, and another group's supercell is different again.  All of
-    those are the same physics divided differently, and the cell is what makes
-    the division well defined.
+    This is the reason the cell is stored with the data and the parameters.
+    GASFIR works per atom -- ``Y`` in, ``a0`` out -- so a simulation's ``n_e``
+    per cell or per volume is converted *to* per atom before a fit, and the
+    result can be converted back for an experiment that counts per cell or a
+    plot that wants per cm^3.  ``a0`` converts with the same factors, since
+    the model is linear in it.
 
     Args:
         value: Scalar or array in units ``frm``.
@@ -400,46 +403,3 @@ def gap_bounds(
         raise ValueError(f"E_g must be positive, got {e_g_hartree}")
     half = float(window_ev) / HARTREE_EV
     return (max(floor, float(e_g_hartree) - half), float(e_g_hartree) + half)
-
-
-def a0_bounds_for_cell(
-    cell: Cell, per_atom_bounds: Tuple[float, float] = A0_PER_ATOM_BOUNDS
-) -> Tuple[float, float]:
-    """``a0`` bounds in the data's own units, from per-atom bounds.
-
-    The fit still carries ``a0`` in whatever units ``Y`` uses, because that is
-    what the model must reproduce.  Only the *box* is set in per-atom units --
-    which is the whole point, since that box is then the same physical
-    statement whatever cell the data was counted over.
-    """
-    lo, hi = per_atom_bounds
-    if not (0 < lo < hi):
-        raise ValueError(f"per_atom_bounds must satisfy 0 < lo < hi, got {(lo, hi)}")
-    return (cell.from_per_atom(lo), cell.from_per_atom(hi))
-
-
-def normalize_residual(residual_fn, cell: "Cell"):
-    """Wrap a residual so the fitted ``a0`` is **per atom**.
-
-    The model must reproduce the user's data in the user's own units, so
-    somewhere ``a0`` has to be multiplied back up by the atom count.  Doing it
-    here, at the boundary, means the optimiser, the stored value and the
-    reported value are all the canonical per-atom quantity, and the data's
-    units never leak past this wrapper.
-
-    Args:
-        residual_fn: ``f(values_dict) -> residuals``, expecting ``a0`` in the
-            data's units.
-        cell: The cell that data's ``Y`` is counted over.
-
-    Returns:
-        ``f(values_dict)`` expecting ``a0`` per atom.
-    """
-
-    def f(values):
-        v = dict(values)
-        if "a0" in v:
-            v["a0"] = cell.from_per_atom(v["a0"])
-        return residual_fn(v)
-
-    return f

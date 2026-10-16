@@ -13,8 +13,10 @@ For each material this does two things:
 2. Writes the fitter's table ``Data/Unprocessed/<sys>_xc_<xc>.csv``: one row
    per run, the SALMON columns plus the ones the retrieval reads (``Y``,
    ``intens``, ``wavel``, ``cep``, ``FWHM_OC``, ...), derived exactly as the
-   legacy ``Data/withFit/*_P_fit.csv`` tables did -- ``Y`` is ``n_e_final``
-   (per simulation cell), ``cep`` in radians.
+   legacy ``Data/withFit/*_P_fit.csv`` tables did, except that ``Y`` is
+   **per atom**: ``n_e_final`` (SALMON's, per simulation cell) divided by the
+   cell's ``natom`` from the material's SALMON config.  GASFIR's ``a0`` is per
+   atom, so the data it is fitted to must be too.  ``cep`` is in radians.
 
 Rerun it after SALMON re-exports; it overwrites both.
 """
@@ -22,6 +24,7 @@ Rerun it after SALMON re-exports; it overwrites both.
 from __future__ import annotations
 
 import argparse
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -45,12 +48,24 @@ MATERIALS = {
 FIT_COLUMNS = ["Y", "E0", "intens", "wavel", "omega0", "cep", "FWHM_OC", "fwhmau"]
 
 
-def fitter_table(summary: pd.DataFrame) -> pd.DataFrame:
-    """SALMON's per-run summary plus the columns the retrieval reads."""
+def atoms_per_cell(config: Path) -> int:
+    """``natom`` from a SALMON config: the atoms in the simulation cell."""
+    m = re.search(r"^\s*natom:\s*(\d+)", config.read_text(), re.M)
+    if not m:
+        raise ValueError(f"no natom in {config}")
+    return int(m.group(1))
+
+
+def fitter_table(summary: pd.DataFrame, n_atoms: int) -> pd.DataFrame:
+    """SALMON's per-run summary plus the columns the retrieval reads.
+
+    ``n_e_final`` stays as SALMON reports it, per cell; ``Y`` is per atom.
+    """
     df = summary.copy()
+    df["n_atoms"] = n_atoms
     e0_au = AtomicUnits.VA_to_au(df.E0_V_A.to_numpy(float))
     omega = AtomicUnits.wavelength_nm_to_omega_au(df.wavelength_nm.to_numpy(float))
-    df["Y"] = df.n_e_final
+    df["Y"] = df.n_e_final / n_atoms
     df["E0"] = df.E0_V_A
     df["intens"] = AtomicUnits.field_au_to_intensity_Wcm2(e0_au)
     df["wavel"] = df.wavelength_nm
@@ -73,6 +88,7 @@ def main(argv=None):
         dest = ROOT / "Data" / "input" / material
         dest.mkdir(parents=True, exist_ok=True)
         shutil.copy2(args.salmon / "config" / yaml, dest / yaml)
+        n_atoms = atoms_per_cell(dest / yaml)
         for summary in sorted(src.glob(f"{sys_name}_xc_*.csv")):
             stem = summary.stem  # e.g. Si_xc_TBmBJ
             if stem.endswith(("_merged", "_ptmp")):
@@ -81,13 +97,14 @@ def main(argv=None):
             for f in [summary, *series]:
                 if f.exists():
                     shutil.copy2(f, dest / f.name)
-            table = fitter_table(pd.read_csv(summary, comment="#"))
+            table = fitter_table(pd.read_csv(summary, comment="#"), n_atoms)
             out = ROOT / "Data" / "Unprocessed" / f"{stem}.csv"
             table.to_csv(out, index=False)
             n_inc = int((table.status != "complete").sum())
             print(
                 f"{material:8s} {stem:16s} {len(table):4d} runs "
-                f"({n_inc} incomplete) -> {out.relative_to(ROOT)}"
+                f"({n_inc} incomplete), Y per atom (/{n_atoms}) "
+                f"-> {out.relative_to(ROOT)}"
             )
 
 

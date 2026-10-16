@@ -16,9 +16,10 @@ from gasfir_jax.normalization import (
     GAP_WINDOW_EV,
     HARTREE_EV,
     Cell,
-    a0_bounds_for_cell,
+    convert_units,
     gap_bounds,
 )
+from gasfir_jax.retrieval import setup_parameters
 
 # The SALMON alpha-quartz cell, from SiO2_TBmBJ/run_retrieval.py.
 SIO2 = Cell.orthorhombic(
@@ -49,15 +50,17 @@ def test_density_is_also_invariant_but_not_comparable_to_an_atom(reps):
     assert prim.density(60.0) != pytest.approx(prim.to_per_atom(60.0))
 
 
-def test_bounds_are_supercell_invariant_in_per_atom_terms():
-    prim = Cell.from_volume(1525.2, 18)
-    super_ = Cell.from_volume(1525.2 * 3, 54)
-    lo_p, hi_p = a0_bounds_for_cell(prim)
-    lo_s, hi_s = a0_bounds_for_cell(super_)
-    # The boxes differ in the data's units...
-    assert lo_s == pytest.approx(3 * lo_p) and hi_s == pytest.approx(3 * hi_p)
-    # ...and say the same thing per atom.
-    assert prim.to_per_atom(lo_p) == pytest.approx(super_.to_per_atom(lo_s))
+@pytest.mark.parametrize("reps", [1, 3])
+def test_n_e_per_cell_and_per_volume_give_the_same_per_atom_y(reps):
+    """The two ways a user can hold n_e convert to one per-atom Y."""
+    cell = Cell.from_volume(1525.2 * reps, 18 * reps)
+    n_e_cell = 0.6 * reps
+    per_atom = convert_units(n_e_cell, cell, "per_cell", "per_atom")
+    per_bohr3 = n_e_cell / cell.volume_au3
+    assert per_atom == pytest.approx(0.6 / 18)
+    assert convert_units(per_bohr3, cell, "per_bohr3", "per_atom") == pytest.approx(
+        per_atom
+    )
 
 
 def test_round_trip():
@@ -175,12 +178,11 @@ def test_to_dict_is_json_safe_and_carries_the_derived_numbers():
     assert d["source"] == "SALMON TBmBJ"
 
 
-def test_describe_states_the_normalization_and_the_resulting_box():
+def test_describe_states_the_per_atom_conversion():
     text = SIO2.describe()
     assert "per atom" in text and "18 atoms" in text
     assert "Omega_WS" in text
-    lo, hi = a0_bounds_for_cell(SIO2)
-    assert f"{lo:.4g}" in text and f"{hi:.4g}" in text
+    assert "n_e per cell / 18" in text
     assert "simulation ran at" in text
 
 
@@ -292,26 +294,44 @@ def test_gap_window_is_narrower_than_the_multiplicative_rule():
 # --- a0 bounds -------------------------------------------------------------
 
 
-def test_a0_bounds_scale_with_atom_count():
-    lo, hi = a0_bounds_for_cell(SIO2)
-    assert lo == pytest.approx(A0_PER_ATOM_BOUNDS[0] * 18)
-    assert hi == pytest.approx(A0_PER_ATOM_BOUNDS[1] * 18)
+def test_a0_box_brackets_the_published_sio2_value_per_atom():
+    lo, hi = A0_PER_ATOM_BOUNDS
+    assert lo < 60.0 / 18 < hi
 
 
-def test_a0_bounds_bracket_the_published_sio2_value():
-    lo, hi = a0_bounds_for_cell(SIO2)
-    assert lo < 60.0 < hi
-
-
-def test_a0_bounds_are_far_tighter_than_the_old_eight_decades():
-    lo, hi = a0_bounds_for_cell(SIO2)
+def test_a0_box_is_far_tighter_than_the_old_eight_decades():
+    lo, hi = A0_PER_ATOM_BOUNDS
     assert np.log10(hi / lo) < 4.0  # was 1e-6..1e2, i.e. 8 decades
 
 
-def test_a0_bounds_reject_a_bad_range():
-    for bad in ((0.0, 1.0), (10.0, 1.0), (-1.0, 1.0)):
-        with pytest.raises(ValueError, match="0 < lo < hi"):
-            a0_bounds_for_cell(SIO2, bad)
+def test_crystal_a0_box_is_the_per_atom_box_whatever_the_cell():
+    """The box does not scale with the cell: a0 and Y are both per atom."""
+    start = dict(E_g=0.366, a0=60.0 / 18, a1=1.0, a2=1.0, a3=1.0)
+    for cell in (SIO2, Cell.from_volume(SIO2.volume_au3 * 3, 54)):
+        p = setup_parameters(start, is_crystal=True, cell=cell)
+        assert (p["a0"].min, p["a0"].max) == A0_PER_ATOM_BOUNDS
+        assert p["a0"].value == pytest.approx(60.0 / 18)
+
+
+def test_legacy_per_volume_a0_enters_per_atom():
+    """a0_per_au3 is converted per atom, never left per cell for the kernel."""
+    cell = Cell.cubic(6.74, 8)
+    p = setup_parameters(
+        dict(E_g=0.235, a0_per_au3=0.35, a1=14.0, a2=1.7, a3=-3.0),
+        is_crystal=True,
+        cell=cell,
+    )
+    assert p["a0"].value == pytest.approx(0.35 * 6.74**3 / 8)
+
+
+def test_legacy_per_cell_a0_enters_per_atom():
+    p = setup_parameters(
+        dict(E_g=0.366, a0=60.0, a1=1.0, a2=1.0, a3=1.0),
+        is_crystal=True,
+        cell=SIO2,
+        a0_units="per_cell",
+    )
+    assert p["a0"].value == pytest.approx(60.0 / 18)
 
 
 # --- lattice constants alone are not enough --------------------------------

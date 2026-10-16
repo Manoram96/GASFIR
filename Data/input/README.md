@@ -14,7 +14,9 @@ One folder per material, copied unchanged from the SALMON_data repository by
 6.72 bohr), 18 for SiO2 (orthorhombic, 9.285 x 16.082 x 10.214 bohr).
 
 The fitter reads the flat tables in `Data/Unprocessed/` instead, which the same
-script writes from these files. To refresh both after a new SALMON export:
+script writes from these files. There `Y` is **per atom** -- `n_e_final / natom`,
+with `natom` from the `.yaml` -- because GASFIR's `a0` is per atom; `n_e_final`
+is kept as SALMON reports it, per cell, beside an `n_atoms` column. To refresh both after a new SALMON export:
 
 ```bash
 python tools/import_salmon.py /path/to/SALMON_data

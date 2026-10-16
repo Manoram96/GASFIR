@@ -90,11 +90,11 @@ LOG_PARAMS = ("a0",)
 #: three italic variables.
 LATEX_LABELS = {"log10_a0": r"$\log_{10} a_0$"}
 
-#: ``cell`` is the cell the data's ``Y`` is counted over, and it decides what
-#: ``a0`` *means*: for an atom, Y is a probability per atom and there is no
-#: cell, so ``None``.  For a solid it is required -- SALMON reports n_e per
-#: whichever cell was specified, so without one a0 is defined only up to the
-#: supercell.  See :mod:`gasfir_jax.normalization`.
+#: ``Y`` and ``a0`` are per atom for every medium.  ``cell`` is the simulation
+#: cell a solid's n_e was converted per atom with: ``None`` for an atom, where
+#: Y already is a probability per atom; required for a solid, as the metadata
+#: that lets the per-atom ``a0`` be re-expressed per cell or per volume.  See
+#: :mod:`gasfir_jax.normalization`.
 MEDIA = {
     "Ar": dict(
         csv="Ar_SAE.csv",
@@ -120,9 +120,9 @@ MEDIA = {
         fixed={},
         cell=None,
     ),
-    # A solid, as the worked example of the cell requirement.  a0 here is per
-    # atom; the data's own Y is n_e per 18-atom cell, and the conversion is
-    # what the cell is for.
+    # A solid.  Y in the table is SALMON's n_e per 18-atom cell divided by 18
+    # (tools/import_salmon.py), so a0 and Y are both per atom; the cell is
+    # stored so a0 can be reported per cell or per volume afterwards.
     "SiO2": dict(
         csv="SiO2_xc_TBmBJ.csv",
         intensity=None,
