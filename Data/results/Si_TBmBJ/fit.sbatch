@@ -1,5 +1,5 @@
 #!/bin/bash -l
-# Si_TBmBJ fit on one A100 of a shared Raven GPU node.
+# Si_TBmBJ fit on one A100 of a shared Raven GPU node (4 host cores, 32 GB).
 # Submit from the repository root:   sbatch Data/results/Si_TBmBJ/fit.sbatch
 # Extra arguments go to fit.py, e.g. --phases global,local
 # Setup (once, on a login node): the venv from benchmarks/raven_cpu.sbatch,
@@ -12,8 +12,8 @@
 #SBATCH --ntasks=1
 #SBATCH --constraint="gpu"
 #SBATCH --gres=gpu:a100:1
-#SBATCH --cpus-per-task=18
-#SBATCH --mem=125000
+#SBATCH --cpus-per-task=4   # the GPU needs 1 host core; 4 speed up compilation
+#SBATCH --mem=32000
 #SBATCH --time=12:00:00
 
 module purge

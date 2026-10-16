@@ -79,15 +79,19 @@ def select(table):
     return table[keep].reset_index(drop=True), table[~keep].reset_index(drop=True)
 
 
-def make_residual(table, n_buckets=4):
-    """``f(values) -> (model - Y) / sigma`` with ``Y`` and ``a0`` per atom."""
+def build_buckets(table, n_buckets=4):
+    """Datasets sorted by wavelength, so similar pulses share a grid."""
     order = np.argsort(table.wavel.to_numpy(), kind="stable")
-    sets = [
+    return [
         build_dataset(
             table.iloc[idx], relative_sigma=RELATIVE_SIGMA, dT_target=DT_TARGET
         )
         for idx in np.array_split(order, min(n_buckets, len(table)))
     ]
+
+
+def make_residual(sets):
+    """``f(values) -> (model - Y) / sigma``, with ``Y`` and ``a0`` per atom."""
 
     def residual(values):
         p = KernelParams(**values)
@@ -163,6 +167,7 @@ def main():
     if args.plot_only:
         result = load_result(result_path)
     else:
+        sets = build_buckets(fitted)
         params = setup_parameters(
             INITIAL,
             fixed_params=FIXED,
@@ -180,9 +185,11 @@ def main():
                 {} if args.cma_restarts is None else {"cma_restarts": args.cma_restarts}
             ),
             mcmc_nsteps=args.mcmc_steps,
+            # What one walker costs, so MCMC can batch walkers on a GPU.
+            max_batch_elements=max(len(d) * d.grid.n_T * d.grid.n_t for d in sets),
             verbose=True,
         )
-        result = retrieve(make_residual(fitted), params, config, phases=args.phases)
+        result = retrieve(make_residual(sets), params, config, phases=args.phases)
         save_result(result, result_path)
         if result.flat_samples is not None:
             generate_corner_plot(result, out / f"{NAME}_corner.png")
