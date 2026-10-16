@@ -64,3 +64,46 @@ def test_points_plot_writes_a_file(tmp_path):
     bare = tmp_path / "bare.png"
     generate_points_plot(pts, bare)  # fit points only, Y per atom
     assert bare.stat().st_size > 0
+
+
+# --- MCMC walker batches (retrieval._walker_chunk) ---------------------------
+
+
+def _gpu(budget_bytes):
+    from gasfir_jax.resources import SystemProfile
+
+    return SystemProfile("gpu", 1, 1, 18, int(budget_bytes), "test")
+
+
+def test_walker_batch_fits_the_budget_on_an_accelerator():
+    from gasfir_jax.resources import get_bytes_per_element
+    from gasfir_jax.retrieval import RetrievalConfig, _walker_chunk
+
+    per_walker = 26_900_000  # Si's largest bucket: pulses x n_T x n_t
+    budget = 3.5 * per_walker * get_bytes_per_element()
+    cfg = RetrievalConfig(max_batch_elements=per_walker)
+    assert _walker_chunk(cfg, 32, profile=_gpu(budget)) == 3
+
+
+def test_walker_batch_never_exceeds_the_walker_count():
+    from gasfir_jax.retrieval import RetrievalConfig, _walker_chunk
+
+    cfg = RetrievalConfig(max_batch_elements=10)
+    assert _walker_chunk(cfg, 32, profile=_gpu(1e12)) == 32
+
+
+def test_walkers_go_one_at_a_time_without_a_size():
+    """The old behaviour planned a walker as costing nothing and batched all
+    32 -- 32 x the residual's working set, out of device memory."""
+    from gasfir_jax.retrieval import RetrievalConfig, _walker_chunk
+
+    assert _walker_chunk(RetrievalConfig(), 32, profile=_gpu(1e12)) == 1
+
+
+def test_walkers_go_one_at_a_time_on_a_cpu():
+    from gasfir_jax.resources import SystemProfile
+    from gasfir_jax.retrieval import RetrievalConfig, _walker_chunk
+
+    cpu = SystemProfile("cpu", 1, 1, 12, int(1e12), "test")
+    cfg = RetrievalConfig(max_batch_elements=10)
+    assert _walker_chunk(cfg, 32, profile=cpu) == 1

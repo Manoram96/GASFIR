@@ -446,6 +446,14 @@ class RetrievalConfig:
     #: buckets -- has to supply it for ``"auto"`` to make a memory-based
     #: decision instead of a conservative guess.
     max_grid_elements: Optional[int] = None
+    #: Largest number of kernel elements one residual evaluation holds at
+    #: once: pulses x ``n_T * n_t`` of its largest batch (bucket or chunk).
+    #: Not the same as :attr:`max_grid_elements`, which is one pulse's grid:
+    #: an MCMC walker evaluates the *whole* residual, so this is what a walker
+    #: costs.  The caller -- which built the batches -- supplies it, and
+    #: ``mcmc_walker_chunk="auto"`` sizes walker batches from it on an
+    #: accelerator.  Without it, walkers go one at a time there.
+    max_batch_elements: Optional[int] = None
     #: Default taper as a fraction of each parameter's box width, applied to any
     #: free parameter that does not set its own ``Parameter.taper``.
     #:
@@ -513,11 +521,11 @@ class RetrievalConfig:
     #: surviving a crash, since a whole-array write at the end leaves nothing
     #: if the run dies at step n-1.
     mcmc_flush_every: int = 25
-    #: Walkers evaluated per ``lax.map`` chunk.  ``"auto"`` asks
-    #: :mod:`gasfir_jax.resources`, which returns 1 on a CPU -- one grid already
-    #: saturates every core, so batching walkers there costs memory and buys
-    #: nothing -- and widens it on an accelerator, where the outer axis is also
-    #: what gets sharded across devices.
+    #: Walkers evaluated per ``lax.map`` chunk.  ``"auto"`` is 1 on a CPU --
+    #: one grid already saturates every core, so batching walkers there costs
+    #: memory and buys nothing -- and on an accelerator as many walkers as fit
+    #: in the memory budget at :attr:`max_batch_elements` each; 1 if that is
+    #: not given.
     mcmc_walker_chunk: Union[int, str] = "auto"
     #: Initial ball around the phase-2 optimum, as a fraction of each bound
     #: width.  Used only if no Laplace covariance is available.
@@ -1399,6 +1407,27 @@ def _stretch_step(log_prob_batch, x, lp, key, a, lo, hi):
     return x, lp, key, n_acc
 
 
+def _walker_chunk(config: RetrievalConfig, n_walk: int, profile=None) -> int:
+    """Walkers to evaluate at once for ``mcmc_walker_chunk="auto"``.
+
+    A walker evaluates the whole residual, so on an accelerator the batch is
+    planned from :attr:`RetrievalConfig.max_batch_elements` -- as many walkers
+    as fit beside each other in the memory budget.  The residual is opaque, so
+    without that number there is nothing to plan from, and one walker at a
+    time is the only safe choice: planning as if a walker cost nothing (as
+    this once did) batched all of them and ran out of device memory.  On a CPU
+    one grid already saturates the cores, so it is 1 either way.
+    """
+    from .resources import detect, plan_kernel
+
+    prof = profile or detect()
+    if prof.platform == "cpu" or not config.max_batch_elements:
+        return 1
+    return plan_kernel(
+        int(config.max_batch_elements), 1, n_outer=n_walk, profile=prof
+    ).outer_chunk
+
+
 def run_mcmc(
     residual_fn: Callable,
     params: Parameters,
@@ -1450,13 +1479,7 @@ def run_mcmc(
         n_walk += 1
     chunk: Union[int, str] = config.mcmc_walker_chunk
     if chunk == "auto":
-        from .resources import detect, plan_kernel
-
-        prof = detect()
-        # grid_elements is unknown here (residual_fn is opaque), so plan on the
-        # outer axis alone: on CPU this is 1, on an accelerator it follows the
-        # device count.  A caller that knows its grid can pass an integer.
-        chunk = plan_kernel(1, 1, n_outer=n_walk, profile=prof).outer_chunk
+        chunk = _walker_chunk(config, n_walk)
     chunk = max(1, int(chunk))
     log_prob_batch = jax.jit(lambda X: jax.lax.map(log_prob_one, X, batch_size=chunk))
 
@@ -2382,13 +2405,17 @@ def cold_start_params(
         # Wide, because without a cell the units of Y are unknown and any
         # narrower box would be a guess about someone else's normalization.
         "a0": (1e-3, 1e3) if cell is None else A0_PER_ATOM_BOUNDS,
-        "a1": (0.5, 20.0),
-        "a2": (0.0, 10.0),
-        # Down to -50: SiO2 TBmBJ fits at a3 = -30 (with a1 ~ 1), so a box
-        # ending at -5 would exclude a known optimum.  The cost is that very
-        # negative a3 with large a1 makes exp() overflow; those evaluations
-        # come back non-finite and the derivative-free search rejects them.
-        "a3": (-50.0, 5.0),
+        # Wide boxes for a search from scratch.  a1 up to 100: the legacy
+        # diamond fit sat at a1 ~ 70 in one basin.  a2 and a3 to +-50: SiO2
+        # TBmBJ fits at a3 = -30 (with a1 ~ 1), so a box ending at -5 would
+        # exclude a known optimum, and a2 weights the other damping term the
+        # same way.  The cost: the damping is -a1 * (a2 xi1 + a3 xi2 ...), so a
+        # very negative a2 or a3 with a large a1 turns decay into growth and
+        # exp() overflows.  Those evaluations come back non-finite and the
+        # derivative-free search rejects them; expect more of them in this box.
+        "a1": (0.5, 100.0),
+        "a2": (-50.0, 50.0),
+        "a3": (-50.0, 50.0),
         "a4": (-5.0, 5.0),
     }
     e_g = float(initial["E_g"])
