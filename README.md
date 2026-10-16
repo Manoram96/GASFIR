@@ -85,6 +85,31 @@ python benchmarks/scan_retrieval.py --medium H --calibrate \
 That writes a corner plot, walker traces, the chain, stratified validation tables
 and a compilable LaTeX report to `benchmarks/validation_H/`.
 
+## GPU vs CPU (Raven)
+
+One batch of 100 pulses (2-cycle, 400–1200 nm, 1e14 W/cm², Argon, float64,
+4 M kernel elements each), timed as a fit evaluation, on MPCDF Raven shared
+nodes:
+
+| device | host cores | time (s) | pulses/s | vs 1 CPU core |
+|---|--:|--:|--:|--:|
+| Xeon Platinum 8360Y (Icelake) | 1 | 49.2 | 2.0 | 1× |
+| Xeon Platinum 8360Y (Icelake) | 2 | 24.7 | 4.0 | 2.0× |
+| **NVIDIA A100 40 GB** | 1 | **0.111** | **904** | **444×** |
+
+- **One A100 replaces ~440 CPU cores** for this kernel; CPU scaling is linear
+  (2 cores = 2.0×) in the range measured.
+- **The GPU needs one host core.** 1 and 18 host cores give the same time.
+- **The host is idle while the GPU computes** (0.01 cores busy), and CPU work
+  issued during a GPU evaluation is fully hidden (overlap 0.51, where 0.5 =
+  perfect).  A fit can use the remaining cores of a GPU slot for other work.
+- Float64 throughput decides this: on a consumer card with 1/32-rate float64
+  (a Quadro P400) the same batch took 17.7 s, *slower* than a 6-core desktop CPU.
+
+Raw rows and caveats: [`benchmarks/RESULTS_raven.md`](benchmarks/RESULTS_raven.md).
+Reproduce with `sbatch benchmarks/raven_cpu.sbatch` and
+`sbatch benchmarks/raven_gpu.sbatch` (setup in the `.sbatch` headers).
+
 ## The layered design
 
 An optimiser step should recompute as little as possible:
