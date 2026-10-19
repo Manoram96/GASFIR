@@ -65,7 +65,11 @@ DT_TARGET = 1e-3
 #: inside it.  E_g from the stored set; m_eff is free for a solid.
 INITIAL, BOUNDS = cold_start_params(get_parameters(NAME).values, cell=CELL)
 INITIAL["m_eff"] = 0.2
-BOUNDS["m_eff"] = (0.02, 2.0)
+#: m_eff >= 0.1: the 600-1500 nm yields alone put it at ~0.08, where the model's
+#: response to a slow field has the wrong sign (static-field limit -0.06 against
+#: +0.07 adiabatic; inverted 3600 nm TIPTOE trace).  It turns positive between
+#: 0.08 and 0.12, and the >= 1200 nm data alone fit best at 0.12.
+BOUNDS["m_eff"] = (0.1, 2.0)
 #: a2 >= 0: the stored set's a2 = -0.32 gives a 1800 nm TIPTOE trace whose
 #: side lobes outgrow the zero-delay peak, unlike the probe field it samples.
 BOUNDS["a2"] = (0.0, BOUNDS["a2"][1])
