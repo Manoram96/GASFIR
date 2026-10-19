@@ -221,6 +221,14 @@ class Grid:
 #: ``benchmarks/probe_dT_wavelength_scaling.py``.
 DT_LAW_A, DT_LAW_B = 0.0164, 0.409
 
+#: Multiplies the law above.  The law was measured on typical kernels, but how
+#: fine ``dT`` must be also depends on the kernel: a small ``a1`` makes the
+#: integrand vary faster in ``T``.  An SiO2 TBmBJ fit at a1 = 0.34 needed
+#: dT <= 0.0625 where the law gave 0.077-0.087, and the unconverged buckets
+#: lowered chi2 from 35.4 to 23.8 -- an optimum made of discretisation error.
+#: Half the law is converged for a1 >= 0.5, the default lower bound.
+DT_SAFETY = 0.5
+
 #: Spectral-power percentile used as "the" wavelength.  Not the peak, not the
 #: centroid, and not the spectral edge:
 #:
@@ -291,6 +299,6 @@ def dT_for_pulses(
     if not pulses:
         raise ValueError("need at least one pulse")
     lam = min(spectral_wavelength_nm(p, percentile) for p in pulses)
-    want = DT_LAW_A * lam**DT_LAW_B * np.sqrt(target / 1e-3)
+    want = DT_SAFETY * DT_LAW_A * lam**DT_LAW_B * np.sqrt(target / 1e-3)
     m = max(1, int(np.floor(dt / want)))
     return dt / m

@@ -2465,8 +2465,10 @@ def cold_start_params(
         # very negative a2 or a3 with a large a1 turns decay into growth and
         # exp() overflows.  Those evaluations come back non-finite and the
         # derivative-free search rejects them; expect more of them in this box.
-        # a1 down to 0.01: SiO2 TBmBJ piled up against the old 0.5.
-        "a1": (0.01, 30.0),
+        # a1 from 0.5: below it the kernel varies so fast in T that the default
+        # dT no longer resolves it, and a fit can lower chi2 with discretisation
+        # error (SiO2 TBmBJ went to a1 = 0.34, chi2 23.8 as fitted, 35.4 converged).
+        "a1": (0.5, 30.0),
         "a2": (-50.0, 50.0),
         "a3": (-50.0, 50.0),
         "a4": (-5.0, 5.0),
