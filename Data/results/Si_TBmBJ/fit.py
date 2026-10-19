@@ -70,9 +70,6 @@ INITIAL["m_eff"] = 0.2
 #: +0.07 adiabatic; inverted 3600 nm TIPTOE trace).  It turns positive between
 #: 0.08 and 0.12, and the >= 1200 nm data alone fit best at 0.12.
 BOUNDS["m_eff"] = (0.1, 2.0)
-#: a2 >= 0: the stored set's a2 = -0.32 gives a 1800 nm TIPTOE trace whose
-#: side lobes outgrow the zero-delay peak, unlike the probe field it samples.
-BOUNDS["a2"] = (0.0, BOUNDS["a2"][1])
 #: a0 to 1e4 per atom: a cold start pinned a0 at the default ceiling, while the
 #: legacy Si sets (1919 and 3379 per atom) fit the same points far better.
 BOUNDS["a0"] = (BOUNDS["a0"][0], 1e4)
