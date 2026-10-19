@@ -194,9 +194,18 @@ def test_dT_for_pulses_is_finer_for_shorter_wavelengths():
     """Bluer light oscillates faster, so it needs a finer excursion grid."""
     blue = [create_pulse(200.0, 1e14, 0.0, 2.0)]
     red = [create_pulse(1200.0, 1e14, 0.0, 2.0)]
-    dT_blue = dT_for_pulses(blue, dt=2.0)
-    dT_red = dT_for_pulses(red, dt=2.0)
+    # a tight target keeps both below the DT_MAX ceiling, where the law decides
+    dT_blue = dT_for_pulses(blue, dt=2.0, target=1e-5)
+    dT_red = dT_for_pulses(red, dt=2.0, target=1e-5)
     assert dT_blue < dT_red
+
+
+def test_dT_for_pulses_never_exceeds_the_ceiling():
+    """The law grows with wavelength; the kernel's own requirement (a1 >= 0.5) does not."""
+    from gasfir_jax.grids import DT_MAX
+
+    for wl in (800.0, 1500.0, 3600.0):
+        assert dT_for_pulses([create_pulse(wl, 1e13, 0.0, 1.0)], dt=2.0, target=1e-2) <= DT_MAX
 
 
 def test_dT_for_pulses_stays_commensurate_with_dt():

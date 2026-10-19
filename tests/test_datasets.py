@@ -158,8 +158,9 @@ def test_auto_dT_picks_a_value_and_switches_on_exact_window():
 
 
 def test_auto_dT_is_coarser_for_red_pulses():
-    red = build_dataset(_table(1, wavel=[1200.0]), dt=2.0, dT="auto")
-    blue = build_dataset(_table(1, wavel=[200.0]), dt=2.0, dT="auto")
+    # a tight target keeps both below the DT_MAX ceiling, where the law decides
+    red = build_dataset(_table(1, wavel=[1200.0]), dt=2.0, dT="auto", dT_target=1e-5)
+    blue = build_dataset(_table(1, wavel=[200.0]), dt=2.0, dT="auto", dT_target=1e-5)
     assert red.grid.dT > blue.grid.dT
 
 

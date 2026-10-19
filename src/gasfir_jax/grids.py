@@ -226,8 +226,15 @@ DT_LAW_A, DT_LAW_B = 0.0164, 0.409
 #: integrand vary faster in ``T``.  An SiO2 TBmBJ fit at a1 = 0.34 needed
 #: dT <= 0.0625 where the law gave 0.077-0.087, and the unconverged buckets
 #: lowered chi2 from 35.4 to 23.8 -- an optimum made of discretisation error.
-#: Half the law is converged for a1 >= 0.5, the default lower bound.
+#: Half the law is converged for a1 >= 0.5 at short wavelengths only: the law
+#: grows with wavelength, the a1 requirement does not.
 DT_SAFETY = 0.5
+
+#: Absolute ceiling on the automatic ``dT``.  At a1 = 0.57 (SiO2 TBmBJ) a
+#: 1400 nm, 0.6 V/A pulse was 34 % off at dT = 0.125 and converged at 0.0625;
+#: a1 >= 0.5 is the default lower bound, so long-wavelength buckets (Si from
+#: 900 nm: 0.125-0.143 from the law) must not go above this.
+DT_MAX = 0.0625
 
 #: Spectral-power percentile used as "the" wavelength.  Not the peak, not the
 #: centroid, and not the spectral edge:
@@ -299,6 +306,6 @@ def dT_for_pulses(
     if not pulses:
         raise ValueError("need at least one pulse")
     lam = min(spectral_wavelength_nm(p, percentile) for p in pulses)
-    want = DT_SAFETY * DT_LAW_A * lam**DT_LAW_B * np.sqrt(target / 1e-3)
+    want = min(DT_SAFETY * DT_LAW_A * lam**DT_LAW_B * np.sqrt(target / 1e-3), DT_MAX)
     m = max(1, int(np.floor(dt / want)))
     return dt / m

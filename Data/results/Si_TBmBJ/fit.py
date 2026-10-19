@@ -53,6 +53,10 @@ CELL = get_parameters(NAME).cell  # SALMON's 8-atom cubic cell, 10.26 bohr
 #: the legacy fit's chi2, and in SiO2 the lowest-field points flatten onto a
 #: noise floor.  The lowest point kept is 1.26e-3 (1500 nm, 0.1 V/A).
 MIN_NE_NM3 = 1e-3
+#: Only wavelengths from here up are fitted.  Below 900 nm the yields pin m_eff at
+#: ~0.08, where the model's slow-field (TIPTOE) response has the wrong sign;
+#: from 900 nm on, m_eff = 0.104 costs only delta-chi2 = 13 (an LM profile).
+MIN_WAVELENGTH_NM = 900.0
 #: Above this fraction of the valence electrons promoted, the valence band is
 #: depleted too far for GASFIR's picture to hold.
 MAX_INJECTION = 0.10
@@ -80,13 +84,18 @@ FIXED = ["a4"]
 def select(table):
     """``(fitted, excluded)``: no validation split, only physical cuts.
 
-    Excluded: below the noise floor, or above ``MAX_INJECTION`` of the
-    valence electrons.  ``Y`` is per atom, so both limits are per atom too.
+    Excluded: below the noise floor, above ``MAX_INJECTION`` of the valence
+    electrons, or below ``MIN_WAVELENGTH_NM``.  ``Y`` is per atom, so the
+    yield limits are per atom too.
     """
     floor = convert_units(
         MIN_NE_NM3 * 0.0529177210903**3, CELL, "per_bohr3", "per_atom"
     )
-    keep = (table.Y >= floor) & (table.Y <= MAX_INJECTION * VALENCE_PER_ATOM)
+    keep = (
+        (table.Y >= floor)
+        & (table.Y <= MAX_INJECTION * VALENCE_PER_ATOM)
+        & (table.wavel >= MIN_WAVELENGTH_NM)
+    )
     return table[keep].reset_index(drop=True), table[~keep].reset_index(drop=True)
 
 

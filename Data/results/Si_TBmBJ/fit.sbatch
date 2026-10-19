@@ -14,7 +14,7 @@
 #SBATCH --gres=gpu:a100:1
 #SBATCH --cpus-per-task=1   # the GPU needs 1 host core; compiles are ~1 s without constant folding
 #SBATCH --mem=32000
-#SBATCH --time=12:00:00
+#SBATCH --time=24:00:00   # dT <= 0.0625 (DT_MAX) is ~4x finer than the 19 Oct run (2.3 h)
 
 module purge
 module load gcc/16 impi/2021.18 python-waterboa/2025.06
