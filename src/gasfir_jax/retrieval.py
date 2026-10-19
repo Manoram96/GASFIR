@@ -2465,7 +2465,8 @@ def cold_start_params(
         # very negative a2 or a3 with a large a1 turns decay into growth and
         # exp() overflows.  Those evaluations come back non-finite and the
         # derivative-free search rejects them; expect more of them in this box.
-        "a1": (0.5, 30.0),
+        # a1 down to 0.01: SiO2 TBmBJ piled up against the old 0.5.
+        "a1": (0.01, 30.0),
         "a2": (-50.0, 50.0),
         "a3": (-50.0, 50.0),
         "a4": (-5.0, 5.0),

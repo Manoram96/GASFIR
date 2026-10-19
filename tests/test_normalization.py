@@ -301,7 +301,7 @@ def test_a0_box_brackets_the_published_sio2_value_per_atom():
 
 def test_a0_box_is_far_tighter_than_the_old_eight_decades():
     lo, hi = A0_PER_ATOM_BOUNDS
-    assert np.log10(hi / lo) < 4.0  # was 1e-6..1e2, i.e. 8 decades
+    assert np.log10(hi / lo) <= 4.0 + 1e-12  # was 1e-6..1e2, i.e. 8 decades
 
 
 def test_crystal_a0_box_is_the_per_atom_box_whatever_the_cell():

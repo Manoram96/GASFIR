@@ -66,6 +66,9 @@ DT_TARGET = 1e-4
 INITIAL, BOUNDS = cold_start_params(get_parameters(NAME).values, cell=CELL)
 INITIAL["m_eff"] = 0.2
 BOUNDS["m_eff"] = (0.02, 2.0)
+#: a3 down to -150: a cold start piled up against the default -50 (a3 = -44,
+#: posterior cut off by the box); only the side it presses on is widened.
+BOUNDS["a3"] = (-150.0, BOUNDS["a3"][1])
 FIXED = ["a4"]
 # -----------------------------------------------------------------------------
 
