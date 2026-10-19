@@ -48,7 +48,11 @@ TABLE = ROOT / "Data/Unprocessed/Si_xc_TBmBJ.csv"  # Y = n_e per atom
 CELL = get_parameters(NAME).cell  # SALMON's 8-atom cubic cell, 10.26 bohr
 #: Below this n_e is TDDFT noise, not injection; such points would dominate
 #: chi2 at a 5 % relative error.  Applied in n_e per nm^3, as the legacy cut.
-MIN_NE_NM3 = 1e-5
+#: 1e-3, not legacy's 1e-5: it drops exactly the seven 0.05 V/A points
+#: (1.2e-5 to 6.9e-4 nm^-3).  Two of them, 1000 and 1100 nm, carried 63 % of
+#: the legacy fit's chi2, and in SiO2 the lowest-field points flatten onto a
+#: noise floor.  The lowest point kept is 1.26e-3 (1500 nm, 0.1 V/A).
+MIN_NE_NM3 = 1e-3
 #: Above this fraction of the valence electrons promoted, the valence band is
 #: depleted too far for GASFIR's picture to hold.
 MAX_INJECTION = 0.10
