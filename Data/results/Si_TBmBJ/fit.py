@@ -189,6 +189,14 @@ def main():
         help="start from a saved result's values, e.g. the *_local_result.json "
         "a run writes before MCMC; use with --phases local,mcmc",
     )
+    ap.add_argument(
+        "--fix",
+        action="append",
+        default=[],
+        metavar="NAME=VALUE",
+        help="hold a parameter fixed at VALUE (repeatable), e.g. --fix m_eff=1; "
+        "use with --out so the run does not overwrite the free fit",
+    )
     args = ap.parse_args()
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -206,9 +214,18 @@ def main():
             start = load_result(args.start_from).params
             initial.update({k: start[k].value for k in initial if k in start})
             print(f"starting from {args.start_from}: {initial}")
+        fixed = list(FIXED)
+        for item in args.fix:
+            k, v = item.split("=", 1)
+            if k not in initial:
+                raise SystemExit(f"--fix {item}: unknown parameter {k!r}")
+            initial[k] = float(v)
+            fixed.append(k)
+        if args.fix:
+            print(f"fixed: {', '.join(args.fix)}")
         params = setup_parameters(
             initial,
-            fixed_params=FIXED,
+            fixed_params=fixed,
             is_crystal=True,
             cell=CELL,
             param_bounds=BOUNDS,
