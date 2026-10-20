@@ -363,13 +363,16 @@ def test_mismatched_volume_and_atom_count_is_caught():
     assert msg is not None and "simulation actually ran at" in msg
 
 
-def test_cold_start_box_contains_the_sio2_tbmbj_optimum():
-    """a3 = -30 fits SiO2 TBmBJ (red-chi2 0.6); a cold start must reach it."""
+def test_cold_start_box_keeps_sio2_scale_but_excludes_negative_a3():
+    """The stored SiO2 TBmBJ a0 and a1 stay reachable.  Its a3 = -30 does not:
+    negative a3 turns the damping into growth, and every such SiO2 fit diverged
+    beyond ~2 um at 1.7 V/A, so the default box is a3 >= 0."""
     from gasfir_jax.parameter_sets import get_parameters
     from gasfir_jax.retrieval import cold_start_params
 
     stored = get_parameters("SiO2_TBmBJ").values
     _, bounds = cold_start_params(stored, cell=SIO2)
-    for k in ("a0", "a1", "a3"):
+    for k in ("a0", "a1"):
         lo, hi = bounds[k]
         assert lo <= stored[k] <= hi, k
+    assert bounds["a3"][0] == 0.0 and stored["a3"] < bounds["a3"][0]

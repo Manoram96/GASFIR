@@ -60,15 +60,12 @@ RELATIVE_SIGMA = 0.05
 #: half that dT every point is within 3e-4.
 DT_TARGET = 1e-4
 #: Cold start, as for Si: neutral starting values and the standard boxes
-#: (a3 down to -50, which contains the stored set's -30).  Only E_g is taken
+#: (a3 >= 0 by default, which excludes the stored set's -30).  Only E_g is taken
 #: from the stored set, because the gap is known from the band structure;
 #: m_eff is free for a solid.
 INITIAL, BOUNDS = cold_start_params(get_parameters(NAME).values, cell=CELL)
 INITIAL["m_eff"] = 0.2
 BOUNDS["m_eff"] = (0.02, 2.0)
-#: a3 down to -150: a cold start piled up against the default -50 (a3 = -44,
-#: posterior cut off by the box); only the side it presses on is widened.
-BOUNDS["a3"] = (-150.0, BOUNDS["a3"][1])
 FIXED = ["a4"]
 # -----------------------------------------------------------------------------
 

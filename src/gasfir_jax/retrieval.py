@@ -2469,12 +2469,16 @@ def cold_start_params(
         # very negative a2 or a3 with a large a1 turns decay into growth and
         # exp() overflows.  Those evaluations come back non-finite and the
         # derivative-free search rejects them; expect more of them in this box.
-        # a1 from 0.5: below it the kernel varies so fast in T that the default
-        # dT no longer resolves it, and a fit can lower chi2 with discretisation
-        # error (SiO2 TBmBJ went to a1 = 0.34, chi2 23.8 as fitted, 35.4 converged).
-        "a1": (0.5, 50.0),
+        # a1 from 0.01.  Small a1 needs a fine dT (roughly dT <= 0.18 a1): an
+        # SiO2 TBmBJ fit at a1 = 0.34 lowered chi2 from 35.4 to 23.8 with
+        # discretisation error.  DT_MAX resolves a1 down to ~0.35; check a
+        # small-a1 optimum at half dT.
+        "a1": (0.01, 50.0),
         "a2": (-50.0, 50.0),
-        "a3": (-50.0, 50.0),
+        # a3 >= 0: every SiO2 fit sat on a1*a3 ~ -26, and a negative a3 turns the
+        # damping into growth on long excursions -- the SiO2 kernel diverged
+        # beyond ~2 um at 1.7 V/A (Y ~ -1e26) for every point of that valley.
+        "a3": (0.0, 50.0),
         "a4": (-5.0, 5.0),
     }
     e_g = float(initial["E_g"])
