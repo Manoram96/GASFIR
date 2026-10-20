@@ -243,7 +243,9 @@ def test_unbounded_sampling_leaves_the_box():
     # Box the first parameter well below its true value, then unbox it.
     params["p0"].min, params["p0"].max = -5.0, 0.1  # true mu[0] = 0.5
     boxed, _ = run_mcmc(
-        residual, params, _cfg(mcmc_nsteps=300, mcmc_nwalkers=16, verbose=False)
+        residual,
+        params,
+        _cfg(mcmc_nsteps=300, mcmc_nwalkers=16, verbose=False, mcmc_unbounded=False),
     )
     free_, _ = run_mcmc(
         residual,
@@ -254,6 +256,13 @@ def test_unbounded_sampling_leaves_the_box():
     assert boxed["p0"].value <= 0.1
     assert abs(free_["p0"].value - mu[0]) < 0.15
     assert free_["p0"].value > 0.1
+
+
+def test_sampling_is_unbounded_by_default():
+    """The box steers the optimisers; the posterior is what the sampler finds."""
+    from gasfir_jax.retrieval import RetrievalConfig
+
+    assert RetrievalConfig().mcmc_unbounded
 
 
 def test_unbounded_still_rejects_non_finite():

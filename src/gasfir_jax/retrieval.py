@@ -519,7 +519,11 @@ class RetrievalConfig:
     #: likelihood already falls off -- it does for a1, 2.4x worse by 22 -- the
     #: box contributes nothing but that artefact.  Non-finite evaluations are
     #: still rejected, so genuinely unevaluable regions remain excluded.
-    mcmc_unbounded: bool = False
+    #:
+    #: On by default: the bounds steer CMA-ES and the local polish, and the
+    #: posterior is whatever the sampler explores around their optimum.  Si
+    #: TBmBJ's m_eff posterior was cut off at its 0.1 floor and a1's at 30.
+    mcmc_unbounded: bool = True
     #: Stretch-move scale ``a``; 2.0 is the Goodman & Weare / emcee default.
     mcmc_stretch_a: float = 2.0
     #: Emit a progress line every this many steps.  Sampling is the longest
@@ -2456,9 +2460,9 @@ def cold_start_params(
         # Wide, because without a cell the units of Y are unknown and any
         # narrower box would be a guess about someone else's normalization.
         "a0": (1e-3, 1e3) if cell is None else A0_PER_ATOM_BOUNDS,
-        # Wide boxes for a search from scratch.  a1 up to 30: the stored sets
-        # and the legacy Si fit all have a1 <= 19, and a large a1 is what
-        # turns a very negative a2 or a3 into overflow (below).  a2 and a3 to +-50: SiO2
+        # Wide boxes for a search from scratch.  a1 up to 50: Si TBmBJ fits
+        # pressed against 30 (28.9-30, and 31-41 from >= 1200 nm alone), and a
+        # large a1 is what turns a very negative a2 or a3 into overflow (below).  a2 and a3 to +-50: SiO2
         # TBmBJ fits at a3 = -30 (with a1 ~ 1), so a box ending at -5 would
         # exclude a known optimum, and a2 weights the other damping term the
         # same way.  The cost: the damping is -a1 * (a2 xi1 + a3 xi2 ...), so a
@@ -2468,7 +2472,7 @@ def cold_start_params(
         # a1 from 0.5: below it the kernel varies so fast in T that the default
         # dT no longer resolves it, and a fit can lower chi2 with discretisation
         # error (SiO2 TBmBJ went to a1 = 0.34, chi2 23.8 as fitted, 35.4 converged).
-        "a1": (0.5, 30.0),
+        "a1": (0.5, 50.0),
         "a2": (-50.0, 50.0),
         "a3": (-50.0, 50.0),
         "a4": (-5.0, 5.0),
