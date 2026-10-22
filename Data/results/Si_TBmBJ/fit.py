@@ -44,7 +44,11 @@ ROOT = HERE.parents[2]
 
 # --- Si ----------------------------------------------------------------------
 NAME = "Si_TBmBJ"
-TABLE = ROOT / "Data/Unprocessed/Si_xc_TBmBJ.csv"  # Y = n_e per atom
+#: Y = holes (n_h) per atom: they count every excitation out of the valence
+#: bands.  n_e (electrons projected on the 16 conduction bands kept) misses
+#: those driven higher: n_h/n_e - 1 reaches 12 % at 0.5 V/A within 900-1500 nm
+#: and 52 % at 3800 nm, 0.4 V/A.  The n_e table is Si_xc_TBmBJ.csv.
+TABLE = ROOT / "Data/Unprocessed/Si_xc_TBmBJ_nh.csv"
 CELL = get_parameters(NAME).cell  # SALMON's 8-atom cubic cell, 10.26 bohr
 #: Below this n_e is TDDFT noise, not injection; such points would dominate
 #: chi2 at a 5 % relative error.  Applied in n_e per nm^3, as the legacy cut.
@@ -99,7 +103,13 @@ def select(table):
     return table[keep].reset_index(drop=True), table[~keep].reset_index(drop=True)
 
 
-def build_buckets(table, n_buckets=4):
+#: Buckets by wavelength.  Every pulse in a bucket gets the grid of its longest
+#: one, so 900-4200 nm needs more than 4: 8 cut the kernel work from 1.26e9
+#: to 0.94e9 grid elements per evaluation.
+N_BUCKETS = 8
+
+
+def build_buckets(table, n_buckets=N_BUCKETS):
     """Datasets sorted by wavelength, so similar pulses share a grid."""
     order = np.argsort(table.wavel.to_numpy(), kind="stable")
     return [
@@ -180,6 +190,12 @@ def main():
         help="plateau stop threshold; default: the package's (0.1 %%); 0 = off",
     )
     ap.add_argument("--mcmc-steps", type=int, default=3000)
+    ap.add_argument(
+        "--mcmc-resume",
+        action="store_true",
+        help="continue the chain stored in --out instead of starting a new one; "
+        "use with --phases local,mcmc --start-from <out>/Si_TBmBJ_local_result.json",
+    )
     ap.add_argument("--plot-only", action="store_true")
     ap.add_argument("--out", type=Path, default=HERE, help="default: this folder")
     ap.add_argument(
@@ -245,6 +261,7 @@ def main():
                 {} if args.cma_restarts is None else {"cma_restarts": args.cma_restarts}
             ),
             mcmc_nsteps=args.mcmc_steps,
+            mcmc_resume=args.mcmc_resume,
             # What one walker costs, so MCMC can batch walkers on a GPU.
             max_batch_elements=max(len(d) * d.grid.n_T * d.grid.n_t for d in sets),
             verbose=True,
