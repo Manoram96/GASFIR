@@ -6,7 +6,7 @@ Three phases
 
 .. code-block:: python
 
-   from gasfir_jax.retrieval import Parameters, RetrievalConfig, retrieve
+   from gasfir.retrieval import Parameters, RetrievalConfig, retrieve
 
    params = Parameters()
    params.add("E_g", 0.5, vary=False)

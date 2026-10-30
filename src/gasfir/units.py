@@ -29,37 +29,95 @@ class AtomicUnits:
     # --- length ---
     @staticmethod
     def au_to_nm(x):
+        """Convert length from atomic units to nanometres."""
         return x * AtomicUnits.nm
 
     @staticmethod
     def nm_to_au(x):
+        """Convert length from nanometres to atomic units."""
         return x / AtomicUnits.nm
+
+    @staticmethod
+    def au_to_m(x):
+        """Convert length from atomic units to metres."""
+        return x * AtomicUnits.meter
+
+    @staticmethod
+    def m_to_au(x):
+        """Convert length from metres to atomic units."""
+        return x / AtomicUnits.meter
+
+    @staticmethod
+    def au_to_angstrom(x):
+        """Convert length from atomic units to angstroms."""
+        return x * AtomicUnits.angstrom
+
+    @staticmethod
+    def angstrom_to_au(x):
+        """Convert length from angstroms to atomic units."""
+        return x / AtomicUnits.angstrom
 
     # --- time ---
     @staticmethod
     def au_to_fs(x):
+        """Convert time from atomic units to femtoseconds."""
         return x * AtomicUnits.fs
 
     @staticmethod
     def fs_to_au(x):
+        """Convert time from femtoseconds to atomic units."""
         return x / AtomicUnits.fs
+
+    @staticmethod
+    def au_to_s(x):
+        """Convert time from atomic units to seconds."""
+        return x * AtomicUnits.second
+
+    @staticmethod
+    def s_to_au(x):
+        """Convert time from seconds to atomic units."""
+        return x / AtomicUnits.second
 
     # --- energy ---
     @staticmethod
     def au_to_eV(x):
+        """Convert energy from atomic units (Hartree) to electronvolts."""
         return x * AtomicUnits.eV
 
     @staticmethod
     def eV_to_au(x):
+        """Convert energy from electronvolts to atomic units (Hartree)."""
         return x / AtomicUnits.eV
+
+    @staticmethod
+    def au_to_joule(x):
+        """Convert energy from atomic units (Hartree) to joules."""
+        return x * AtomicUnits.Joule
+
+    @staticmethod
+    def joule_to_au(x):
+        """Convert energy from joules to atomic units (Hartree)."""
+        return x / AtomicUnits.Joule
 
     # --- field ---
     @staticmethod
+    def au_to_Vm(x):
+        """Convert electric field from atomic units to V/m."""
+        return x * AtomicUnits.Volts_per_meter
+
+    @staticmethod
+    def Vm_to_au(x):
+        """Convert electric field from V/m to atomic units."""
+        return x / AtomicUnits.Volts_per_meter
+
+    @staticmethod
     def au_to_VA(x):
+        """Convert electric field from atomic units to V/angstrom."""
         return x * AtomicUnits.Volts_per_Angstrom
 
     @staticmethod
     def VA_to_au(x):
+        """Convert electric field from V/angstrom to atomic units."""
         return x / AtomicUnits.Volts_per_Angstrom
 
     # --- frequency / wavelength ---
@@ -90,7 +148,18 @@ class AtomicUnits:
 
     @staticmethod
     def field_au_to_intensity_Wcm2(field_au):
+        """Peak laser intensity (W/cm^2) for a given peak field amplitude (a.u.)."""
         return field_au**2 / (AtomicUnits.PW_per_cm2_au * 1e-15)
+
+    @staticmethod
+    def intensity_Wcm2_to_au(intensity_Wcm2):
+        """Convert laser intensity from W/cm^2 to atomic units of intensity."""
+        return intensity_Wcm2 * AtomicUnits.PW_per_cm2_au * 1e-15
+
+    @staticmethod
+    def au_to_intensity_Wcm2(intensity_au):
+        """Convert laser intensity from atomic units of intensity to W/cm^2."""
+        return intensity_au / (AtomicUnits.PW_per_cm2_au * 1e-15)
 
     # --- Keldysh helpers ---
     @staticmethod
@@ -112,3 +181,7 @@ def optical_cycles_to_au(n_cycles: float, wavelength_nm: float):
     return (
         n_cycles * 2.0 * jnp.pi / AtomicUnits.wavelength_nm_to_omega_au(wavelength_nm)
     )
+
+
+#: Alias retained for compatibility with GASFIR v1 scripts.
+OptCyc_au = optical_cycles_to_au

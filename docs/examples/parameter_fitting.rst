@@ -20,9 +20,9 @@ Doing it by hand
 .. code-block:: python
 
    import jax, jax.numpy as jnp
-   from gasfir_jax import KernelParams, ionization_probability_batch
-   from gasfir_jax.datasets import build_dataset
-   from gasfir_jax.retrieval import Parameters, RetrievalConfig, retrieve
+   from gasfir import KernelParams, ionization_probability_batch
+   from gasfir.datasets import build_dataset
+   from gasfir.retrieval import Parameters, RetrievalConfig, retrieve
 
    ds = build_dataset(table, dt=2.0, dT="auto")
 

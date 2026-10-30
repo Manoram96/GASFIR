@@ -4,11 +4,11 @@ Pulses
 The common case
 ---------------
 
-:func:`~gasfir_jax.create_pulse` takes the four numbers an experiment quotes:
+:func:`~gasfir.create_pulse` takes the four numbers an experiment quotes:
 
 .. code-block:: python
 
-   from gasfir_jax import create_pulse
+   from gasfir import create_pulse
 
    pulse = create_pulse(
        wavelength_nm=800.0,
@@ -20,52 +20,170 @@ The common case
 
 The envelope is ``cos^N``, with ``N`` chosen so the intensity FWHM matches what
 was asked for.  ``time_interval()`` returns the window outside which the field
-has decayed, which is what a :class:`~gasfir_jax.Grid` needs.
+has decayed, which is what a :class:`~gasfir.Grid` needs.
+
+Every pulse class also provides physical diagnostics:
+``pulse.keldysh_parameter(Ip)`` (accepting ``Ip`` in atomic units or a target /
+element name such as ``"Ar"`` or ``"SiO2_Ulmic"``),
+``pulse.ponderomotive_energy()``, ``pulse.peak_field_au()``,
+``pulse.peak_intensity_Wcm2()``, and ``pulse.central_wavelength_nm()``.
+
+Flat-top and flat-frequency (sinc) pulses
+-----------------------------------------
+
+:class:`~gasfir.FlatTopPulse` (or :func:`~gasfir.create_flattop_pulse`) builds a
+constant-amplitude plateau with smooth ``sin^2`` turn-on and turn-off ramps:
+
+.. code-block:: python
+
+   from gasfir import create_flattop_pulse
+
+   flattop = create_flattop_pulse(
+       wavelength_nm=800.0,
+       intensity_Wcm2=1e14,
+       cep=0.0,
+       ramp_up_cycles=1.0,
+       plateau_cycles=4.0,
+       ramp_down_cycles=1.0,
+   )
+
+:class:`~gasfir.FlatFrequencyPulse` (also aliased as :class:`~gasfir.SincPulse`)
+builds a Tukey-windowed sinc electric field corresponding to a flat-top spectrum
+from DC up to ``bandwidth_au``, with the DC offset subtracted via Simpson
+quadrature so the vector potential vanishes at both ends of the window:
+
+.. code-block:: python
+
+   from gasfir import SincPulse
+
+   sinc_pulse = SincPulse(
+       peak_intensity=1e13,
+       bandwidth_au=0.1,
+       time_window_au=500.0,
+       taper_fraction=0.2,
+       cep=0.0,
+   )
 
 Polarization
 ------------
 
-``n_pol`` selects the geometry, and it is *static*: ``n_pol=1`` compiles to scalar
-code with no vector machinery at all.
+Polarization directions are given as crystallographic directions ``[u, v, w]``.
+For atoms and cubic crystals these are simply the Cartesian axes; for non-cubic
+crystals, pass ``cell=`` (a :class:`~gasfir.Cell`, a
+:class:`~gasfir.ParameterSet`, or a medium name such as ``"SiO2_TBmBJ"``) and
+``[u, v, w]`` is mapped through the cell's lattice vectors into the orthonormal
+crystal Cartesian frame -- the same frame in which effective-mass and
+polarizability tensors are defined.
 
-===========  ==================================================================
-``n_pol=1``  linear.  One field component.
-``n_pol=2``  in-plane.  Elliptical and circular polarization.
-``n_pol=3``  full 3-D.
-===========  ==================================================================
+``n_pol`` is *static* and is chosen as the **smallest** dimension the field
+actually occupies, so the scalar 1-D kernel is used whenever possible:
 
-.. code-block:: python
-
-   circular = create_pulse(800.0, 1e14, 0.0, 2.0, n_pol=2, ellipticity=1.0)
-
-Legacy kept linear and circular in two separate source files, which had drifted:
-they disagreed about where ``a5``/``a6`` apply on the off-diagonal terms, and
-about the Stark term's scaling in ``T``.  Both are one code path here, and both
-disagreements are adjudicated in :doc:`../divergences`.
-
-Two-colour and arbitrary fields
--------------------------------
-
-:class:`~gasfir_jax.SumOfPulses` adds pulses coherently, with a delay:
+===================================================  ============
+field                                                ``n_pol``
+===================================================  ============
+linear along ``[1, 0, 0]``                           1
+linear along ``[0, 1, 0]`` or ``[1, 1, 0]``          2
+elliptical / circular in the ``(001)`` plane         2
+any direction with a ``[0, 0, 1]`` component         3
+===================================================  ============
 
 .. code-block:: python
 
-   from gasfir_jax import SumOfPulses, create_pulse
+   from gasfir import create_pulse
+
+   lin_100  = create_pulse(800.0, 1e14, 0.0, 2.0, polarization=[1, 0, 0])   # n_pol = 1
+   lin_110  = create_pulse(800.0, 1e14, 0.0, 2.0, polarization=[1, 1, 0])   # n_pol = 2
+   lin_111  = create_pulse(800.0, 1e14, 0.0, 2.0, polarization=[1, 1, 1])   # n_pol = 3
+   circular = create_pulse(800.0, 1e14, 0.0, 2.0, ellipticity=1.0)          # n_pol = 2
+
+   # Non-cubic crystal: [1, 1, 0] follows the alpha-quartz lattice vectors
+   sio2_110 = create_pulse(800.0, 1e14, 0.0, 2.0, polarization=[1, 1, 0], cell="SiO2_TBmBJ")
+
+Elliptical and circular pulses are a convenience on top of this: ``polarization``
+sets the major axis, ``minor_axis`` (default ``[0, 1, 0]``, orthogonalised
+against the major axis) sets the plane, and ``ellipticity`` the amplitude ratio.
+
+:class:`~gasfir.SumOfPulses` promotes its constituents to the smallest common
+dimension: summing a ``[1, 0, 0]`` pulse (``n_pol=1``) and a ``[0, 1, 0]`` pulse
+(``n_pol=2``) yields an ``n_pol=2`` field, not a 3-D one.  A full ``(3, 3)``
+inverse-mass or polarizability tensor passed to :func:`~gasfir.prepare` is
+sliced to the active ``(n_pol, n_pol)`` block automatically.
+
+In GASFIR v1.x, linear and circular polarization lived in two separate source files
+that had drifted apart on off-diagonal ``a5``/``a6`` weights and on the Stark
+term's scaling in ``T``.  In v2.0, all polarizations share one bilinear-form code
+path (see :doc:`../divergences`), and any 1-D pulse can be embedded along an
+arbitrary direction with :class:`~gasfir.PolarizedPulse`.
+
+Two-colour, arbitrary fields, and pump--probe (TIPTOE & NPS)
+------------------------------------------------------------
+
+:class:`~gasfir.SumOfPulses` adds pulses coherently, with optional per-pulse
+``delays`` (a.u.) and ``cep_shifts`` (rad):
+
+.. code-block:: python
+
+   from gasfir import SumOfPulses, create_pulse
 
    fundamental = create_pulse(800.0, 1e14, 0.0, 4.0)
    second      = create_pulse(400.0, 1e13, 0.0, 4.0)
-   two_colour  = SumOfPulses([fundamental, second], delays=[0.0, 10.0])
+   two_colour  = SumOfPulses(
+       [fundamental, second],
+       delays=[0.0, 10.0],
+       cep_shifts=[0.0, 0.5],
+   )
 
-``DataPulse`` takes a measured or externally computed field instead, sampled on
-an arbitrary time grid, and interpolates it with cubic Hermite splines so the
-field and its integrals stay differentiable.
+:class:`~gasfir.DataPulse` takes a measured or externally computed field instead,
+sampled on an arbitrary time grid, and interpolates it with cubic Hermite splines
+so the field and its integrals stay differentiable.
+
+For delay scans, :class:`~gasfir.PumpProbe` (along with the convenience subclasses
+:class:`~gasfir.TIPTOE` and :class:`~gasfir.NPS`) precomputes the shared
+:class:`~gasfir.Grid` and ``ContractedFields`` batch across all delays in a single
+vectorised ``jax.vmap`` pass, and selects the delay step using Nyquist sampling for
+the highest frequency scale among the pump carrier, probe carrier, and the
+material's bandgap / ionization potential :math:`E_g`:
+
+.. math::
+
+   \omega_{\max} = \max(\omega_{\mathrm{pump}},\, \omega_{\mathrm{probe}},\, E_g),
+   \qquad \Delta\tau = \frac{2\pi / \omega_{\max}}{\mathrm{oversample}}.
+
+* **TIPTOE** (:class:`~gasfir.TIPTOE`, or ``PumpProbe(..., mode="tiptoe")``) uses
+  collinear polarization (``n_pol=1``) and computes the differential ionization
+  yield :math:`S_{\mathrm{TIPTOE}}(\tau) = P(\mathrm{pump} + \mathrm{probe}(\tau)) - P(\mathrm{pump})`.
+* **NPS** (:class:`~gasfir.NPS`, or ``PumpProbe(..., mode="nps")``) embeds the pump
+  along :math:`\hat{x}` and the probe along :math:`\hat{y}` (``n_pol=2``) and
+  evaluates the residual drift current
+
+  .. math::
+
+     J_i(\tau) = \int_{-\infty}^{\infty} \Gamma(t_b; \tau)\,
+         \sum_j (M^{-1})_{ij}\, A_j(t_b; \tau)\, \mathrm{d}t_b,
+
+  where :math:`(M^{-1})_{ij}` defaults to :math:`\delta_{ij}/m_{\mathrm{eff}}` or
+  accepts any custom anisotropic inverse effective-mass tensor ``inv_mass``.
+
+.. code-block:: python
+
+   from gasfir import NPS, TIPTOE, create_pulse
+
+   pump  = create_pulse(800.0, 1e14, 0.0, 2.0)
+   probe = create_pulse(800.0, 1e11, 0.0, 4.0)
+
+   tiptoe = TIPTOE(pump, probe)
+   delays = tiptoe.return_delay_array(params="H_diabatic", oversample=8.0)
+   s_tiptoe = tiptoe.signal("H_diabatic", delays)
+
+   nps = NPS(pump, probe)
+   j_probe = nps.signal("SiO2_Ulmic", delays, gate_only=True)
 
 .. note::
 
-   A two-colour field needs a finer ``dT`` than its fundamental alone, and the
-   spectral selection handles this correctly where a carrier-wavelength rule
-   would not: ``dT_for_pulses`` looks at the p90 point of the cumulative power
-   spectrum, so the 400 nm component pulls the step down as it must.
+   A two-colour or pump--probe field needs a finer ``dT`` than its reddest
+   component alone, and the spectral selection handles this automatically:
+   ``dT_for_pulses`` looks at the p90 point of the cumulative power spectrum, so a
+   400 nm harmonic pulls the step down as it must.
 
 Choosing dt and dT
 ------------------
@@ -79,11 +197,11 @@ Let the spectrum choose ``dT``:
 
 .. code-block:: python
 
-   from gasfir_jax.grids import dT_for_pulses
+   from gasfir.grids import dT_for_pulses
 
    dT = dT_for_pulses([pulse], dt=2.0, target=1e-3)
 
-The required step scales as :math:`\lambda^{0.409}` over 200-1200 nm -- measured,
+The required step scales as :math:`\lambda^{0.409}` over 200--1200 nm -- measured,
 not assumed -- so a single value pinned for a wavelength scan is either wasteful
 at the red end or inaccurate at the blue end.
 

@@ -419,7 +419,7 @@ class RetrievalConfig:
     #:                     chunk stays at full width.  What legacy used.
     #: ``"columnwise"``  -- one ``jvp`` per parameter: identical FLOP count,
     #:                     peak ``2`` x the primal, ``n_free`` sequential passes.
-    #: ``"auto"``        -- ask :func:`gasfir_jax.resources.jacobian_mode`,
+    #: ``"auto"``        -- ask :func:`gasfir.resources.jacobian_mode`,
     #:                     which compares the batched footprint against the
     #:                     machine's budget.  Requires
     #:                     :attr:`max_grid_elements`; without it, falls back to
@@ -580,7 +580,7 @@ class RetrievalConfig:
     #: The simulation cell of a solid's data, which ``Y`` was converted to per
     #: atom with.  Required for crystals, as metadata: the fit does not use
     #: it.  Recorded on the result so ``a0`` can be re-expressed per cell or
-    #: per volume -- see :class:`~gasfir_jax.normalization.Cell`.
+    #: per volume -- see :class:`~gasfir.normalization.Cell`.
     cell: Optional[Cell] = field(default=None, repr=False)
     #: Report every non-finite objective evaluation with the parameters that
     #: produced it.  Worth turning on whenever ``a4`` is free: it enters as
@@ -1326,6 +1326,9 @@ def run_local_polish(
 
     J = jac(x, r)
     n_jac += 1
+    from .resources import set_tangent_width
+
+    set_tangent_width(0)
     out = params.updated(x)
     info = dict(
         method="levenberg-marquardt",
@@ -2097,8 +2100,8 @@ def retrieve(
     Args:
         residual_fn: ``f(values_dict) -> residual vector``, already normalised
             by ``sigma``.  Build one with
-            :func:`gasfir_jax.datasets.build_dataset` plus
-            :func:`gasfir_jax.observables.residuals`.
+            :func:`gasfir.datasets.build_dataset` plus
+            :func:`gasfir.observables.residuals`.
         params: Initial values and bounds.
         config: Settings; defaults are fine for a first pass.
         phases: Comma-separated subset of ``global``, ``local``, ``mcmc``.
@@ -2312,10 +2315,10 @@ def setup_parameters(
 
     For a crystal, two of those bounds are set from physics instead:
 
-    * ``a0`` to :data:`~gasfir_jax.normalization.A0_PER_ATOM_BOUNDS`, the same
+    * ``a0`` to :data:`~gasfir.normalization.A0_PER_ATOM_BOUNDS`, the same
       per-atom box as every other medium.  ``cell`` is **required** when
       ``is_crystal``, as the metadata that records how ``Y`` was converted
-      per atom -- see :class:`~gasfir_jax.normalization.Cell`.
+      per atom -- see :class:`~gasfir.normalization.Cell`.
     * ``E_g`` to the direct gap at Gamma plus or minus ``gap_window_ev``,
       floored positive, rather than a multiplicative range.
 
@@ -2434,7 +2437,7 @@ def cold_start_params(
 
     * ``cell``, if given: the data is a solid's ``n_e`` converted per atom,
       so ``a0`` gets the per-atom box
-      :data:`~gasfir_jax.normalization.A0_PER_ATOM_BOUNDS` rather than a
+      :data:`~gasfir.normalization.A0_PER_ATOM_BOUNDS` rather than a
       blanket ``(1e-3, 1e3)``.
     * ``E_g``, if the medium supplies one: the direct gap at Gamma is known
       from the band structure the data came from, so it gets a
@@ -2742,6 +2745,7 @@ def save_result(result: "RetrievalResult", path) -> None:
                 "vary": p.vary,
                 "min": None if not np.isfinite(p.min) else p.min,
                 "max": None if not np.isfinite(p.max) else p.max,
+                "taper": p.taper,
             }
             for k, p in result.params.items()
         },
@@ -2756,6 +2760,9 @@ def save_result(result: "RetrievalResult", path) -> None:
         "method": result.method,
         "timings": result.timings,
         "cell": None if result.cell is None else result.cell.to_dict(),
+        "snap": result.snap,
+        "snap_joint": result.snap_joint,
+        "chisqr_snapped": result.chisqr_snapped,
     }
     if result.flat_samples is not None:
         samples = path.with_suffix(".samples.npz")
@@ -2783,6 +2790,7 @@ def load_result(path) -> "RetrievalResult":
             vary=p["vary"],
             min=-np.inf if p["min"] is None else p["min"],
             max=np.inf if p["max"] is None else p["max"],
+            taper=float(p.get("taper", 0.0)),
         )
         params[k].stderr = p["stderr"]
     flat = lnp = None
@@ -2804,6 +2812,9 @@ def load_result(path) -> "RetrievalResult":
         val_stats=d.get("val_stats", {}),
         method=d.get("method", ""),
         timings=d.get("timings", {}),
+        snap=d.get("snap", {}),
+        snap_joint=d.get("snap_joint"),
+        chisqr_snapped=d.get("chisqr_snapped"),
         cell=(None if d.get("cell") is None else Cell.from_dict(d["cell"])),
     )
 
@@ -2847,16 +2858,27 @@ def post_process_mcmc(
     Returns:
         A new :class:`RetrievalResult`; the input is left untouched.
     """
-    if result.flat_samples is None:
-        raise ValueError("post_process_mcmc needs flat_samples")
-    flat = np.asarray(result.flat_samples)
+    if result.flat_samples is None and result.chain is None:
+        raise ValueError("post_process_mcmc needs flat_samples or chain")
     lnp = None if result.lnprob is None else np.asarray(result.lnprob)
 
-    if burn_fraction is not None and verbose:
-        print(
-            "  [post] burn_fraction ignored: flat samples have already had "
-            "burn-in removed; re-run from the full chain to change it"
+    if burn_fraction is not None and result.chain is not None:
+        chain_arr = np.asarray(result.chain)
+        n_steps = chain_arr.shape[0]
+        burn = min(
+            max(0, int(round(float(burn_fraction) * n_steps))), max(0, n_steps - 1)
         )
+        kept = chain_arr[burn:]
+        flat = kept.reshape(-1, chain_arr.shape[-1])
+        lnp = None
+    else:
+        assert result.flat_samples is not None
+        flat = np.asarray(result.flat_samples)
+        if burn_fraction is not None and verbose:
+            print(
+                "  [post] burn_fraction ignored: flat samples have already had "
+                "burn-in removed; re-run from the full chain to change it"
+            )
     if thin is not None and thin > 1:
         flat = flat[::thin]
         lnp = None if lnp is None else lnp[::thin]
@@ -3839,7 +3861,7 @@ def scan_curves(
             as fitted for solids, instead of ``1 - exp(-integral)``.
         n_buckets: Shared grids to split the wavelengths into.
         dT_target: Accuracy target of the automatic ``dT``, as in
-            :func:`~gasfir_jax.datasets.build_dataset`.  Pass the fit's own
+            :func:`~gasfir.datasets.build_dataset`.  Pass the fit's own
             value, so the curves are evaluated as the fit was.
 
     Returns:

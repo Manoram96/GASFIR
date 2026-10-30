@@ -10,7 +10,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from gasfir_jax.normalization import (
+from gasfir.normalization import (
     A0_PER_ATOM_BOUNDS,
     BOHR_PER_ANGSTROM,
     GAP_WINDOW_EV,
@@ -19,7 +19,7 @@ from gasfir_jax.normalization import (
     convert_units,
     gap_bounds,
 )
-from gasfir_jax.retrieval import setup_parameters
+from gasfir.retrieval import setup_parameters
 
 # The SALMON alpha-quartz cell, from SiO2_TBmBJ/run_retrieval.py.
 SIO2 = Cell.orthorhombic(
@@ -367,8 +367,8 @@ def test_cold_start_box_keeps_sio2_scale_but_excludes_negative_a3():
     """The stored SiO2 TBmBJ a0 and a1 stay reachable.  Its a3 = -30 does not:
     negative a3 turns the damping into growth, and every such SiO2 fit diverged
     beyond ~2 um at 1.7 V/A, so the default box is a3 >= 0."""
-    from gasfir_jax.parameter_sets import get_parameters
-    from gasfir_jax.retrieval import cold_start_params
+    from gasfir.parameter_sets import get_parameters
+    from gasfir.retrieval import cold_start_params
 
     stored = get_parameters("SiO2_TBmBJ").values
     _, bounds = cold_start_params(stored, cell=SIO2)

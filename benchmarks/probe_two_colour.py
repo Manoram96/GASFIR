@@ -30,12 +30,12 @@ sys.path.insert(0, str(HERE))
 import argon_config as cfg  # noqa: E402
 from probe_spectral_estimator import omega_percentile, peak_and_centroid  # noqa: E402
 
-from gasfir_jax.datasets import pulses_from_table  # noqa: E402
-from gasfir_jax.grids import Grid  # noqa: E402
-from gasfir_jax.kernel import KernelParams  # noqa: E402
-from gasfir_jax.observables import ionization_probability, prepare  # noqa: E402
-from gasfir_jax.pulses import DataPulse, SumOfPulses  # noqa: E402
-from gasfir_jax.units import AtomicUnits  # noqa: E402
+from gasfir.datasets import pulses_from_table  # noqa: E402
+from gasfir.grids import Grid  # noqa: E402
+from gasfir.kernel import KernelParams  # noqa: E402
+from gasfir.observables import ionization_probability, prepare  # noqa: E402
+from gasfir.pulses import DataPulse, SumOfPulses  # noqa: E402
+from gasfir.units import AtomicUnits  # noqa: E402
 
 LADDER = (0.5, 0.25, 0.125, 0.0625)
 REF_DT = 0.03125

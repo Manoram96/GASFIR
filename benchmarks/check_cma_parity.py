@@ -24,6 +24,7 @@ sys.path.insert(0, str(HERE))
 import argon_config as cfg  # noqa: E402
 import lmfit  # noqa: E402
 from argon_step1_legacy import pin_cma_seed  # noqa: E402
+
 from gasfir.retrieval import run_global_search  # noqa: E402
 
 # A rough, non-separable surrogate for the real chi2 surface: 20 "data points",

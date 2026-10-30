@@ -24,10 +24,10 @@ sys.path.insert(0, str(HERE))
 
 import argon_config as cfg  # noqa: E402
 
-from gasfir_jax.datasets import build_dataset, fwhm_au_from_row  # noqa: E402
-from gasfir_jax.kernel import KernelParams, kernel_matrices  # noqa: E402
-from gasfir_jax.observables import ionization_probability_batch  # noqa: E402
-from gasfir_jax.quadrature import integrate_oscillating, simpson  # noqa: E402
+from gasfir.datasets import build_dataset, fwhm_au_from_row  # noqa: E402
+from gasfir.kernel import KernelParams, kernel_matrices  # noqa: E402
+from gasfir.observables import ionization_probability_batch  # noqa: E402
+from gasfir.quadrature import integrate_oscillating, simpson  # noqa: E402
 
 DT, DTT = 2.0, 0.5
 
@@ -127,7 +127,7 @@ def main() -> None:
 
     def km_static(f, pp, _g=g):
         """Same kernel, but tp/tm/valid handed in as compile-time constants."""
-        import gasfir_jax.kernel as K
+        import gasfir.kernel as K
 
         tp_np, tm_np, valid_np = _g.indices()
         return K.kernel_matrices(f, _g, pp)

@@ -14,8 +14,8 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from gasfir_jax.grids import Grid, dT_for_pulses, spectral_wavelength_nm
-from gasfir_jax.pulses import create_pulse
+from gasfir.grids import Grid, dT_for_pulses, spectral_wavelength_nm
+from gasfir.pulses import create_pulse
 
 
 def _grid(**kw):
@@ -202,10 +202,13 @@ def test_dT_for_pulses_is_finer_for_shorter_wavelengths():
 
 def test_dT_for_pulses_never_exceeds_the_ceiling():
     """The law grows with wavelength; the kernel's own requirement (a1 >= 0.5) does not."""
-    from gasfir_jax.grids import DT_MAX
+    from gasfir.grids import DT_MAX
 
     for wl in (800.0, 1500.0, 3600.0):
-        assert dT_for_pulses([create_pulse(wl, 1e13, 0.0, 1.0)], dt=2.0, target=1e-2) <= DT_MAX
+        assert (
+            dT_for_pulses([create_pulse(wl, 1e13, 0.0, 1.0)], dt=2.0, target=1e-2)
+            <= DT_MAX
+        )
 
 
 def test_dT_for_pulses_stays_commensurate_with_dt():

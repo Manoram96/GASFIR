@@ -41,20 +41,20 @@ jax.config.update("jax_enable_x64", True)
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-from gasfir_jax.datasets import build_dataset, fwhm_au_from_row  # noqa: E402
-from gasfir_jax.kernel import KernelParams  # noqa: E402
-from gasfir_jax.normalization import (  # noqa: E402
+from gasfir.datasets import build_dataset, fwhm_au_from_row  # noqa: E402
+from gasfir.kernel import KernelParams  # noqa: E402
+from gasfir.normalization import (  # noqa: E402
     A0_PER_ATOM_BOUNDS,
     Cell,
     convert_units,
 )
-from gasfir_jax.observables import ionization_probability_batch  # noqa: E402
-from gasfir_jax.resources import (  # noqa: E402
+from gasfir.observables import ionization_probability_batch  # noqa: E402
+from gasfir.resources import (  # noqa: E402
     calibrate_bytes_per_element,
     detect,
     jacobian_mode,
 )
-from gasfir_jax.retrieval import (  # noqa: E402
+from gasfir.retrieval import (  # noqa: E402
     METRIC_SPECS,
     Parameters,
     RetrievalConfig,
@@ -69,7 +69,7 @@ from gasfir_jax.retrieval import (  # noqa: E402
     residual_metrics,
     retrieve,
 )
-from gasfir_jax.units import AtomicUnits  # noqa: E402
+from gasfir.units import AtomicUnits  # noqa: E402
 
 DATA = HERE.parent / "Data/Unprocessed"
 
@@ -94,7 +94,7 @@ LATEX_LABELS = {"log10_a0": r"$\log_{10} a_0$"}
 #: cell a solid's n_e was converted per atom with: ``None`` for an atom, where
 #: Y already is a probability per atom; required for a solid, as the metadata
 #: that lets the per-atom ``a0`` be re-expressed per cell or per volume.  See
-#: :mod:`gasfir_jax.normalization`.
+#: :mod:`gasfir.normalization`.
 MEDIA = {
     "Ar": dict(
         csv="Ar_SAE.csv",
@@ -141,7 +141,7 @@ MEDIA = {
 #: Boxes are as free as the kernel is finite, which was mapped rather than
 #: guessed (``probe_box_H`` / ``probe_a2a3_H``, results in the docstring below).
 BOUNDS = {
-    # a0 is PER ATOM (gasfir_jax.normalization): for an atom that is what it
+    # a0 is PER ATOM (gasfir.normalization): for an atom that is what it
     # always was, and for a solid it is a0_cell / n_atoms.  Every published
     # set -- nine atoms and three solids -- lands in 0.82-16.4, so this box is
     # one physical statement rather than eight decades of ignorance.  It was
@@ -346,7 +346,7 @@ def duration_keldysh_table(rows, r, sigma, target, spec):
     """The duration x Keldysh cross table for a held-out set.
 
     Only the two axes are defined here; the tabulation and rendering live in
-    :mod:`gasfir_jax.retrieval` so any medium or axis pair gets the same table.
+    :mod:`gasfir.retrieval` so any medium or axis pair gets the same table.
     """
     g = keldysh_of(rows, spec["E_g"])
     oc = rows.FWHM_OC.to_numpy(dtype=float)

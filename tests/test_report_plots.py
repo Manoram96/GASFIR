@@ -11,7 +11,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from gasfir_jax.retrieval import (
+from gasfir.retrieval import (
     Parameters,
     RetrievalResult,
     autocorr_time,
@@ -148,7 +148,7 @@ def test_autocorr_time_is_longer_for_a_correlated_chain(chain):
 
 import shutil  # noqa: E402
 
-from gasfir_jax.retrieval import (  # noqa: E402
+from gasfir.retrieval import (  # noqa: E402
     METRIC_SPECS,
     _latex_escape,
     _latex_num,

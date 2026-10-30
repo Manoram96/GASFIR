@@ -6,7 +6,7 @@ Setup
 
 .. code-block:: bash
 
-   conda env create -f environment.yml && conda activate gasfir_jax
+   conda env create -f environment.yml && conda activate gasfir
    pip install -e ".[dev,docs]"
    pre-commit install --hook-type pre-commit --hook-type pre-push
 

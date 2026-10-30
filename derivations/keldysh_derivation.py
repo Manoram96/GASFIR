@@ -935,15 +935,15 @@ try:
     sys.path.insert(0, str(HERE.parent / "src"))
     import numpy as _np
 
-    from gasfir_jax.kernel import KernelParams
-    from gasfir_jax.keldysh import (
+    from gasfir.kernel import KernelParams
+    from gasfir.keldysh import (
         gasfir_beta,
         gasfir_f_closed,
         gasfir_keldysh_f,
         keldysh_f,
         sfa_params,
     )
-    from gasfir_jax.units import AtomicUnits as _au
+    from gasfir.units import AtomicUnits as _au
 
     Ip_ar = 0.5791543
     w_ar = float(_au.wavelength_nm_to_omega_au(800.0))
@@ -965,7 +965,7 @@ try:
         pe = float(keldysh_f(1.0)) - b + b**2 * _np.sqrt(2.0)
         rows_pert.append((b, ex, pe, abs(ex - pe)))
     # measured effective prefactor power: d ln P / d ln E0
-    from gasfir_jax.keldysh import instantaneous_rate
+    from gasfir.keldysh import instantaneous_rate
     hh = 1e-4
 
     def _logpre(lnE):
@@ -989,12 +989,12 @@ try:
         )
 
     # --- YI comparison: leading phase coefficient, both formulae ---
-    from gasfir_jax.quasistatic import (
+    from gasfir.quasistatic import (
         monochromatic_moments as _mm,
         phase_from_moments as _pf,
         solve_saddle as _ss,
     )
-    from gasfir_jax.keldysh import sfa_saddle_seed as _seed
+    from gasfir.keldysh import sfa_saddle_seed as _seed
 
     def _phi_yi(gm, th):
         s2 = _np.sin(th) ** 2

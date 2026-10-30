@@ -90,7 +90,7 @@ class Moments(NamedTuple):
 def _medium(params: KernelParams, m_eff, alpha_pol):
     """Resolve the medium parameters, defaulting to what ``params`` carries.
 
-    ``m_eff`` and ``alpha_pol`` live in :class:`~gasfir_jax.kernel.KernelParams`
+    ``m_eff`` and ``alpha_pol`` live in :class:`~gasfir.kernel.KernelParams`
     so they are fittable.  These functions predate that and took them as
     arguments; defaulting to ``params`` keeps a caller who sets
     ``params.m_eff`` from being silently ignored here while the grid kernel
@@ -173,9 +173,12 @@ def monochromatic_moments(E0, w, t, T, m_eff=1.0, alpha_pol=0.0, cep=0.0) -> Mom
     u = -2.0 * A0 * jnp.cos(theta) * jnp.sin(wT)
     # Abar = -(E0/w^2) sin(theta) sin(wT)/T = -A0 sin(theta) sinc(wT)
     Abar = -A0 * jnp.sin(theta) * sinc_wT
-    v = -2.0 * A0 * jnp.sin(theta) * (jnp.cos(wT) - sinc_wT)
+    v = -2.0 * A0 * jnp.sin(theta) * _cos_minus_sinc(wT)
 
-    A2bar = A0**2 * (0.5 - 0.5 * jnp.cos(2.0 * theta) * sinc_2wT) / m_eff
+    # 1 - cos(2*theta)*sinc(2*wT) = (1 - sinc(2*wT)) + 2*sin^2(theta)*sinc(2*wT)
+    # decomposed to avoid catastrophic cancellation as w -> 0.
+    one_m_cos_sinc = _one_minus_sinc(2.0 * wT) + 2.0 * (jnp.sin(theta) ** 2) * sinc_2wT
+    A2bar = 0.5 * (A0**2) * one_m_cos_sinc / m_eff
     dintE2 = E0**2 * (T + jnp.cos(2.0 * theta) * jnp.sin(2.0 * wT) / (2.0 * w))
 
     return Moments(
@@ -197,9 +200,28 @@ def _sinc(x):
     The double-``where`` keeps the discarded branch's derivative finite, which
     a plain ``jnp.where`` would not.
     """
-    small = jnp.abs(x) < 1e-8
+    small = jnp.abs(x) < 1e-4
     safe = jnp.where(small, jnp.ones_like(x), x)
-    return jnp.where(small, 1.0 - x * x / 6.0, jnp.sin(safe) / safe)
+    x2 = x * x
+    return jnp.where(small, 1.0 - x2 / 6.0 * (1.0 - x2 / 20.0), jnp.sin(safe) / safe)
+
+
+def _one_minus_sinc(x):
+    """``1 - sin(x)/x`` without catastrophic cancellation near ``x = 0``."""
+    small = jnp.abs(x) < 1e-3
+    safe = jnp.where(small, jnp.ones_like(x), x)
+    x2 = x * x
+    taylor = (x2 / 6.0) * (1.0 - (x2 / 20.0) * (1.0 - x2 / 42.0))
+    return jnp.where(small, taylor, 1.0 - jnp.sin(safe) / safe)
+
+
+def _cos_minus_sinc(x):
+    """``cos(x) - sin(x)/x`` without catastrophic cancellation near ``x = 0``."""
+    small = jnp.abs(x) < 1e-3
+    safe = jnp.where(small, jnp.ones_like(x), x)
+    x2 = x * x
+    taylor = -(x2 / 3.0) * (1.0 - (x2 / 10.0) * (1.0 - x2 / 28.0))
+    return jnp.where(small, taylor, jnp.cos(safe) - jnp.sin(safe) / safe)
 
 
 # ---------------------------------------------------------------------------

@@ -25,9 +25,9 @@ And the key covers grid shape x chunk size x tangent width x function variant, s
 a day of retrieval work with a shifting memory budget produced thousands of
 distinct entries.
 
-Enable it deliberately, with :envvar:`GASFIR_JAX_CACHE=1` (searches for a
-node-local location) or :envvar:`GASFIR_JAX_CACHE_DIR` (explicit).  It is then
-capped by :envvar:`GASFIR_JAX_CACHE_MAX_BYTES`, so it cannot do this again.  On a
+Enable it deliberately, with :envvar:`GASFIR_CACHE=1` (searches for a
+node-local location) or :envvar:`GASFIR_CACHE_DIR` (explicit).  It is then
+capped by :envvar:`GASFIR_CACHE_MAX_BYTES`, so it cannot do this again.  On a
 cluster with ``/dev/shm`` it is genuinely worth turning on.
 
 What it costs to leave off
@@ -60,7 +60,7 @@ want to hammer.
 The fix is *where*, not *whether*.  This module only ever uses storage that is
 **node-local**, preferring RAM:
 
-1. ``GASFIR_JAX_CACHE_DIR``   -- explicit override, used as given.
+1. ``GASFIR_CACHE_DIR``       -- explicit override, used as given.
 2. ``/dev/shm``               -- tmpfs on Linux, i.e. actual RAM.  Node-local,
    shared between ranks on that node, never touches a disk, evaporates on
    reboot.  This is the preferred location.
@@ -73,7 +73,7 @@ up writing to the shared filesystem.
 Caveats
 -------
 * On ``/dev/shm`` the cache counts against the node's memory.  It was 166 MB
-  after a full benchmark; budget accordingly, or set ``GASFIR_JAX_CACHE_DIR``.
+  after a full benchmark; budget accordingly, or set ``GASFIR_CACHE_DIR``.
 * The key includes the jaxlib version and backend, so an upgrade or a CPU->GPU
   move silently invalidates everything.  Nothing breaks; you re-pay the compiles.
 * macOS has no ``/dev/shm``; it falls through to ``$TMPDIR`` (node-local disk),
@@ -98,14 +98,18 @@ def _truthy(value: str | None) -> bool:
     return (value or "").strip().lower() in {"1", "true", "yes", "on"}
 
 
+def _env_cache(suffix: str) -> str | None:
+    return os.environ.get(f"GASFIR_{suffix}") or os.environ.get(f"GASFIR_JAX_{suffix}")
+
+
 def _candidates():
     """Node-local cache locations, best first.  Yields ``(kind, path)``."""
-    override = os.environ.get("GASFIR_JAX_CACHE_DIR")
+    override = _env_cache("CACHE_DIR")
     if override:
         yield "explicit", Path(override).expanduser()
         return  # an explicit request is honoured verbatim, no fallbacks
 
-    tag = f"gasfir_jax-{os.getuid()}"
+    tag = f"gasfir-{os.getuid()}"
 
     # nosec B108 -- this is a probe for the tmpfs mount, not a temp file placed
     # in a world-writable directory: nothing is created here, and the directory
@@ -143,15 +147,24 @@ def configure_compilation_cache(
         return _CONFIGURED
     if force:
         _CONFIGURED = _KIND = None
+        import sys
 
-    if _truthy(os.environ.get("GASFIR_JAX_NO_CACHE")):
+        if "jax" in sys.modules:
+            _jax = sys.modules["jax"]
+            _jax.config.update("jax_compilation_cache_dir", "")
+            try:
+                _jax.config.update("jax_compilation_cache_max_size", -1)
+            except (ValueError, AttributeError):
+                pass
+
+    if _truthy(_env_cache("NO_CACHE")):
         return None
     # Opt-in: an explicit directory (as argument or env) counts as the request;
-    # otherwise GASFIR_JAX_CACHE must say so.
+    # otherwise GASFIR_CACHE must say so.
     wanted = (
         cache_dir is not None
-        or bool(os.environ.get("GASFIR_JAX_CACHE_DIR"))
-        or _truthy(os.environ.get("GASFIR_JAX_CACHE"))
+        or bool(_env_cache("CACHE_DIR"))
+        or _truthy(_env_cache("CACHE"))
     )
     if not wanted:
         return None
@@ -182,9 +195,7 @@ def configure_compilation_cache(
         # nothing evicts, and a single executable can carry tens of MB of baked
         # literals, so it reached 40 GB before anyone noticed.
         try:
-            max_bytes = int(
-                os.environ.get("GASFIR_JAX_CACHE_MAX_BYTES", DEFAULT_MAX_BYTES)
-            )
+            max_bytes = int(_env_cache("CACHE_MAX_BYTES") or DEFAULT_MAX_BYTES)
             jax.config.update("jax_compilation_cache_max_size", max_bytes)
         except (ValueError, AttributeError):  # older jax lacks the knob
             pass

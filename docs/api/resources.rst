@@ -1,6 +1,6 @@
-gasfir_jax.resources
+gasfir.resources
 ====================
 
-.. automodule:: gasfir_jax.resources
+.. automodule:: gasfir.resources
    :members:
    :show-inheritance:

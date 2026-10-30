@@ -9,8 +9,8 @@ from __future__ import annotations
 
 import pytest
 
-from gasfir_jax.normalization import A0_PER_ATOM_BOUNDS, Cell, convert_units
-from gasfir_jax.parameter_sets import (
+from gasfir.normalization import A0_PER_ATOM_BOUNDS, Cell, convert_units
+from gasfir.parameter_sets import (
     PARAMETER_SETS,
     ParameterSet,
     get_parameters,
@@ -162,3 +162,43 @@ def test_parameter_set_is_constructible_directly():
     ps = ParameterSet(values={"a0": 2.0, "E_g": 0.3}, cell=Cell.cubic(5.0, 4))
     assert ps.a0_in("per_cell") == pytest.approx(8.0)
     assert ps.is_crystal()
+
+
+def test_every_set_converts_to_kernel_params_and_evaluates(small_case):
+    """Regression: 9 of 12 sets originally omitted a1 and a2, which are
+    required positional fields on KernelParams."""
+    from gasfir.kernel import KernelParams
+    from gasfir.observables import ionization_probability
+
+    _, grid, fields, _ = small_case
+    for name, ps in PARAMETER_SETS.items():
+        kp = ps.to_kernel_params()
+        assert isinstance(kp, KernelParams), name
+        assert ps.kernel_params == kp
+        assert kp.E_g == pytest.approx(ps.values["E_g"])
+        assert kp.a0 == pytest.approx(ps.values["a0"])
+        assert kp.a1 > 0.0, f"{name}: a1 must be positive"
+        # Evaluate the kernel on a small pulse to ensure all parameters are finite
+        prob = float(ionization_probability(fields, grid, kp))
+        assert prob == prob, f"{name}: ionization_probability returned NaN"
+
+
+def test_to_kernel_params_accepts_overrides():
+    kp = get_parameters("Ar_SAE").to_kernel_params(alpha_pol=0.7, a4=-0.2)
+    assert kp.alpha_pol == pytest.approx(0.7)
+    assert kp.a4 == pytest.approx(-0.2)
+    assert kp.a0 == pytest.approx(16.4)
+
+
+@pytest.mark.parametrize(
+    "alias,target",
+    [
+        ("Hydrogen", "H_diabatic"),
+        ("Hydrogen_diabatic", "H_diabatic"),
+        ("H_TDSE", "H_diabatic"),
+        ("Hydrogen_SFA", "H_SFA"),
+        ("Hydrogen_QS", "H_QS"),
+    ],
+)
+def test_aliases_resolve_to_canonical_sets(alias, target):
+    assert get_parameters(alias) == get_parameters(target)

@@ -1,36 +1,83 @@
 Installation
 ============
 
+GASFIR requires Python 3.11 or newer.
+
+From PyPI (``pip``)
+-------------------
+
+Core package (ionization rates and probabilities, pulse shapes, pump--probe /
+TIPTOE / NPS, published parameter sets, and atomic database):
+
 .. code-block:: bash
 
-   conda env create -f environment.yml
-   conda activate gasfir_jax
-   pip install -e ".[dev]"
+   pip install gasfir
 
-Or, into an existing environment:
+With parameter fitting, MCMC sampling, and diagnostic plots:
 
 .. code-block:: bash
 
+   pip install "gasfir[retrieval]"
+
+On an NVIDIA GPU node (CUDA 12):
+
+.. code-block:: bash
+
+   pip install "gasfir[retrieval]" "jax[cuda12]"
+
+From the Git repository (source / development)
+----------------------------------------------
+
+Clone the repository and install in editable mode into an existing Python >= 3.11
+environment:
+
+.. code-block:: bash
+
+   git clone https://gitlab.mpcdf.mpg.de/gaf/gasfir.git
+   cd gasfir
    pip install -e ".[dev,docs]"
 
-Requirements
-------------
+Or create a dedicated Conda environment from ``environment.yml`` first:
 
-Python 3.11 or newer, ``jax >= 0.4.35`` and ``numpy``.  The optional extras:
+.. code-block:: bash
 
-``dev``
-   ``pytest``, ``pytest-cov``, ``black``, ``isort``, ``flake8``, ``mypy``, and
-   ``scipy``.  scipy is a *test* dependency only -- it is the reference for the
-   quadrature checks and is never imported by the package.
+   git clone https://gitlab.mpcdf.mpg.de/gaf/gasfir.git
+   cd gasfir
+   conda env create -f environment.yml
+   conda activate gasfir
+   pip install -e ".[dev,docs]"
 
-``docs``
-   Sphinx and the theme used to build this site.
+Dependencies and optional extras
+--------------------------------
+
+**Core** (installed automatically with ``pip install gasfir``):
+
+* ``jax >= 0.4.35``
+* ``numpy >= 1.26.4, < 3``
+
+**Optional extras**:
 
 ``inference``
-   ``matplotlib`` and ``corner``, needed only for the corner and trace plots and
-   the heatmaps.  Without them the retrieval still runs and still writes its
-   LaTeX tables; the plot helpers raise an :class:`ImportError` naming what to
-   install.
+   ``cma``, ``h5py``, ``psutil``, and ``pandas`` -- required by the three-phase
+   retrieval pipeline, HDF5 chain checkpointing, and dataset table builders.
+
+``plots``
+   ``matplotlib`` and ``corner`` -- required only for corner plots, walker trace
+   plots, and validation heatmaps.  Without them the retrieval still runs and still
+   writes its LaTeX tables; the plot helpers raise an :class:`ImportError` naming
+   what to install.
+
+``retrieval``
+   Convenience bundle installing both ``inference`` and ``plots``
+   (``pip install "gasfir[retrieval]"``).
+
+``dev``
+   ``gasfir[inference,plots]`` plus ``pytest``, ``pytest-cov``, ``black``,
+   ``isort``, ``flake8``, ``mypy``, ``pre-commit``, and ``scipy`` (``scipy`` is a
+   test-only reference for quadrature checks and is never imported by the package).
+
+``docs``
+   Sphinx, ``sphinx-rtd-theme``, ``sphinx-copybutton``, and ``myst-parser``.
 
 Float64 is required
 -------------------
@@ -45,18 +92,20 @@ package sets ``jax_enable_x64`` on import, and:
    the model silently computes noise.  Apple-silicon laptops run CPU-only, which
    is fine -- one pulse on a 1M-element grid already saturates every core.
 
-For a CUDA node, swap ``jax`` for ``jax[cuda12]`` in ``environment.yml``.
+For a CUDA node, install ``jax[cuda12]`` (and ensure the GPU has full-rate
+float64 throughput, e.g. NVIDIA A100 / H100).
 
 Verifying the install
 ---------------------
 
+Verify the core package and inspect the hardware execution plan:
+
 .. code-block:: bash
 
-   pytest tests/ -q          # 262 tests, ~2 min
-   python -c "import gasfir_jax; print(gasfir_jax.detect().describe())"
+   python -c "import gasfir; print(gasfir.__version__); print(gasfir.detect().describe())"
 
-The second line prints what the execution planner believes about the machine --
-devices, cores and the memory budget it will plan against:
+The second line prints what the execution planner detects on the machine --
+devices, cores, and the memory budget it will plan against:
 
 .. code-block:: text
 
@@ -65,3 +114,9 @@ devices, cores and the memory budget it will plan against:
 On a cluster that line is worth reading before submitting anything, because the
 memory figure drives every batching decision.  See :doc:`user_guide/retrieval`
 and :ref:`calibration`.
+
+If you installed from source with ``[dev]``, run the test suite:
+
+.. code-block:: bash
+
+   pytest tests/ -m "not slow" -q

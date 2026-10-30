@@ -52,16 +52,16 @@ import jax
 
 jax.config.update("jax_enable_x64", True)
 
-from gasfir_jax import create_pulse  # noqa: E402
-from gasfir_jax.grids import Grid, dT_for_pulses  # noqa: E402
-from gasfir_jax.kernel import KernelParams  # noqa: E402
-from gasfir_jax.observables import (  # noqa: E402
+from gasfir import create_pulse  # noqa: E402
+from gasfir.grids import Grid, dT_for_pulses  # noqa: E402
+from gasfir.kernel import KernelParams  # noqa: E402
+from gasfir.observables import (  # noqa: E402
     ionization_probability,
     ionization_rate,
     prepare,
 )
-from gasfir_jax.pulses import DelayedPulse, SumOfPulses  # noqa: E402
-from gasfir_jax.units import AtomicUnits as AU  # noqa: E402
+from gasfir.pulses import DelayedPulse, SumOfPulses  # noqa: E402
+from gasfir.units import AtomicUnits as AU  # noqa: E402
 
 OUT = _REPO / "scratch" / "tiptoe_si"
 OUT.mkdir(parents=True, exist_ok=True)
@@ -85,7 +85,7 @@ DELAY_CYCLES = 1.5  # scanned to +-this many probe cycles
 WINDOW_SCALE = 2.0
 
 #: Si, TBmBJ.  The legacy Si_TBmBJ retrieval result (a0 15353.94 per 8-atom
-#: cell -> per atom here, the convention of gasfir_jax.parameter_sets); a4, a5,
+#: cell -> per atom here, the convention of gasfir.parameter_sets); a4, a5,
 #: a6 were not fitted and keep their defaults.  The stored ``Si_TBmBJ`` entry in
 #: parameter_sets carries only E_g and a0 and is flagged unverified, so it
 #: cannot be used on its own.  a0 is an overall factor: it sets the vertical

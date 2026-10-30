@@ -65,7 +65,7 @@ class KernelParams(NamedTuple):
     contraction they drive is only ``O(n_dense)`` -- measured at 0.12 ms against
     a 4.05 ms kernel -- so doing it inside every evaluation costs ~3% and buys
     fittability.  What stays cached is the expensive part: the *tensor* field
-    integrals in :class:`~gasfir_jax.pulses.PulseFields`.
+    integrals in :class:`~gasfir.pulses.PulseFields`.
 
     Attributes:
         a0: Overall normalisation.
@@ -214,14 +214,14 @@ def kernel_matrices(fields, grid, params: KernelParams):
     """Build ``(f0, phase0)`` on the ``(n_T, n_t)`` grid.
 
     Args:
-        fields: :class:`~gasfir_jax.pulses.PulseFields` -- the cached tensor
+        fields: :class:`~gasfir.pulses.PulseFields` -- the cached tensor
             integrals.  The medium tensors are contracted in *here*, inside the
             traced region, so ``m_eff`` and ``alpha_pol`` are differentiable
             like every other parameter.  A pre-contracted
-            :class:`~gasfir_jax.pulses.ContractedFields` is also accepted, in
+            :class:`~gasfir.pulses.ContractedFields` is also accepted, in
             which case its stored tensors are used as-is (the fast path for a
             fixed medium).
-        grid: Static :class:`~gasfir_jax.grids.Grid`.
+        grid: Static :class:`~gasfir.grids.Grid`.
         params: Kernel parameters, including ``m_eff`` and ``alpha_pol``.
 
     Returns:
@@ -244,7 +244,11 @@ def kernel_matrices(fields, grid, params: KernelParams):
     # int32 indices were also tried, on the theory that narrower gathers would
     # be cheaper: no measurable gain (118.9 vs 114.1 ms), so int64 stays.
     hi = grid.n_dense - 1
-    mode = _os.environ.get("GASFIR_JAX_INDEX_MODE", "auto")
+    mode = (
+        _os.environ.get("GASFIR_INDEX_MODE")
+        or _os.environ.get("GASFIR_JAX_INDEX_MODE")
+        or "auto"
+    )
     if mode == "baked" or (
         mode == "auto" and grid.n_T * grid.n_t <= BAKE_INDEX_MAX_ELEMENTS
     ):

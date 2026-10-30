@@ -269,9 +269,11 @@ def spectral_wavelength_nm(
     t = np.linspace(float(lo), float(hi), int(n_fft))
     dt = t[1] - t[0]
     A = np.asarray(jax.vmap(pulse.vector_potential)(jnp.asarray(t)))
-    A = A[:, 0] if A.ndim > 1 else A
     w = 2.0 * np.pi * np.fft.rfftfreq(int(n_fft), d=dt)
-    power = np.abs(w * np.fft.rfft(A)) ** 2  # |E(w)|^2, since E = -dA/dt
+    if A.ndim > 1:
+        power = np.sum(np.abs(w[:, None] * np.fft.rfft(A, axis=0)) ** 2, axis=-1)
+    else:
+        power = np.abs(w * np.fft.rfft(A)) ** 2  # |E(w)|^2, since E = -dA/dt
     c = np.cumsum(power)
     if c[-1] <= 0:
         raise ValueError("pulse has no spectral power")
@@ -305,7 +307,69 @@ def dT_for_pulses(
     pulses = list(pulses)
     if not pulses:
         raise ValueError("need at least one pulse")
-    lam = min(spectral_wavelength_nm(p, percentile) for p in pulses)
+    lams = []
+    for p in pulses:
+        try:
+            lams.append(spectral_wavelength_nm(p, percentile))
+        except ValueError:
+            continue
+    if not lams:
+        m = max(1, int(np.floor(dt / DT_MAX)))
+        return dt / m
+    lam = min(lams)
     want = min(DT_SAFETY * DT_LAW_A * lam**DT_LAW_B * np.sqrt(target / 1e-3), DT_MAX)
     m = max(1, int(np.floor(dt / want)))
     return dt / m
+
+
+def grid_for_pulses(
+    pulses,
+    *,
+    dt: float = 2.0,
+    dT: float | str = "auto",
+    n_pol: int | None = None,
+    exact_window: bool | None = None,
+    dT_target: float = 1e-3,
+) -> Grid:
+    """Build a shared :class:`Grid` covering an arbitrary sequence of pulse objects.
+
+    Args:
+        pulses: Sequence of pulse objects (can mix :class:`~gasfir.pulses.CosNPulse`,
+            :class:`~gasfir.pulses.FlatTopPulse`,
+            :class:`~gasfir.pulses.FlatFrequencyPulse`,
+            :class:`~gasfir.pulses.DataPulse`,
+            :class:`~gasfir.pulses.SumOfPulses`, etc.).
+        dt: Ionization-moment spacing in a.u. (default ``2.0``).
+        dT: Excursion-time spacing in a.u., or ``"auto"`` (default) to choose it
+            from the shortest effective spectral wavelength across ``pulses`` via
+            :func:`dT_for_pulses`.
+        n_pol: Polarization components (``1``, ``2``, or ``3``).  Defaults to the
+            maximum ``p.n_pol`` across ``pulses``.
+        exact_window: Whether to derive ``t_grid`` from the integer ``dT`` lattice.
+            Defaults to ``True`` when ``dT="auto"`` and ``False`` otherwise.
+        dT_target: Relative accuracy target for ``dT="auto"``.
+
+    Returns:
+        A :class:`Grid` covering all pulses in ``pulses``.
+    """
+    pulses = list(pulses)
+    if not pulses:
+        raise ValueError("need at least one pulse")
+    resolved_n_pol = (
+        int(n_pol)
+        if n_pol is not None
+        else max(int(getattr(p, "n_pol", 1)) for p in pulses)
+    )
+    if dT == "auto":
+        dT_val = float(dT_for_pulses(pulses, float(dt), target=dT_target))
+        resolved_exact = True if exact_window is None else bool(exact_window)
+    else:
+        dT_val = float(dT)
+        resolved_exact = False if exact_window is None else bool(exact_window)
+    return Grid.covering(
+        [p.time_interval() for p in pulses],
+        dt=float(dt),
+        dT=dT_val,
+        n_pol=resolved_n_pol,
+        exact_window=resolved_exact,
+    )

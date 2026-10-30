@@ -1,6 +1,6 @@
-gasfir_jax.observables
+gasfir.observables
 ======================
 
-.. automodule:: gasfir_jax.observables
+.. automodule:: gasfir.observables
    :members:
    :show-inheritance:

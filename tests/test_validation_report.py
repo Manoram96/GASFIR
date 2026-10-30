@@ -13,7 +13,7 @@ import json
 import numpy as np
 import pytest
 
-from gasfir_jax.retrieval import (
+from gasfir.retrieval import (
     METRIC_SPECS,
     CrossTable,
     cross_tabulate,
@@ -255,7 +255,7 @@ def test_heatmap_log_scale_is_opt_outable(tmp_path, table):
 
 def test_integer_format_accepts_a_float():
     """The bug above, at the unit level."""
-    from gasfir_jax.retrieval import _fmt_metric
+    from gasfir.retrieval import _fmt_metric
 
     assert _fmt_metric(2.0, "d") == "2"
     assert _fmt_metric(np.float64(7.0), "d") == "7"

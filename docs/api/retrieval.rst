@@ -1,6 +1,6 @@
-gasfir_jax.retrieval
+gasfir.retrieval
 ====================
 
-.. automodule:: gasfir_jax.retrieval
+.. automodule:: gasfir.retrieval
    :members:
    :show-inheritance:

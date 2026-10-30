@@ -27,6 +27,7 @@ sys.path.insert(0, str(HERE))
 
 import argon_config as cfg  # noqa: E402
 import lmfit  # noqa: E402
+
 from gasfir.fitting import ret_residual_function  # noqa: E402
 from gasfir.pulse import ret_pulse_from_pandas_table  # noqa: E402
 from gasfir.retrieval import run_global_search  # noqa: E402

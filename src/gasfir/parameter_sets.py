@@ -1,9 +1,9 @@
 r"""Published parameter sets, with the cell each solid's ``a0`` refers to.
 
 ``a0`` here is **per atom** for every entry, atoms and solids alike -- see
-:mod:`gasfir_jax.normalization`.  That is what makes the numbers in this file
+:mod:`gasfir.normalization`.  That is what makes the numbers in this file
 comparable to each other, and it is why each solid carries a
-:class:`~gasfir_jax.normalization.Cell`: without one, ``a0`` cannot be turned
+:class:`~gasfir.normalization.Cell`: without one, ``a0`` cannot be turned
 back into the per-cell or per-cm^3 figure an experiment or a plot wants.
 
 Legacy stored ``a0_per_au3`` plus ``lattice_constant_au`` and reconstructed
@@ -22,9 +22,16 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Dict, Optional
 
+from .kernel import KernelParams
 from .normalization import Cell, convert_units
 
-__all__ = ["ParameterSet", "PARAMETER_SETS", "get_parameters", "list_parameters"]
+__all__ = [
+    "ParameterSet",
+    "PARAMETER_SETS",
+    "PARAMETER_ALIASES",
+    "get_parameters",
+    "list_parameters",
+]
 
 # The SALMON alpha-quartz cell, from legacy SiO2_TBmBJ/run_retrieval.py:
 # 9.28489985 x 16.08192007 x 10.21426262 bohr, 18 atoms.  Cross-checked against
@@ -68,7 +75,7 @@ class ParameterSet:
 
     def a0_in(self, units: str) -> float:
         """``a0`` expressed in ``units`` (see
-        :data:`~gasfir_jax.normalization.A0_UNITS`).
+        :data:`~gasfir.normalization.A0_UNITS`).
 
         Raises:
             ValueError: For a solid unit on an atomic set, which has no cell.
@@ -86,6 +93,31 @@ class ParameterSet:
     def is_crystal(self) -> bool:
         return self.cell is not None
 
+    def to_kernel_params(self, **overrides: float) -> KernelParams:
+        """Build a :class:`~gasfir.kernel.KernelParams` from this set.
+
+        Args:
+            **overrides: Optional parameter values to override on the returned
+                :class:`~gasfir.kernel.KernelParams` (e.g. ``alpha_pol=0.7``).
+
+        Returns:
+            A :class:`~gasfir.kernel.KernelParams` ready for kernel
+            evaluation or differentiation.
+        """
+        kw = {k: float(v) for k, v in self.values.items() if k in KernelParams._fields}
+        kw.update({k: float(v) for k, v in overrides.items()})
+        return KernelParams(**kw)
+
+    @property
+    def kernel_params(self) -> KernelParams:
+        """This parameter set as a :class:`~gasfir.kernel.KernelParams`."""
+        return self.to_kernel_params()
+
+    @property
+    def E_g(self) -> float:
+        """Bandgap / ionization potential ``E_g`` in atomic units (Hartree)."""
+        return float(self.values["E_g"])
+
 
 def _atom(note: str, **values: float) -> ParameterSet:
     return ParameterSet(values=values, cell=None, note=note)
@@ -102,22 +134,89 @@ PARAMETER_SETS: Dict[str, ParameterSet] = {
         a3=3.1902,
         a4=-0.5,
     ),
-    "H_SFA": _atom("hydrogen, SFA", E_g=0.5, a0=3.3766, a1=1e-9, a4=0.0),
-    "H_QS": _atom("hydrogen, quasi-static", E_g=0.5, a0=2.837),
-    "Ar_SAE": _atom("argon, single-active-electron", E_g=0.57915, a0=16.4),
-    "He_Hacc5": _atom("helium, haCC(5)", E_g=0.90356, a0=0.82),
-    "Ne_Hacc4_QS": _atom("neon, haCC(4), quasi-static", E_g=0.79246, a0=0.93168),
-    "Cs_QS": _atom("caesium, quasi-static", E_g=0.1431, a0=1.1012),
-    "K_QS": _atom("potassium, quasi-static", E_g=0.15952, a0=0.82829),
-    "Rb_QS": _atom("rubidium, quasi-static", E_g=0.15351, a0=0.83824),
+    "H_SFA": _atom(
+        "hydrogen, SFA",
+        E_g=0.5,
+        a0=3.3766,
+        a1=3.5,
+        a2=2.0358,
+        a3=0.2757,
+        a4=0.0,
+    ),
+    "H_QS": _atom(
+        "hydrogen, quasi-static",
+        E_g=0.5,
+        a0=2.837,
+        a1=3.5,
+        a2=3.8752,
+        a4=-0.5,
+    ),
+    "Ar_SAE": _atom(
+        "argon, single-active-electron",
+        E_g=0.57915,
+        a0=16.4,
+        a1=4.4,
+        a2=2.8,
+        a3=2.6,
+    ),
+    "He_Hacc5": _atom(
+        "helium, haCC(5)",
+        E_g=0.90356,
+        a0=0.82,
+        a1=2.0,
+        a2=3.26,
+        a3=0.38,
+    ),
+    "Ne_Hacc4_QS": _atom(
+        "neon, haCC(4), quasi-static",
+        E_g=0.79246,
+        a0=0.93168,
+        a1=1.9131,
+        a2=4.1697,
+        a4=-0.02901,
+    ),
+    "Cs_QS": _atom(
+        "caesium, quasi-static",
+        E_g=0.1431,
+        a0=1.1012,
+        a1=10.1019,
+        a2=6.0,
+        a4=-2.7408,
+    ),
+    "K_QS": _atom(
+        "potassium, quasi-static",
+        E_g=0.15952,
+        a0=0.82829,
+        a1=8.1432,
+        a2=6.0,
+        a4=-2.7671,
+    ),
+    "Rb_QS": _atom(
+        "rubidium, quasi-static",
+        E_g=0.15351,
+        a0=0.83824,
+        a1=8.5494,
+        a2=6.0,
+        a4=-2.7973,
+    ),
+    "Fr_QS": _atom(
+        "francium, quasi-static",
+        E_g=0.14967,
+        a0=1.0073,
+        a1=9.2829,
+        a2=6.0,
+        a4=-2.7418,
+    ),
     # --- solids: a0 converted from legacy's per-bohr^3 to per atom -------
     "SiO2_Ulmic": ParameterSet(
         values=dict(
             E_g=0.347,
             # legacy a0_per_au3 0.0194 x Omega_WS 84.73 bohr^3/atom (SALMON cell)
             a0=1.6438090518,
-            a1=1.015,
-            m_eff=0.26,
+            a1=1.5,
+            a2=0.8,
+            a3=-5.68,
+            m_eff=0.235,
         ),
         cell=_SIO2_CELL,
         note=(
@@ -149,7 +248,14 @@ PARAMETER_SETS: Dict[str, ParameterSet] = {
     "Diamond_TBmBJ": ParameterSet(
         # legacy a0_per_au3 0.35 x 6.74^3 bohr^3 (its lattice constant) = 107.16
         # per 8-atom cell, / 8
-        values=dict(E_g=0.235, a0=13.39546355, a1=14.0),
+        values=dict(
+            E_g=0.235,
+            a0=13.39546355,
+            a1=14.0,
+            a2=1.7,
+            a3=-3.0,
+            m_eff=0.115,
+        ),
         cell=_DIAMOND_CELL,
         note=(
             "diamond, TBmBJ. Legacy a0_per_au3 = 0.35 at lattice constant "
@@ -160,7 +266,14 @@ PARAMETER_SETS: Dict[str, ParameterSet] = {
     "Si_TBmBJ": ParameterSet(
         # legacy a0_per_au3 25.4 x 10.21^3 bohr^3 (its lattice constant) =
         # 27034 per 8-atom cell, / 8
-        values=dict(E_g=0.108, a0=3379.2549287),
+        values=dict(
+            E_g=0.108,
+            a0=3379.2549287,
+            a1=25.7,
+            a2=-0.32,
+            a3=7.7,
+            m_eff=0.080,
+        ),
         cell=_SI_CELL,
         note=(
             "UNVERIFIED. Legacy a0_per_au3 = 25.4 gives 3380 per atom, against "
@@ -175,16 +288,32 @@ PARAMETER_SETS: Dict[str, ParameterSet] = {
     ),
 }
 
+#: Standard aliases mapping common or v1 names to canonical keys in
+#: :data:`PARAMETER_SETS`.
+PARAMETER_ALIASES: Dict[str, str] = {
+    "Hydrogen": "H_diabatic",
+    "Hydrogen_diabatic": "H_diabatic",
+    "H_TDSE": "H_diabatic",
+    "H_TDSE_diabatic": "H_diabatic",
+    "Hydrogen_SFA": "H_SFA",
+    "Hydrogen_QS": "H_QS",
+    "Argon": "Ar_SAE",
+    "Argon_SAE": "Ar_SAE",
+    "Helium_Hacc5": "He_Hacc5",
+    "Neon_Hacc4_QS": "Ne_Hacc4_QS",
+}
+
 
 def get_parameters(name: str) -> ParameterSet:
-    """Look up a published set by name.
+    """Look up a published set by name (or standard alias).
 
     Raises:
         KeyError: Naming the available sets, because a typo here otherwise
             surfaces much later as a strange fit.
     """
+    canonical = PARAMETER_ALIASES.get(name, name)
     try:
-        return PARAMETER_SETS[name]
+        return PARAMETER_SETS[canonical]
     except KeyError:
         raise KeyError(
             f"no parameter set {name!r}; available: "

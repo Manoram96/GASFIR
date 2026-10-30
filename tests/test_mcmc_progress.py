@@ -16,7 +16,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from gasfir_jax.retrieval import (
+from gasfir.retrieval import (
     ChainWriter,
     Parameters,
     RetrievalConfig,
@@ -260,7 +260,7 @@ def test_unbounded_sampling_leaves_the_box():
 
 def test_sampling_is_unbounded_by_default():
     """The box steers the optimisers; the posterior is what the sampler finds."""
-    from gasfir_jax.retrieval import RetrievalConfig
+    from gasfir.retrieval import RetrievalConfig
 
     assert RetrievalConfig().mcmc_unbounded
 

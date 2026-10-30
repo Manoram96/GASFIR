@@ -22,10 +22,10 @@ import numpy as np
 import pytest
 from conftest import PARAM_SETS, kernel_params
 
-from gasfir_jax.grids import Grid
-from gasfir_jax.kernel import gasfir_M, kernel_matrices
-from gasfir_jax.observables import ionization_probability, prepare
-from gasfir_jax.pulses import create_pulse
+from gasfir.grids import Grid
+from gasfir.kernel import gasfir_M, kernel_matrices
+from gasfir.observables import ionization_probability, prepare
+from gasfir.pulses import create_pulse
 
 PARAMS = kernel_params(PARAM_SETS["H_SFA"][0])
 
@@ -98,7 +98,7 @@ def test_bilinear_fast_path_matches_the_explicit_M(n_pol):
     ``gasfir_M`` is the readable statement of the model; ``gasfir_bilinear`` is
     what actually runs.  They must not drift apart.
     """
-    from gasfir_jax.kernel import gasfir_bilinear
+    from gasfir.kernel import gasfir_bilinear
 
     rng = np.random.default_rng(0)
     shape = (5, 7, n_pol)

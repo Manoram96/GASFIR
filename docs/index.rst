@@ -1,41 +1,41 @@
-GASFIR-JAX
-==========
+GASFIR
+======
 
-Differentiable strong-field ionization rates: a JAX rewrite of `GASFIR
-<https://gitlab.mpcdf.mpg.de/gaf/gasfir>`_ (Agarwal, Scrinzi & Yakovlev, *Phys.
-Rev. A* **113**, L021101, 2026).
+**Generalized Analytical Strong-Field Ionization Rate** (Agarwal, Scrinzi &
+Yakovlev, *Phys. Rev. A* **113**, L021101, 2026).
 
-The model computes an ionization probability for a laser pulse by integrating an
-oscillatory kernel over a two-dimensional grid of ionization moment ``t`` and
-excursion half-time ``T``.  This rewrite makes that whole path differentiable
-and vectorised, so a fit can take exact derivatives, batch over pulses, and run
-unchanged on a CPU or an accelerator.
+GASFIR computes sub-cycle ionization rates and total ionization probabilities for a
+laser pulse in gases and solids by integrating an oscillatory kernel over a
+two-dimensional grid of ionization moment ``t`` and excursion half-time ``T``.
+Version 2.0 is built on JAX so the entire path is differentiable and vectorised,
+allowing a fit or waveform retrieval to take exact derivatives, batch over pulses
+or pump--probe delays, and run unchanged on a CPU or an accelerator.
 
-What it is for
---------------
+Key capabilities
+----------------
 
-Two things legacy GASFIR cannot do:
+**Derivatives with respect to the pulse and medium.**
+``dP/d(intensity, CEP, FWHM, delay)`` and ``dP/d(a0..a6, m_eff, alpha_pol)`` are
+available by autodiff, which is what pulse characterisation, TIPTOE, and NPS
+inversion need.
 
-**Derivatives with respect to the pulse.** ``dP/d(intensity, CEP, FWHM, delay)``
-is available by autodiff, which is what pulse characterisation and TIPTOE
-inversion need.  Legacy has no way to express it.
+**One model for every polarization.** Linear (``n_pol=1``), in-plane
+(``n_pol=2``), and full 3-D (``n_pol=3``) are the same bilinear-form code path,
+with support for anisotropic inverse effective-mass and Stark polarizability
+tensors (see :doc:`divergences`).
 
-**One model for every polarization.** Linear, in-plane and full 3-D are the same
-code path with ``n_pol`` set differently, rather than two source files that had
-drifted apart (see :doc:`divergences`).
+**Precomputed pump--probe, TIPTOE, and NPS.** :class:`~gasfir.PumpProbe`,
+:class:`~gasfir.TIPTOE`, and :class:`~gasfir.NPS` precompute the shared grid and
+field integrals across an entire delay scan with bandgap-aware Nyquist delay
+sampling, evaluating differential ionization yields or orthogonal drift currents
+in one vectorised pass.
 
-Where it stands
----------------
-
-The kernel path is validated against legacy: on the hydrogen TDSE set, legacy's
-own numba implementation and this port agree in :math:`\chi^2` to 3-4 significant
-figures across a 4x difference in grid resolution.  The retrieval pipeline
-(CMA-ES, least squares, ensemble sampling) runs end to end and is 2.87x faster
-per evaluation than legacy.
-
-Not everything is ported.  :doc:`divergences` lists every deliberate difference,
-including three places where legacy contradicted itself and this port had to pick
-a side.
+**Validated and fast.** On the hydrogen TDSE benchmark set, v2.0 and v1.x agree in
+:math:`\chi^2` to 3--4 significant figures across a 4x difference in grid
+resolution.  The retrieval pipeline (CMA-ES, least squares, ensemble sampling) runs
+end to end and is 2.87x faster per evaluation on CPU (and 444x faster on an A100
+GPU than 1 CPU core).  :doc:`divergences` lists every deliberate mathematical and
+numerical improvement over v1.x.
 
 .. toctree::
    :maxdepth: 2

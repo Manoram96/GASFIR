@@ -35,7 +35,7 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
-from gasfir_jax.units import AtomicUnits  # noqa: E402
+from gasfir.units import AtomicUnits  # noqa: E402
 
 #: material folder -> (SALMON system prefix, SALMON config file)
 MATERIALS = {

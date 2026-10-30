@@ -14,13 +14,13 @@ import numpy as np
 import pytest
 from conftest import PARAM_SETS, build_case, kernel_params
 
-from gasfir_jax.grids import Grid
-from gasfir_jax.observables import (
+from gasfir.grids import Grid
+from gasfir.observables import (
     ionization_probability,
     prepare,
     probability_from_pulse,
 )
-from gasfir_jax.pulses import create_pulse
+from gasfir.pulses import create_pulse
 
 PARAM_NAMES = ["a0", "a1", "a2", "E_g", "a3", "a4", "a5", "a6"]
 
@@ -95,7 +95,7 @@ def test_fd_step_sweep_shows_v_shape(small_case):
 
 def test_jacfwd_over_a_pulse_batch():
     """The shape the fitter actually uses: (n_pulses, n_params), forward mode."""
-    from gasfir_jax.observables import ionization_probability_batch, stack_fields
+    from gasfir.observables import ionization_probability_batch, stack_fields
 
     labels = ["w800_i1e14_cep0_fw1", "w800_i5e13_cepPi4_fw1"]
     pulse0, grid = build_case(labels[0])
@@ -131,7 +131,7 @@ def test_gradient_finite_at_zero_intensity():
 
 def test_T_equals_zero_row_is_finite(small_case):
     """T=0 hits 1/(2T); the double-where must keep values and slopes finite."""
-    from gasfir_jax.kernel import kernel_matrices
+    from gasfir.kernel import kernel_matrices
 
     _, grid, fields, params = small_case
     assert grid.T_grid[0] == 0.0, "fixture no longer exercises the T=0 row"

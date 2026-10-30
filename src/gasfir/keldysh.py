@@ -12,7 +12,7 @@ Keldysh theory is formulated for a *cycle-averaged* monochromatic field
     \gamma = \frac{\omega\sqrt{2I_p}}{E_0}.
 
 GASFIR is a *sub-cycle* theory, so a direct comparison needs two steps: put the
-monochromatic field into the kernel (:func:`~gasfir_jax.quasistatic.monochromatic_moments`),
+monochromatic field into the kernel (:func:`~gasfir.quasistatic.monochromatic_moments`),
 then reduce to a single exponent by saddle point.
 
 Analytic result
@@ -329,7 +329,7 @@ def instantaneous_rate(
 ):
     """Saddle-point rate at ionization moment(s) ``t``, monochromatic field.
 
-    Same quantity as :func:`~gasfir_jax.quasistatic.monochromatic_rate`, but
+    Same quantity as :func:`~gasfir.quasistatic.monochromatic_rate`, but
     with two safeguards that matter once ``t`` moves off the field crest:
 
     **Seed from the local field, not the peak.**  The saddle time grows as the

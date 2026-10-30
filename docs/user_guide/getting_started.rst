@@ -1,86 +1,256 @@
 Getting started
 ===============
 
-A probability in five lines
----------------------------
+Sub-cycle ionization rate and probability from a pulse
+------------------------------------------------------
+
+The most important output of GASFIR is the **time-dependent sub-cycle ionization
+rate** :math:`\Gamma(t)`, along with the integrated **total ionization
+probability** :math:`P = 1 - \exp\!\left(-\int \Gamma(t)\,\mathrm{d}t\right)`.
+
+In the simplest case, you only need a pulse and a medium—you do not need to
+construct a time grid or precompute field integrals yourself.
+:func:`~gasfir.rate_from_pulse` and :func:`~gasfir.probability_from_pulse` (or
+equivalently :func:`~gasfir.ionization_rate` and
+:func:`~gasfir.ionization_probability`) handle everything automatically:
 
 .. code-block:: python
 
-   from gasfir_jax import Grid, KernelParams, create_pulse, ionization_probability
-   from gasfir_jax.observables import prepare
+   from gasfir import (
+       AtomicUnits,
+       create_pulse,
+       get_parameters,
+       probability_from_pulse,
+       rate_from_pulse,
+   )
 
-   pulse = create_pulse(800.0, 1e14, 0.0, 2.0)     # nm, W/cm^2, CEP, cycles FWHM
-   t_min, t_max = pulse.time_interval()
-   grid = Grid(t_min=t_min, t_max=t_max, dt=2.0, dT=0.25)
-   fields = prepare(pulse, grid)
+   pulse  = create_pulse(800.0, 1e14, 0.0, 2.0)   # nm, W/cm^2, CEP (rad), FWHM (cycles)
+   params = get_parameters("H_diabatic")
 
-   params = KernelParams(E_g=0.5, a0=6.5146, a1=3.5,
-                         a2=3.4130, a3=3.1902, a4=-0.5)
-   P = ionization_probability(fields, grid, params)   # 1.064564e-02
+   # 1. Sub-cycle ionization rate Gamma(t) along the pulse (1-D arrays in a.u.):
+   t, rate = rate_from_pulse(pulse, params, return_time=True)
+   # t.shape == (593,), spanning [-592.0, 592.0] a.u. ([-14.32, 14.32] fs)
+   # rate.max() == 3.432422e-04 a.u. at the central field crest (t = 0)
 
-Those parameters are legacy's ``H_diabatic`` set, which is the one fitted to
-hydrogen TDSE data.  (``H_TDSE`` and ``H_diabatic`` name the same medium; the
-separate ``H_SFA`` entry was fitted to SFA data and gives 95% error on TDSE
-targets, so the two are not interchangeable.)
+   # Compare the sub-cycle ionization bursts directly with the laser field:
+   t_fs = AtomicUnits.au_to_fs(t)
+   E_t  = pulse.electric_field(t)
 
-The four objects
-----------------
+   # 2. Total ionization probability after the pulse has passed (scalar):
+   P = probability_from_pulse(pulse, params)      # 1.064600e-02
 
-**Pulse** -- what the field does in time.  :func:`~gasfir_jax.create_pulse` builds
-a ``cos^N`` envelope from the four numbers an experiment quotes.  See
-:doc:`pulses`.
+You can also pass the medium name directly as a string
+(``rate_from_pulse(pulse, "H_diabatic", return_time=True)`` and
+``probability_from_pulse(pulse, "H_diabatic")``) or call the methods directly on
+the pulse object:
 
-**Grid** -- the ``(T, t)`` lattice the kernel is evaluated on: ``t`` is the
-ionization moment, ``T`` the excursion half-time.  ``dt`` must be an integer
-multiple of ``dT`` because the kernel gathers field samples by *integer offset*
-from each ionization moment.
+.. code-block:: python
 
-**Fields** -- :func:`~gasfir_jax.observables.prepare` precomputes the field
-integrals on the dense grid.  This is the expensive once-only step; an optimiser
-step afterwards touches only the kernel.
+   t, rate = pulse.ionization_rate("H_diabatic", return_time=True)
+   P       = pulse.ionization_probability("H_diabatic")
 
-**KernelParams** -- the medium.  ``E_g`` is the ionization potential in atomic
-units; ``a0``-``a6`` are the fitted shape parameters.  See :doc:`parameters`.
-
-Derivatives are the point
--------------------------
-
-Everything above is differentiable, including with respect to the *pulse*:
+Because the entire calculation runs inside JAX, both the sub-cycle rate and the
+total probability are differentiable with respect to any pulse or medium
+parameter (intensity, CEP, FWHM, delay, or :math:`a_0 \ldots a_6`):
 
 .. code-block:: python
 
    import jax
 
-   def P_of_intensity(I):
-       p = create_pulse(800.0, I, 0.0, 2.0)
-       return ionization_probability(prepare(p, grid), grid, params)
+   dP_dI = jax.grad(
+       lambda I: probability_from_pulse(create_pulse(800.0, I, 0.0, 2.0), params)
+   )(1e14)   # 5.168876e-16 per W/cm^2
 
-   jax.grad(P_of_intensity)(1e14)      # 5.168876e-16 per W/cm^2
+Pulse options at a glance
+-------------------------
 
-That derivative is what pulse characterisation and TIPTOE inversion need, and it
-is the thing legacy cannot express at all.  The same applies to CEP, FWHM and
-delay.
+GASFIR provides a family of differentiable pulse representations (see :doc:`pulses`
+for full details):
 
-Many pulses at once
--------------------
+* **Cosine-power envelope** (:class:`~gasfir.CosNPulse` / :func:`~gasfir.create_pulse`)
+  -- standard :math:`\cos^N` pulse specified by wavelength (nm), peak intensity
+  (:math:`\mathrm{W/cm^2}`), CEP (rad), and intensity FWHM in optical cycles.
+  Supports linear (``n_pol=1``), elliptical/circular (``n_pol=2``,
+  ``ellipticity``), and 3-D (``n_pol=3``) polarization.
+* **Flat-top envelope** (:class:`~gasfir.FlatTopPulse` /
+  :func:`~gasfir.create_flattop_pulse`) -- constant-amplitude plateau with smooth
+  :math:`\sin^2` turn-on and turn-off ramps.
+* **Flat-frequency / sinc pulse** (:class:`~gasfir.FlatFrequencyPulse`, alias
+  :class:`~gasfir.SincPulse`) -- Tukey-windowed sinc electric field corresponding to
+  a flat-top spectrum up to ``bandwidth_au``.
+* **Arbitrary / measured waveforms** (:class:`~gasfir.DataPulse`) -- takes a
+  sampled vector potential :math:`A(t)` on a uniform grid and interpolates it with
+  cubic Hermite splines so the field and its integrals remain smooth and
+  differentiable.
+* **Multi-colour & delayed combinations** (:class:`~gasfir.SumOfPulses`,
+  :class:`~gasfir.PolarizedPulse`) -- coherently superimpose any combination of
+  pulses with per-pulse ``delays``, ``cep_shifts``, and polarization vectors.
+* **Pump--probe setups** (:class:`~gasfir.PumpProbe`, :class:`~gasfir.TIPTOE`,
+  :class:`~gasfir.NPS`) -- vectorised delay scans with bandgap-aware Nyquist delay
+  sampling.
 
-A fit evaluates hundreds of pulses per step, so batch them.  Pulses in a batch
-share one grid -- ``vmap`` requires identical shapes -- which means the grid has
-to cover the longest of them:
+Pump--probe example: TIPTOE
+---------------------------
+
+:class:`~gasfir.TIPTOE` sets up a collinear pump--probe scan and computes the
+delay-dependent differential ionization yield in one vectorised call:
 
 .. code-block:: python
 
-   from gasfir_jax import ionization_probability_batch
-   from gasfir_jax.datasets import build_dataset
+   from gasfir import TIPTOE, create_pulse
 
-   ds = build_dataset(table, dt=2.0, dT="auto")     # table has wavel/intens/cep/FWHM_OC/Y
-   P = ionization_probability_batch(ds.fields, ds.grid, params, chunk_size="auto")
+   pump   = create_pulse(800.0, 1e14, 0.0, 2.0)   # strong ionizing pump
+   probe  = create_pulse(800.0, 1e10, 0.0, 4.0)   # weak perturbing probe
 
-``dT="auto"`` picks the excursion step from the pulses' own spectrum, which was
-measured at 40% less work for *better* accuracy than a uniform value -- a uniform
-``dT`` has to satisfy the bluest pulse present.  ``chunk_size="auto"`` sizes the
-batch from the machine's memory.  Both are explained in :doc:`retrieval`.
+   tiptoe = TIPTOE(pump, probe)
+   delays = tiptoe.return_delay_array(params="H_diabatic", oversample=8.0)
+   signal = tiptoe.signal("H_diabatic", delays)
 
-Group pulses of similar duration together.  A 200 nm and a 1200 nm pulse in one
-batch force a grid sized for the 1200 nm one, and the short pulse then pays for
-excursion times it never uses.
+* ``delays`` is a 1-D NumPy array of pump--probe delays :math:`\tau` (in atomic
+  units of time) spanning the overlap window of the two pulses, sampled at
+  ``oversample`` points per Nyquist period of
+  :math:`\max(\omega_{\mathrm{pump}}, \omega_{\mathrm{probe}}, E_g)`.
+* ``signal`` is a 1-D JAX array of the same length containing the differential
+  ionization probability
+  :math:`\Delta P(\tau) = P(\mathrm{pump} + \mathrm{probe}(\tau)) - P(\mathrm{pump})`
+  at each delay :math:`\tau`, which tracks the probe electric field oscillations.
+  (Calling ``tiptoe.probabilities("H_diabatic", delays)`` returns the total
+  probability :math:`P(\tau)` instead, and :class:`~gasfir.NPS` analogously outputs
+  the orthogonal residual drift current :math:`J_{\mathrm{probe}}(\tau)`.)
+
+Comparing materials & computational efficiency: ``prepare``, ``ionization_rate``, and ``ionization_probability``
+----------------------------------------------------------------------------------------------------------------
+
+Calling :func:`~gasfir.rate_from_pulse` or :func:`~gasfir.probability_from_pulse`
+directly is ideal when a pulse only needs to be evaluated for a single medium,
+because it builds the time grid and integrates the pulse's vector potential and
+electric field on the fly.
+
+When you want to **compare multiple materials** (such as ``"Argon_SAE"`` and
+``"H_diabatic"``) under the **exact same laser pulse**, recomputing the pulse's
+field integrals for each medium is unnecessary work.  Instead, precompute the
+grid and field integrals **once** with :class:`~gasfir.Grid` and
+:func:`~gasfir.prepare`, and pass the cached ``fields`` to
+:func:`~gasfir.ionization_rate` and :func:`~gasfir.ionization_probability`:
+
+.. code-block:: python
+
+   import matplotlib.pyplot as plt
+   import numpy as np
+   from gasfir import (
+       AtomicUnits,
+       Grid,
+       create_pulse,
+       ionization_probability,
+       ionization_rate,
+       prepare,
+   )
+
+   # 800 nm, 1.2e14 W/cm^2, CEP = 0, 2-cycle FWHM cos^8 pulse:
+   pulse = create_pulse(800.0, 1.2e14, 0.0, 2.0, N=8)
+   t_min, t_max = pulse.time_interval()
+   grid = Grid(t_min=t_min, t_max=t_max, dt=2.0, dT=0.25)
+
+   # 1. Precompute the pulse field integrals ONCE:
+   fields = prepare(pulse, grid)
+
+   # 2. Evaluate sub-cycle rates and probabilities for Hydrogen and Argon:
+   rate_H  = ionization_rate(fields, grid, "H_diabatic")          # max 7.427823e-04 a.u.
+   rate_Ar = ionization_rate(fields, grid, "Argon_SAE")           # max 1.857855e-04 a.u.
+   P_H     = ionization_probability(fields, grid, "H_diabatic")   # 2.386434e-02
+   P_Ar    = ionization_probability(fields, grid, "Argon_SAE")    # 4.324772e-03
+
+   # 3. Plot the electric field and sub-cycle ionization rates:
+   t_fs = AtomicUnits.au_to_fs(grid.t_grid)
+   E_t  = np.asarray(pulse.electric_field(grid.t_grid))
+
+   fig, (ax_e, ax_r) = plt.subplots(2, 1, figsize=(7.5, 4.8), sharex=True)
+   ax_e.plot(t_fs, E_t, color="#334155")
+   ax_e.set_ylabel(r"$E(t)$ (a.u.)")
+
+   ax_r.plot(t_fs, np.asarray(rate_H) * 1e3, label=f"Hydrogen (H_diabatic, P = {P_H:.3f})")
+   ax_r.plot(t_fs, np.asarray(rate_Ar) * 1e3, "--", label=f"Argon (Argon_SAE, P = {P_Ar:.3f})")
+   ax_r.set_xlim(-8.0, 8.0)
+   ax_r.set_xlabel("Time $t$ (fs)")
+   ax_r.set_ylabel(r"Rate $\Gamma(t)$ ($10^{-3}$ a.u.)")
+   ax_r.legend()
+
+.. image:: ../_static/ar_vs_h_rates.png
+   :alt: Sub-cycle ionization rates for Hydrogen (H_diabatic) and Argon (Argon_SAE) in an 800 nm, 1.2e14 W/cm^2 cos^8 pulse
+   :align: center
+
+The same caching mechanism also greatly increases efficiency when **varying or
+fitting the medium parameters** (``a0..a6, m_eff, alpha_pol``) across hundreds
+or thousands of optimiser steps on a fixed pulse or dataset (see :doc:`retrieval`
+for full details on parameter fitting).
+
+Here the four objects play distinct roles:
+
+* **Pulse** -- defines :math:`\mathbf{A}(t)` in time.
+* **Grid** (:class:`~gasfir.Grid`) -- the ``(T, t)`` lattice of ionization moments
+  ``t`` (spaced by ``dt``) and excursion half-times ``T`` (spaced by ``dT``).
+  ``dt`` must be an integer multiple of ``dT`` so the kernel can gather field
+  samples at :math:`t \pm T` by integer index offset.
+* **Fields** (:func:`~gasfir.prepare`) -- precomputes :math:`\mathbf{A}`,
+  :math:`\mathbf{E}`, :math:`\int \mathbf{A}\,\mathrm{d}t`,
+  :math:`\int A_i A_j\,\mathrm{d}t`, and :math:`\int E_i E_j\,\mathrm{d}t` on the
+  dense grid once.
+* **KernelParams** (:class:`~gasfir.KernelParams`) -- the medium parameters
+  evaluated by the compiled ``(n_T, n_t)`` kernel hot loop.
+
+Batching many pulses at once
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+You can pass a list of arbitrary pulse objects (even mixing different pulse shapes)
+directly to :func:`~gasfir.ionization_rate_batch` and
+:func:`~gasfir.ionization_probability_batch`.  If you do not supply a
+:class:`~gasfir.Grid`, a shared grid covering all pulses in the list (with
+``dT="auto"`` chosen from the shortest spectral wavelength in the batch) is
+created automatically:
+
+.. code-block:: python
+
+   from gasfir import (
+       SincPulse,
+       create_flattop_pulse,
+       create_pulse,
+       ionization_probability_batch,
+       ionization_rate_batch,
+       prepare_batch,
+   )
+
+   pulses = [
+       create_pulse(800.0, 1e14, 0.0, 2.0),
+       create_flattop_pulse(800.0, 5e13, 0.0, 1.0, 2.0),
+       SincPulse(1e14, bandwidth_au=0.057, time_window_au=400.0),
+   ]
+
+   # Direct evaluation (shared grid built automatically):
+   t, rates = ionization_rate_batch(pulses, "H_diabatic", return_time=True)
+   P        = ionization_probability_batch(pulses, "H_diabatic")
+
+When evaluating the same pulse list across many parameter sets (e.g. during an
+optimisation or parameter sweep), precompute and stack the fields once with
+:func:`~gasfir.prepare_batch` (optionally passing an explicit ``grid``):
+
+.. code-block:: python
+
+   fields_batch, grid = prepare_batch(pulses, dt=2.0, dT="auto")
+   rates = ionization_rate_batch(fields_batch, grid, params, chunk_size="auto")
+   P     = ionization_probability_batch(fields_batch, grid, params, chunk_size="auto")
+
+For tabular measurement or TDSE datasets, :func:`~gasfir.datasets.build_dataset`
+also accepts either a DataFrame (with columns ``wavel``, ``intens``, ``cep``,
+``FWHM_OC``, ``Y``) or a list of arbitrary pulse objects:
+
+.. code-block:: python
+
+   from gasfir.datasets import build_dataset
+
+   ds = build_dataset(table, dt=2.0, dT="auto")
+   P  = ionization_probability_batch(ds.fields, ds.grid, params, chunk_size="auto")
+
+``dT="auto"`` picks the excursion step from the pulses' own power spectrum (40%
+less work for *better* accuracy than a uniform ``dT``), and ``chunk_size="auto"``
+sizes the ``vmap`` batch from the machine's available memory.  See
+:doc:`retrieval` for full details.

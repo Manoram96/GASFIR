@@ -12,8 +12,8 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from gasfir_jax import resources as R
-from gasfir_jax.retrieval import Parameters, RetrievalConfig, make_jacobian
+from gasfir import resources as R
+from gasfir.retrieval import Parameters, RetrievalConfig, make_jacobian
 
 MODES = ["fd", "columnwise", "batched"]
 
@@ -219,3 +219,66 @@ def test_fd_zeroes_a_column_that_is_non_finite_on_both_sides():
     J = jac(p.to_vector())
     assert np.all(np.isfinite(J))
     assert np.allclose(J[:, 0], 0.0)
+
+
+def test_run_local_polish_resets_tangent_width():
+    """run_local_polish with batched Jacobian mode must reset _TANGENT_WIDTH to 0 on exit."""
+    from gasfir.retrieval import run_local_polish
+
+    residual, _, params = _problem()
+    cfg = RetrievalConfig(lm_jacobian_mode="batched", lm_max_iter=3, verbose=False)
+    _, info = run_local_polish(residual, params, cfg)
+    assert R.get_tangent_width() == 0
+    assert info["jacobian_mode"] == "batched"
+
+
+def test_save_and_load_result_round_trips_taper_and_snap_fields(tmp_path):
+    """save_result / load_result must preserve taper, snap, snap_joint, chisqr_snapped."""
+    from gasfir.retrieval import RetrievalResult, load_result, save_result
+
+    _, _, params = _problem()
+    params["p0"].taper = 0.25
+    res = RetrievalResult(
+        params=params,
+        var_names=params.free_names,
+        chisqr=1.25,
+        redchi=0.25,
+        ndata=9,
+        nvarys=3,
+        method="cma,local",
+        snap={"p0": {"best": 0.7, "clean": 0.7}},
+        snap_joint={"accepted": True, "dchi2": 0.05},
+        chisqr_snapped=1.30,
+    )
+    out = tmp_path / "res.json"
+    save_result(res, out)
+    loaded = load_result(out)
+    assert loaded.params["p0"].taper == pytest.approx(0.25)
+    assert loaded.snap == {"p0": {"best": 0.7, "clean": 0.7}}
+    assert loaded.snap_joint == {"accepted": True, "dchi2": 0.05}
+    assert loaded.chisqr_snapped == pytest.approx(1.30)
+
+
+def test_post_process_mcmc_honours_burn_fraction():
+    """post_process_mcmc must slice burn_fraction off result.chain when chain is present."""
+    from gasfir.retrieval import RetrievalResult, post_process_mcmc
+
+    p = Parameters()
+    p.add("p0", 0.0, vary=True, min=-10.0, max=10.0)
+    # 10 steps, 4 walkers, 1 parameter: first 5 steps at 100.0 (burn-in), last 5 at 2.0
+    chain = np.zeros((10, 4, 1), dtype=float)
+    chain[:5, :, 0] = 100.0
+    chain[5:, :, 0] = 2.0 + np.linspace(-0.01, 0.01, 4)[None, :]
+    res = RetrievalResult(
+        params=p,
+        var_names=["p0"],
+        chisqr=1.0,
+        redchi=1.0,
+        ndata=4,
+        nvarys=1,
+        method="mcmc",
+        chain=chain,
+        flat_samples=chain.reshape(-1, 1),
+    )
+    post = post_process_mcmc(res, burn_fraction=0.5, snap=False, verbose=False)
+    assert post.params["p0"].value == pytest.approx(2.0, abs=0.02)

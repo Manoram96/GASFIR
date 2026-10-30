@@ -24,7 +24,7 @@ Checklist
    $EDITOR pyproject.toml CHANGELOG.md
 
    # 4. tag
-   git tag -a v0.1.0 -m "..." && git push --tags
+   git tag -a v2.0.0 -m "..." && git push --tags
 
 CI takes it from there: a tag matching ``v*.*.*`` builds a wheel and offers a
 manual PyPI publish; pre-release tags go to TestPyPI automatically.

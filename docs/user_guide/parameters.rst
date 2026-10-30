@@ -13,9 +13,11 @@ The kernel is
    \qquad \mathrm{term0} = \frac{i}{T + i a_1}
 
 =========  ====================================================================
-``E_g``    Ionization potential, atomic units.  Not fitted -- it is a property
-           of the medium and is known.
-``a0``     Overall normalisation.  A pure multiplicative amplitude.
+``E_g``    Ionization potential or bandgap, atomic units.  Typically fixed for
+           atoms or bounded within a window around the direct gap at :math:`\Gamma`
+           for solids.
+``a0``     Overall normalisation (stored **per atom** in
+           :mod:`~gasfir.parameter_sets`).  A pure multiplicative amplitude.
 ``a1``     Tunnelling-time constant.  Sets the width of the ``term0`` peak at
            ``T = 0``, which is why it interacts with ``dT`` (see
            :doc:`pulses`).  Must be strictly positive: ``a1 = 0`` makes
@@ -32,40 +34,72 @@ The kernel is
 =========  ====================================================================
 
 ``m_eff`` (effective mass) and ``alpha_pol`` (static polarisability, driving the
-Stark shift) are also on :class:`~gasfir_jax.KernelParams` rather than outside it,
+Stark shift) are also on :class:`~gasfir.KernelParams` rather than outside it,
 so that ``jax.grad`` can reach them.
 
-Published values
-----------------
+Published values and crystal normalization
+------------------------------------------
 
-From legacy's ``_parameter_store``:
+Published parameter sets live in :mod:`~gasfir.parameter_sets` and can be
+retrieved via :func:`~gasfir.get_parameters` (with direct conversion to
+:class:`~gasfir.KernelParams` via
+:meth:`~gasfir.parameter_sets.ParameterSet.to_kernel_params`):
 
-================  ==========  ==========  ==========  ==========  ==========
-medium            ``a0``      ``a1``      ``a2``      ``a3``      ``a4``
-================  ==========  ==========  ==========  ==========  ==========
-``H_diabatic``     6.5146      3.5         3.4130      3.1902      -0.5
-``H_SFA``          3.3766      3.5         2.0358      0.2757       0
-``H_QS``           2.8370      3.5         3.8752      --          -0.5
-``Ar_SAE``        16.4         4.4         2.8         2.6         --
-================  ==========  ==========  ==========  ==========  ==========
+.. code-block:: python
 
+   from gasfir import get_parameters
+
+   pset = get_parameters("SiO2_Ulmic")
+   kparams = pset.to_kernel_params()
+   a0_per_cell  = pset.a0_in("per_cell")
+   a0_per_bohr3 = pset.a0_in("per_bohr3")
+
+Every published set stores ``a0`` **per atom**, paired with a
+:class:`~gasfir.normalization.Cell` for crystalline solids so ``a0`` can be
+converted between ``"per_atom"``, ``"per_cell"``, ``"per_bohr3"``, and
+``"per_angstrom3"`` without ambiguity:
+
+==================  ==========  ==========  ==========  ==========  ==========  ==========  ==========
+medium              ``E_g``     ``a0``      ``a1``      ``a2``      ``a3``      ``a4``      ``m_eff``
+==================  ==========  ==========  ==========  ==========  ==========  ==========  ==========
+``H_diabatic``      0.50000     6.5146      3.5         3.4130      3.1902      -0.5        1.0
+``H_SFA``           0.50000     3.3766      3.5         2.0358      0.2757      0.0         1.0
+``H_QS``            0.50000     2.8370      3.5         3.8752      0.0         -0.5        1.0
+``Ar_SAE``          0.57915     16.4        4.4         2.8         2.6         0.0         1.0
+``He_Hacc5``        0.90356     0.82        2.0         3.26        0.38        0.0         1.0
+``Ne_Hacc4_QS``     0.79246     0.93168     1.9131      4.1697      0.0         -0.02901    1.0
+``K_QS``            0.15952     0.82829     8.1432      6.0         0.0         -2.7671     1.0
+``Rb_QS``           0.15351     0.83824     8.5494      6.0         0.0         -2.7973     1.0
+``Cs_QS``           0.14310     1.1012      10.1019     6.0         0.0         -2.7408     1.0
+``Fr_QS``           0.14967     1.0073      9.2829      6.0         0.0         -2.7418     1.0
+``SiO2_Ulmic``      0.34700     1.6438      1.5         0.8         -5.68       0.0         0.235
+``SiO2_TBmBJ``      0.36600     3.3333      1.015       4.0         -30.0       0.0         0.260
+``Diamond_TBmBJ``   0.23500     13.3955     14.0        1.7         -3.0        0.0         0.115
+``Si_TBmBJ``        0.10800     3379.25     25.7        -0.32       7.7         0.0         0.080
+==================  ==========  ==========  ==========  ==========  ==========  ==========  ==========
+
+In addition, :mod:`~gasfir.atomic_data` provides NIST ground-state first
+ionization potentials for all 118 elements via
+:func:`~gasfir.get_ionization_potential` (resolving published parameter-set names
+first, then NIST symbols/names, then simulation dataset keys).
 
 .. important::
 
-   ``H_TDSE`` and ``H_diabatic`` are the **same medium**.  ``H_SFA`` was fitted to
-   SFA data and gives 95% RMS error against TDSE targets, so picking the wrong row
-   does not merely degrade a fit -- it invalidates the comparison.
+   ``H_TDSE``, ``H_TDSE_diabatic``, and ``H_diabatic`` resolve to the **same
+   medium**.  ``H_SFA`` was fitted to SFA data and gives 95% RMS error against
+   TDSE targets, so picking the wrong row does not merely degrade a fit -- it
+   invalidates the comparison.
 
    Note also that ``a1`` is 3.5 in all three hydrogen rows and 4.4 for argon.
-   That is the signature of a *held constant*, not a fitted value: legacy fits
-   ``a0``, ``a2`` and ``a3`` with ``a1`` and ``a4`` fixed.
+   That is the signature of a *held constant*, not a fitted value: the published
+   atomic sets fit ``a0``, ``a2`` and ``a3`` with ``a1`` and ``a4`` fixed.
 
 Why fitting a1 and a4 changes everything
 ----------------------------------------
 
-Freeing ``a1`` and ``a4`` gives a better fit -- 13.5% RMS against legacy's 21.1%
-on the hydrogen TDSE set -- but the two extra directions are precisely the
-degenerate ones:
+Freeing ``a1`` and ``a4`` gives a better fit -- 13.5% RMS against 21.1% with
+``a1, a4`` held fixed on the hydrogen TDSE set -- but the two extra directions are
+precisely the degenerate ones:
 
 =========================  ==============
 pair                       correlation
@@ -107,7 +141,7 @@ bound entirely.
 
 .. code-block:: python
 
-   from gasfir_jax.retrieval import apply_bound_taper
+   from gasfir.retrieval import apply_bound_taper
 
    # 5% of each box width past the edge costs 1 in chi2 -- but keep the physical
    # limits hard, whatever the rest does.

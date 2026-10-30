@@ -29,25 +29,25 @@ measured. The spread is run-to-run drift, so **2.3-2.9x is the honest range**.
 ## 1. XLA fast-math (default: on)
 
 ```python
-import gasfir_jax          # sets XLA_FLAGS before the backend initialises
+import gasfir          # sets XLA_FLAGS before the backend initialises
 ```
 
-Legacy's numba kernel already compiles with `reassoc`, `arcp` and `nsz` — that is
+GASFIR v1.x's numba kernel already compiles with `reassoc`, `arcp` and `nsz` — that is
 the documented source of the 1e-8 floor in `test_equivalence.py`, and it is why
-the port was **1.39x slower per valid kernel element** (22.1 ns vs 15.9 ns)
+the JAX kernel was **1.39x slower per valid kernel element** (22.1 ns vs 15.9 ns)
 before this. Enabling the equivalent in XLA recovers it.
 
 ### Controlling it
 
 | how | effect |
 |---|---|
-| `import gasfir_jax` | full set, on by default |
-| `GASFIR_JAX_NO_FAST_MATH=1` | off |
+| `import gasfir` | full set, on by default |
+| `GASFIR_NO_FAST_MATH=1` | off |
 | `XLA_FLAGS` already contains `xla_cpu_enable_fast_math` | your choice is left alone |
 | `resources.enable_fast_math(safe=True)` | the conservative subset |
 
 It must run **before the first computation**, because XLA reads `XLA_FLAGS` when
-the backend initialises. Importing `gasfir_jax` before doing any JAX work is
+the backend initialises. Importing `gasfir` before doing any JAX work is
 enough; calling it later warns and does nothing.
 
 ### The flags, measured one at a time
@@ -164,7 +164,7 @@ not fit, and stays batched on a large node or GPU where it does.
 reachable via `lm_jacobian_mode`, and the accounting above applies when you use
 it; nothing in the default path does.
 
-Overridable: `GASFIR_JAX_MEM_BUDGET`, `_MEM_FRACTION`, `_BYTES_PER_ELEMENT`,
+Overridable: `GASFIR_MEM_BUDGET`, `_MEM_FRACTION`, `_BYTES_PER_ELEMENT`,
 `_PULSE_CHUNK`, `_OUTER_CHUNK`. SLURM-aware.
 
 ### 3a. Calibrate before a long run (clusters)
@@ -212,7 +212,7 @@ job limited to 8 GB on a 512 GB node would budget from 512 GB and be killed long
 before it noticed. `_cgroup_memory_limit()` now reads `memory.max`/`memory.high`
 (v2, walking up to the root since the limit is often on the job rather than the
 step) and `memory.limit_in_bytes` (v1), takes the tightest, and binds when it is
-below what psutil reports. Precedence: explicit `GASFIR_JAX_MEM_BUDGET` > SLURM
+below what psutil reports. Precedence: explicit `GASFIR_MEM_BUDGET` > SLURM
 > cgroup > psutil > `sysconf` total.
 
 ### 3c. The pipeline is gradient-free (default)
@@ -300,9 +300,9 @@ as constants below `BAKE_INDEX_MAX_ELEMENTS` (~18 MB per executable at that 2 M
 cap). The key covers grid shape × chunk size × tangent width × function variant.
 
 ```bash
-GASFIR_JAX_CACHE=1          # opt in, node-local search (/dev/shm preferred)
-GASFIR_JAX_CACHE_DIR=...    # opt in, explicit location
-GASFIR_JAX_CACHE_MAX_BYTES  # ceiling, default 2 GB, LRU-evicted
+GASFIR_CACHE=1          # opt in, node-local search (/dev/shm preferred)
+GASFIR_CACHE_DIR=...    # opt in, explicit location
+GASFIR_CACHE_MAX_BYTES  # ceiling, default 2 GB, LRU-evicted
 ```
 
 Cost of leaving it off: recompilation once per process, ~7–31 s for the 8-bucket

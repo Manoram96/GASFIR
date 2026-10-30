@@ -5,7 +5,7 @@
     python Data/results/Si_TBmBJ/fit.py --plot-only      # redraw from the result
 
 Writes everything to this folder (or ``--out``), wherever it is run from.
-The procedure is gasfir_jax.retrieval's; what is specific to Si is the block
+The procedure is gasfir.retrieval's; what is specific to Si is the block
 of settings below.  No validation split: every point above the noise floor is
 fitted.
 """
@@ -19,12 +19,12 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from gasfir_jax.datasets import build_dataset, load_table
-from gasfir_jax.kernel import KernelParams
-from gasfir_jax.normalization import convert_units
-from gasfir_jax.observables import ionization_probability_batch
-from gasfir_jax.parameter_sets import get_parameters
-from gasfir_jax.retrieval import (
+from gasfir.datasets import build_dataset, load_table
+from gasfir.kernel import KernelParams
+from gasfir.normalization import convert_units
+from gasfir.observables import ionization_probability_batch
+from gasfir.parameter_sets import get_parameters
+from gasfir.retrieval import (
     RetrievalConfig,
     cold_start_params,
     generate_corner_plot,

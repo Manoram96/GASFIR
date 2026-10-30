@@ -34,9 +34,9 @@ sys.path.insert(0, str(HERE))
 
 import argon_config as cfg  # noqa: E402
 
-from gasfir_jax.datasets import build_dataset  # noqa: E402
-from gasfir_jax.kernel import KernelParams  # noqa: E402
-from gasfir_jax.observables import ionization_probability_batch  # noqa: E402
+from gasfir.datasets import build_dataset  # noqa: E402
+from gasfir.kernel import KernelParams  # noqa: E402
+from gasfir.observables import ionization_probability_batch  # noqa: E402
 
 WAVELS = (200.0, 300.0, 400.0, 600.0, 800.0, 1200.0)
 LADDER = (0.5, 0.25, 0.125, 0.0625)

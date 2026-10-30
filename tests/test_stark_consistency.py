@@ -18,10 +18,10 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from gasfir_jax.grids import Grid
-from gasfir_jax.kernel import KernelParams, kernel_matrices
-from gasfir_jax.pulses import PulseFields
-from gasfir_jax.quasistatic import phase_from_moments, static_moments
+from gasfir.grids import Grid
+from gasfir.kernel import KernelParams, kernel_matrices
+from gasfir.pulses import PulseFields
+from gasfir.quasistatic import phase_from_moments, static_moments
 
 PARAMS = KernelParams(a0=1.0, a1=3.5, a2=2.0, E_g=0.5, a3=0.0, a4=0.0)
 

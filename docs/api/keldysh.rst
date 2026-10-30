@@ -1,6 +1,6 @@
-gasfir_jax.keldysh
+gasfir.keldysh
 ==================
 
-.. automodule:: gasfir_jax.keldysh
+.. automodule:: gasfir.keldysh
    :members:
    :show-inheritance:

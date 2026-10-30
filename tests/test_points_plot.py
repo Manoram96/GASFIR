@@ -6,12 +6,12 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from gasfir_jax.datasets import build_dataset
-from gasfir_jax.kernel import KernelParams
-from gasfir_jax.normalization import Cell
-from gasfir_jax.observables import ionization_probability_batch
-from gasfir_jax.retrieval import generate_points_plot, scan_curves
-from gasfir_jax.units import AtomicUnits
+from gasfir.datasets import build_dataset
+from gasfir.kernel import KernelParams
+from gasfir.normalization import Cell
+from gasfir.observables import ionization_probability_batch
+from gasfir.retrieval import generate_points_plot, scan_curves
+from gasfir.units import AtomicUnits
 
 VALUES = dict(E_g=0.366, a0=3.33, a1=1.0, a2=4.0, a3=-3.0, a4=0.0, m_eff=0.26)
 
@@ -70,14 +70,14 @@ def test_points_plot_writes_a_file(tmp_path):
 
 
 def _gpu(budget_bytes):
-    from gasfir_jax.resources import SystemProfile
+    from gasfir.resources import SystemProfile
 
     return SystemProfile("gpu", 1, 1, 18, int(budget_bytes), "test")
 
 
 def test_walker_batch_fits_the_budget_on_an_accelerator():
-    from gasfir_jax.resources import get_bytes_per_element
-    from gasfir_jax.retrieval import RetrievalConfig, _walker_chunk
+    from gasfir.resources import get_bytes_per_element
+    from gasfir.retrieval import RetrievalConfig, _walker_chunk
 
     per_walker = 26_900_000  # Si's largest bucket: pulses x n_T x n_t
     budget = 3.5 * per_walker * get_bytes_per_element()
@@ -86,7 +86,7 @@ def test_walker_batch_fits_the_budget_on_an_accelerator():
 
 
 def test_walker_batch_never_exceeds_the_walker_count():
-    from gasfir_jax.retrieval import RetrievalConfig, _walker_chunk
+    from gasfir.retrieval import RetrievalConfig, _walker_chunk
 
     cfg = RetrievalConfig(max_batch_elements=10)
     assert _walker_chunk(cfg, 32, profile=_gpu(1e12)) == 32
@@ -95,14 +95,14 @@ def test_walker_batch_never_exceeds_the_walker_count():
 def test_walkers_go_one_at_a_time_without_a_size():
     """The old behaviour planned a walker as costing nothing and batched all
     32 -- 32 x the residual's working set, out of device memory."""
-    from gasfir_jax.retrieval import RetrievalConfig, _walker_chunk
+    from gasfir.retrieval import RetrievalConfig, _walker_chunk
 
     assert _walker_chunk(RetrievalConfig(), 32, profile=_gpu(1e12)) == 1
 
 
 def test_walkers_go_one_at_a_time_on_a_cpu():
-    from gasfir_jax.resources import SystemProfile
-    from gasfir_jax.retrieval import RetrievalConfig, _walker_chunk
+    from gasfir.resources import SystemProfile
+    from gasfir.retrieval import RetrievalConfig, _walker_chunk
 
     cpu = SystemProfile("cpu", 1, 1, 12, int(1e12), "test")
     cfg = RetrievalConfig(max_batch_elements=10)

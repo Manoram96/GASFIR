@@ -82,9 +82,9 @@ Yudin-Ivanov with a normalisation dictionary.  Its conclusions:
 The functions
 -------------
 
-:mod:`gasfir_jax.keldysh` implements all of it numerically, so the correspondence
+:mod:`gasfir.keldysh` implements all of it numerically, so the correspondence
 can be *measured* rather than trusted:
-:func:`~gasfir_jax.keldysh.gasfir_keldysh_f` returns GASFIR's own
-:math:`f(\gamma)`, :func:`~gasfir_jax.keldysh.gasfir_f_closed` the closed form
-above, and :func:`~gasfir_jax.keldysh.gasfir_beta` the one parameter that
+:func:`~gasfir.keldysh.gasfir_keldysh_f` returns GASFIR's own
+:math:`f(\gamma)`, :func:`~gasfir.keldysh.gasfir_f_closed` the closed form
+above, and :func:`~gasfir.keldysh.gasfir_beta` the one parameter that
 separates them.  See :doc:`../api/keldysh`.

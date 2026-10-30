@@ -17,8 +17,9 @@ import platform
 import subprocess
 from pathlib import Path
 
-import gasfir
 import numpy as np
+
+import gasfir
 from gasfir.kernels import Kernel_jit, KernelParams
 from gasfir.pulse import create_pulse
 from gasfir.utils import integrate_oscillating_function_jit as IOF

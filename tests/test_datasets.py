@@ -16,7 +16,7 @@ import pytest
 
 pd = pytest.importorskip("pandas")
 
-from gasfir_jax.datasets import (  # noqa: E402
+from gasfir.datasets import (  # noqa: E402
     Dataset,
     build_dataset,
     fwhm_au_from_row,
@@ -24,7 +24,7 @@ from gasfir_jax.datasets import (  # noqa: E402
     pulses_from_table,
     sample_rows,
 )
-from gasfir_jax.units import optical_cycles_to_au  # noqa: E402
+from gasfir.units import optical_cycles_to_au  # noqa: E402
 
 
 def _table(n=3, wavel=None, **cols):

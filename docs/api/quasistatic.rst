@@ -1,6 +1,6 @@
-gasfir_jax.quasistatic
+gasfir.quasistatic
 ======================
 
-.. automodule:: gasfir_jax.quasistatic
+.. automodule:: gasfir.quasistatic
    :members:
    :show-inheritance:

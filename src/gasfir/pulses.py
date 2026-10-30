@@ -1,0 +1,1812 @@
+"""Pulses: differentiable specifications and the once-only field precompute.
+
+Design contract
+---------------
+A pulse is defined by **one** function: the vector potential ``A(t)``, returning
+``(n_pol,)``.  Everything else is derived:
+
+* ``E(t) = -dA/dt``          -- exact, by ``jacfwd``.  Never hand-differentiated.
+* ``int A_i dt``             -- cumulative Simpson.
+* ``int A_i A_j dt``         -- cumulative Simpson of the outer product.
+* ``int E_i E_j dt``         -- cumulative Simpson of the outer product.
+
+The quadratic quantities are genuine *integrals* of nonlinear functions of the
+field; autodiff cannot produce them, so quadrature is unavoidable.  Using it
+also means the pole-ridden closed forms of legacy ``cosN_envelope_analytical``
+are not needed at all -- they survive only as a test oracle.
+
+The integrals are stored as **tensors**, not pre-contracted scalars.  That is
+deliberate: the effective-mass and polarisability tensors carry fitted
+parameters, so contracting them last (see :func:`contract_medium`) keeps this
+whole precompute valid across an entire optimisation run.
+"""
+
+from __future__ import annotations
+
+import functools
+import warnings
+from dataclasses import dataclass
+from typing import Optional, Sequence
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+from jax.tree_util import register_pytree_node_class
+
+from .grids import Grid, dT_for_pulses
+from .quadrature import cumulative_simpson, simpson
+from .units import AtomicUnits, optical_cycles_to_au
+
+# --------------------------------------------------------------------------
+# Polarization frames
+# --------------------------------------------------------------------------
+#
+# Every pulse carries a *frame*: an orthonormal ``(3, n_pol)`` matrix whose
+# columns are the crystal-Cartesian directions its ``n_pol`` field components
+# point along.  ``A_cart(t) = basis @ A(t)``.
+#
+# This is what lets a field use the smallest dimension it actually occupies.
+# A linear pulse along [1, 1, 1] is one-dimensional (``n_pol = 1``, basis =
+# the unit [1, 1, 1] vector), and an elliptical pulse is two-dimensional in
+# whatever plane it lies in.  Medium tensors defined in the 3-D crystal frame
+# are projected into the pulse frame, ``M_frame = B^T M B``, which is exact:
+# every tensor contraction in the kernel only ever sees the field components.
+# The isotropic scalars ``m_eff`` / ``alpha_pol`` are invariant under the
+# projection and need no special handling.
+#
+# The frame is static (stored as a hashable tuple in the pytree aux data), so
+# it never becomes a tracer and costs nothing at run time.
+
+
+def _freeze_basis(basis) -> Optional[tuple]:
+    """Store a ``(3, k)`` frame as a hashable nested tuple (``None`` = default)."""
+    if basis is None:
+        return None
+    arr = np.asarray(basis, dtype=np.float64)
+    if arr.ndim == 1:
+        arr = arr[:, None]
+    if arr.ndim != 2 or arr.shape[0] != 3 or not (1 <= arr.shape[1] <= 3):
+        raise ValueError(f"basis must have shape (3, k) with k in 1..3; got {arr.shape}")
+    gram = arr.T @ arr
+    if not np.allclose(gram, np.eye(arr.shape[1]), atol=1e-10):
+        raise ValueError("basis columns must be orthonormal")
+    return tuple(tuple(float(x) for x in row) for row in arr)
+
+
+def _frame_array(frozen, n_pol: int) -> np.ndarray:
+    """Expand a frozen frame; the default is the first ``n_pol`` Cartesian axes."""
+    if frozen is None:
+        return np.eye(3, dtype=np.float64)[:, : int(n_pol)]
+    return np.asarray(frozen, dtype=np.float64)
+
+
+def pulse_basis(pulse) -> np.ndarray:
+    """The ``(3, n_pol)`` crystal-Cartesian frame of ``pulse``'s field components."""
+    if hasattr(pulse, "basis"):
+        return np.asarray(pulse.basis, dtype=np.float64)
+    return np.eye(3, dtype=np.float64)[:, : int(pulse.n_pol)]
+
+
+def project_tensor(tensor, basis) -> jnp.ndarray:
+    r"""Project a medium tensor into a pulse frame: :math:`B^T T B`.
+
+    Args:
+        tensor: ``(3, 3)`` tensor in the crystal-Cartesian frame, or an
+            ``(n_pol, n_pol)`` tensor already expressed in the pulse frame
+            (returned unchanged).
+        basis: ``(3, n_pol)`` frame from :func:`pulse_basis`.
+
+    Returns:
+        ``(n_pol, n_pol)`` tensor.
+    """
+    B = np.asarray(basis, dtype=np.float64)
+    T = jnp.asarray(tensor, dtype=jnp.float64)
+    n = B.shape[1]
+    if T.shape == (n, n) and n != 3:
+        return T
+    if T.shape == (3, 3):
+        Bj = jnp.asarray(B)
+        return Bj.T @ T @ Bj
+    if T.shape == (n, n):
+        return T
+    raise ValueError(
+        f"tensor must be (3, 3) or ({n}, {n}) for a pulse with n_pol={n}; got {T.shape}"
+    )
+
+
+# --------------------------------------------------------------------------
+# Shared diagnostics mixin
+# --------------------------------------------------------------------------
+
+
+class _PulseDiagnosticsMixin:
+    """Common diagnostic and inspection methods for all pulse classes."""
+
+    #: Frozen ``(3, n_pol)`` frame; ``None`` means the first ``n_pol`` axes.
+    _basis: Optional[tuple] = None
+
+    @property
+    def basis(self) -> np.ndarray:
+        """``(3, n_pol)`` crystal-Cartesian directions of the field components."""
+        return _frame_array(self._basis, self.n_pol)  # type: ignore[attr-defined]
+
+    def cartesian_vector_potential(self, t):
+        """``A(t)`` expressed in the 3-D crystal-Cartesian frame, shape ``(3,)``."""
+        return jnp.asarray(self.basis) @ self.vector_potential(t)  # type: ignore[attr-defined]
+
+    def get_time_interval(self) -> tuple[float, float]:
+        """Return ``(t_min, t_max)`` in atomic units."""
+        return self.time_interval()  # type: ignore[attr-defined]
+
+    def get_w0(self) -> float:
+        """Dominant or carrier angular frequency in atomic units."""
+        if hasattr(self, "w0"):
+            return float(self.w0)
+        from .grids import spectral_wavelength_nm
+
+        lam = spectral_wavelength_nm(self, percentile=50.0)
+        return float(AtomicUnits.wavelength_nm_to_omega_au(lam))
+
+    def electric_field(self, t):
+        """Evaluate ``E(t) = -dA/dt`` at scalar or 1-D array ``t``."""
+        dA_dt = jax.jacfwd(self.vector_potential)  # type: ignore[attr-defined]
+        t_arr = jnp.asarray(t, dtype=jnp.float64)
+        if t_arr.ndim == 0:
+            return -dA_dt(t_arr)
+        return -jax.vmap(dA_dt)(t_arr)
+
+    def get_electric_field(self, t):
+        """Evaluate electric field on ``t`` (1-D array or scalar)."""
+        out = self.electric_field(t)
+        if getattr(self, "n_pol", 1) == 1 and out.ndim >= 1:
+            return out[..., 0]
+        return out
+
+    def get_vector_potential(self, t):
+        """Evaluate vector potential on ``t`` (1-D array or scalar)."""
+        t_arr = jnp.asarray(t, dtype=jnp.float64)
+        vp = self.vector_potential  # type: ignore[attr-defined]
+        out = vp(t_arr) if t_arr.ndim == 0 else jax.vmap(vp)(t_arr)
+        if getattr(self, "n_pol", 1) == 1 and out.ndim >= 1:
+            return out[..., 0]
+        return out
+
+    def ponderomotive_energy(self, n_samples: int = 2049) -> float:
+        r"""Cycle-averaged ponderomotive energy :math:`U_p = \max_t |\mathbf{A}(t)|^2 / 4` (a.u.)."""
+        lo, hi = self.time_interval()  # type: ignore[attr-defined]
+        t = jnp.linspace(float(lo), float(hi), int(n_samples), dtype=jnp.float64)
+        A = jax.vmap(self.vector_potential)(t)  # type: ignore[attr-defined]
+        a_sq = jnp.sum(A * A, axis=-1)
+        return float(jnp.max(a_sq) / 4.0)
+
+    get_ponderomotive_energy = ponderomotive_energy
+
+    def keldysh_parameter(self, Ip: float | str) -> float:
+        r"""Keldysh adiabaticity parameter :math:`\gamma = \sqrt{I_p / (2 U_p)}`.
+
+        Args:
+            Ip: Ionization potential / bandgap in atomic units, or an element /
+                parameter-set name resolved via
+                :func:`~gasfir.atomic_data.get_ionization_potential`.
+        """
+        if isinstance(Ip, str):
+            from .atomic_data import get_ionization_potential
+
+            resolved = get_ionization_potential(Ip, unit="au")
+            if resolved is None:
+                raise KeyError(f"Unknown element or target {Ip!r}")
+            ip_au = resolved
+        else:
+            ip_au = float(Ip)
+        up = self.ponderomotive_energy()
+        return float(np.sqrt(ip_au / (2.0 * up)))
+
+    get_keldysh_parameter = keldysh_parameter
+
+    def peak_field_au(self, n_samples: int = 2049) -> float:
+        """Peak electric-field magnitude ``max_t |E(t)|`` in atomic units."""
+        lo, hi = self.time_interval()  # type: ignore[attr-defined]
+        t = jnp.linspace(float(lo), float(hi), int(n_samples), dtype=jnp.float64)
+        E = self.electric_field(t)
+        return float(jnp.max(jnp.linalg.norm(E, axis=-1)))
+
+    get_max_field_strength = peak_field_au
+
+    def peak_intensity_Wcm2(self, n_samples: int = 2049) -> float:
+        """Peak laser intensity in W/cm^2."""
+        return float(
+            AtomicUnits.field_au_to_intensity_Wcm2(self.peak_field_au(n_samples))
+        )
+
+    get_intensity = peak_intensity_Wcm2
+
+    def central_wavelength_nm(self) -> float:
+        """Central wavelength in nanometres."""
+        return float(AtomicUnits.omega_au_to_wavelength_nm(self.get_w0()))
+
+    get_central_wavelength = central_wavelength_nm
+
+    def ionization_probability(
+        self,
+        params,
+        *,
+        dt: float = 2.0,
+        dT: float = 0.25,
+        return_electron_density: bool = False,
+    ):
+        """Total ionization probability for this pulse in ``params``."""
+        from .observables import probability_from_pulse
+
+        return probability_from_pulse(
+            self,
+            params,
+            return_electron_density=return_electron_density,
+            dt=dt,
+            dT=dT,
+        )
+
+    def ionization_rate(
+        self,
+        params,
+        *,
+        dt: float = 2.0,
+        dT: float = 0.25,
+        return_time: bool = False,
+    ):
+        """Sub-cycle diabatic ionization rate :math:`\\Gamma(t)` for this pulse in ``params``."""
+        from .observables import rate_from_pulse
+
+        return rate_from_pulse(
+            self,
+            params,
+            dt=dt,
+            dT=dT,
+            return_time=return_time,
+        )
+
+
+# --------------------------------------------------------------------------
+# Pulse specifications (pytrees: every field is a differentiable leaf)
+# --------------------------------------------------------------------------
+
+
+@register_pytree_node_class
+class CosNPulse(_PulseDiagnosticsMixin):
+    r"""A ``cos^N``-envelope pulse, linear through fully elliptical.
+
+    .. math::
+        \mathbf{A}(t) = -\cos^N\!\Big(\frac{\pi t'}{2\tau}\Big)
+            \Big[\mathbf{A}_0 \sin(\omega_0 t' - \varphi)
+               + \mathbf{B}_0 \cos(\omega_0 t' - \varphi)\Big],
+        \qquad |t'| \le \tau,\; t' = t - t_0
+
+    The two quadrature amplitudes span every polarization state:
+
+    ===================  ==========================  ==========================
+    state                ``A0``                      ``B0``
+    ===================  ==========================  ==========================
+    linear               ``[a]``                     ``[0]``
+    circular (2-D)       ``[a, 0]``                  ``[0, a]``
+    elliptical (2-D)     ``[a, 0]``                  ``[0, a*eps]``
+    ===================  ==========================  ==========================
+
+    With ``n_pol == 1`` this reduces exactly to legacy ``gasfir.pulse.CosNPulse``.
+
+    Args:
+        A0: Sine-quadrature amplitude of the *vector potential*, shape ``(n_pol,)``.
+        B0: Cosine-quadrature amplitude, shape ``(n_pol,)``.
+        w0: Carrier angular frequency (a.u.).
+        tau: Envelope half-width (a.u.); the field is identically zero outside.
+        cep: Carrier-envelope phase (rad).
+        t0: Centre of the pulse (a.u.).
+        N: Envelope power.  **Static** (a Python int), not a differentiable leaf.
+        basis: Optional ``(3, n_pol)`` orthonormal crystal-Cartesian frame of the
+            ``n_pol`` components (static).  Default: the first ``n_pol`` axes.
+    """
+
+    def __init__(self, A0, B0, w0, tau, cep, t0=0.0, N: int = 8, *, basis=None):
+        self.A0 = jnp.atleast_1d(jnp.asarray(A0, dtype=jnp.float64))
+        self.B0 = jnp.atleast_1d(jnp.asarray(B0, dtype=jnp.float64))
+        self.w0 = jnp.asarray(w0, dtype=jnp.float64)
+        self.tau = jnp.asarray(tau, dtype=jnp.float64)
+        self.cep = jnp.asarray(cep, dtype=jnp.float64)
+        self.t0 = jnp.asarray(t0, dtype=jnp.float64)
+        self.N = int(N)
+        self._basis = _freeze_basis(basis)
+
+    # --- pytree plumbing: N and the frame are static, the rest are leaves ---
+    def tree_flatten(self):
+        return (self.A0, self.B0, self.w0, self.tau, self.cep, self.t0), (
+            self.N,
+            self._basis,
+        )
+
+    @classmethod
+    def tree_unflatten(cls, aux, children):
+        A0, B0, w0, tau, cep, t0 = children
+        obj = object.__new__(cls)
+        obj.A0, obj.B0, obj.w0, obj.tau, obj.cep, obj.t0 = A0, B0, w0, tau, cep, t0
+        obj.N, obj._basis = aux
+        return obj
+
+    @property
+    def n_pol(self) -> int:
+        return int(self.A0.shape[0])
+
+    def vector_potential(self, t, cep_shift=0.0):
+        """``A(t)`` for scalar ``t``; returns shape ``(n_pol,)``."""
+        tp = t - self.t0
+        x = self.w0 * tp - (self.cep + cep_shift)
+        y = 0.5 * jnp.pi * tp / self.tau
+        # cos(y)**N is finite everywhere (N is an integer), so the discarded
+        # branch of the `where` cannot poison the gradient.
+        env = jnp.cos(y) ** self.N
+        carrier = self.A0 * jnp.sin(x) + self.B0 * jnp.cos(x)
+        return jnp.where(jnp.abs(tp) <= self.tau, -env * carrier, 0.0)
+
+    def time_interval(self):
+        return (float(self.t0 - self.tau), float(self.t0 + self.tau))
+
+
+@register_pytree_node_class
+class FlatTopPulse(_PulseDiagnosticsMixin):
+    r"""A flat-top pulse with smooth :math:`C^1` cubic Hermite rise and fall.
+
+    The envelope is ``1`` on the flat region :math:`|t'| \le T_{\mathrm{flat}}/2`,
+    rolls off smoothly via :math:`S(q) = 3q^2 - 2q^3` over
+    :math:`T_{\mathrm{rise}}`, and is identically zero outside
+    :math:`|t'| \ge T_{\mathrm{flat}}/2 + T_{\mathrm{rise}}`:
+
+    .. math::
+        \mathbf{A}(t) = S(q)\,
+            \Big[\mathbf{A}_0 \sin(\omega_0 t' - \varphi)
+               + \mathbf{B}_0 \cos(\omega_0 t' - \varphi)\Big],
+        \qquad q = \frac{b - |t'|}{b - a},\;
+        a = \frac{T_{\mathrm{flat}}}{2},\;
+        b = a + T_{\mathrm{rise}}.
+
+    Supports both the direct JAX tensor form
+    ``FlatTopPulse(A0, B0, w0, rise_fall_time, flat_time, cep=0.0, t0=0.0)``
+    and the experimental form
+    ``FlatTopPulse(central_wavelength=..., peak_intensity=..., cep=..., rise_fall_time=..., flat_time=...)``.
+    """
+
+    def __init__(
+        self,
+        A0=None,
+        B0=None,
+        w0=None,
+        rise_fall_time=None,
+        flat_time=None,
+        cep=0.0,
+        t0=0.0,
+        *,
+        central_wavelength=None,
+        peak_intensity=None,
+    ):
+        # Support v1 positional call: FlatTopPulse(central_wavelength, peak_intensity, cep, rise_fall_time, flat_time, t0=0.0)
+        if central_wavelength is not None and peak_intensity is not None:
+            w0_val = AtomicUnits.wavelength_nm_to_omega_au(central_wavelength)
+            a0_val = AtomicUnits.intensity_Wcm2_to_field_au(peak_intensity) / w0_val
+            A0 = jnp.asarray([a0_val], dtype=jnp.float64)
+            B0 = jnp.zeros(1, dtype=jnp.float64)
+            w0 = w0_val
+        elif flat_time is None and rise_fall_time is not None and w0 is not None:
+            # Positional 5- or 6-arg call: (central_wavelength, peak_intensity, cep, rise_fall_time, flat_time[, t0])
+            cw, pi, cep_arg, rf_arg, ft_arg = A0, B0, w0, rise_fall_time, cep
+            t0 = t0 if flat_time is None else flat_time
+            w0_val = AtomicUnits.wavelength_nm_to_omega_au(cw)
+            a0_val = AtomicUnits.intensity_Wcm2_to_field_au(pi) / w0_val
+            A0 = jnp.asarray([a0_val], dtype=jnp.float64)
+            B0 = jnp.zeros(1, dtype=jnp.float64)
+            w0 = w0_val
+            cep = cep_arg
+            rise_fall_time = rf_arg
+            flat_time = ft_arg
+
+        if A0 is None or w0 is None or rise_fall_time is None or flat_time is None:
+            raise ValueError(
+                "FlatTopPulse requires (A0, B0, w0, rise_fall_time, flat_time) or "
+                "(central_wavelength=..., peak_intensity=..., cep=..., rise_fall_time=..., flat_time=...)"
+            )
+        self.A0 = jnp.atleast_1d(jnp.asarray(A0, dtype=jnp.float64))
+        self.B0 = (
+            jnp.zeros_like(self.A0)
+            if B0 is None
+            else jnp.atleast_1d(jnp.asarray(B0, dtype=jnp.float64))
+        )
+        self.w0 = jnp.asarray(w0, dtype=jnp.float64)
+        self.rise_fall_time = jnp.asarray(rise_fall_time, dtype=jnp.float64)
+        self.flat_time = jnp.asarray(flat_time, dtype=jnp.float64)
+        self.cep = jnp.asarray(cep, dtype=jnp.float64)
+        self.t0 = jnp.asarray(t0, dtype=jnp.float64)
+
+    def tree_flatten(self):
+        return (
+            self.A0,
+            self.B0,
+            self.w0,
+            self.rise_fall_time,
+            self.flat_time,
+            self.cep,
+            self.t0,
+        ), None
+
+    @classmethod
+    def tree_unflatten(cls, aux, children):
+        obj = object.__new__(cls)
+        (
+            obj.A0,
+            obj.B0,
+            obj.w0,
+            obj.rise_fall_time,
+            obj.flat_time,
+            obj.cep,
+            obj.t0,
+        ) = children
+        return obj
+
+    @property
+    def n_pol(self) -> int:
+        return int(self.A0.shape[0])
+
+    def vector_potential(self, t, cep_shift=0.0):
+        """``A(t)`` for scalar ``t``; returns shape ``(n_pol,)``."""
+        tp = t - self.t0
+        x = self.w0 * tp - (self.cep + cep_shift)
+        a = 0.5 * self.flat_time
+        b = a + self.rise_fall_time
+        # Smooth abs(tp) inside q so jacfwd at tp == 0 never sees a kink.
+        abs_tp = jnp.sqrt(tp * tp + 1e-30)
+        denom = jnp.maximum(b - a, 1e-30)
+        q = jnp.clip((b - abs_tp) / denom, 0.0, 1.0)
+        ramp = 3.0 * q * q - 2.0 * q * q * q
+        env = jnp.where(tp * tp <= a * a, 1.0, jnp.where(tp * tp >= b * b, 0.0, ramp))
+        carrier = self.A0 * jnp.sin(x) + self.B0 * jnp.cos(x)
+        return env * carrier
+
+    def time_interval(self):
+        half = float(0.5 * self.flat_time + self.rise_fall_time)
+        t0 = float(self.t0)
+        return (t0 - half, t0 + half)
+
+
+#: Alias retained for v1 compatibility.
+flatTopPulse = FlatTopPulse
+
+
+@register_pytree_node_class
+class FlatFrequencyPulse(_PulseDiagnosticsMixin):
+    r"""A flat-spectrum (sinc) pulse tapered by a smooth Tukey window.
+
+    In the frequency domain a rectangular spectrum up to cutoff angular
+    frequency :math:`\omega_c` (``bandwidth_au``) transforms to a sinc pulse in
+    time:
+
+    .. math::
+        \mathbf{E}(t) = W(t - t_0)\,\mathbf{E}_0\,
+            \left[\frac{\sin x}{x}\cos\varphi
+                + \frac{1 - \cos x}{x}\sin\varphi\right],
+        \qquad x = \omega_c (t - t_0),
+
+    where :math:`W` is a cosine-tapered Tukey window of full width
+    ``time_window_au`` and taper ratio ``taper_fraction``.  The vector potential
+    :math:`\mathbf{A}(t)` is obtained by cumulative Simpson integration of
+    :math:`-\mathbf{E}(t)` with its mean removed so :math:`\mathbf{A}` vanishes
+    at both ends of the window.
+
+    Also available under the alias :class:`SincPulse`.
+    """
+
+    def __init__(
+        self,
+        peak_intensity: float,
+        bandwidth_au: float,
+        time_window_au: float = 500.0,
+        taper_fraction: float = 0.2,
+        cep: float = 0.0,
+        t0: float = 0.0,
+        *,
+        n_samples: int = 4097,
+        n_pol: int | None = None,
+        polarization=None,
+        cell=None,
+    ):
+        self.peak_intensity = float(peak_intensity)
+        self.bandwidth_au = float(bandwidth_au)
+        self.time_window_au = float(time_window_au)
+        self.taper_fraction = float(taper_fraction)
+        self.cep = jnp.asarray(cep, dtype=jnp.float64)
+        self.t0 = jnp.asarray(t0, dtype=jnp.float64)
+
+        e0 = float(AtomicUnits.intensity_Wcm2_to_field_au(peak_intensity))
+        e_major, _ = resolve_polarization(
+            polarization, ellipticity=0.0, cell=cell, n_pol=n_pol
+        )
+        self.E0 = e0 * e_major
+
+        n_pts = int(n_samples) if int(n_samples) % 2 == 1 else int(n_samples) + 1
+        half = 0.5 * self.time_window_au
+        t_grid = jnp.linspace(-half, half, n_pts, dtype=jnp.float64)
+        e_even_grid, e_odd_grid = jax.vmap(self._raw_basis_fields_centered)(t_grid)
+        # Remove DC component via Simpson integral so A(-L/2) == A(+L/2) == 0 (no net momentum kick).
+        dc_even = simpson(e_even_grid, t_grid, axis=0) / self.time_window_au
+        dc_odd = simpson(e_odd_grid, t_grid, axis=0) / self.time_window_au
+        self.A_even_samples = -cumulative_simpson(
+            e_even_grid - dc_even[None, :], t_grid, axis=0
+        )
+        self.A_odd_samples = -cumulative_simpson(
+            e_odd_grid - dc_odd[None, :], t_grid, axis=0
+        )
+        self.t_start = -half
+        self.dt_sample = float(t_grid[1] - t_grid[0])
+
+    def _raw_basis_fields_centered(self, tc):
+        """Analytical windowed even/odd sinc basis fields at centered time ``tc = t - t0``."""
+        x = self.bandwidth_au * tc
+        # sin(x)/x via jnp.sinc(x / pi)
+        e_even = jnp.sinc(x / jnp.pi)
+        # (1 - cos(x))/x with Taylor expansion near x = 0 so AD has no 0/0.
+        x2 = x * x
+        e_odd_taylor = 0.5 * x * (1.0 - x2 / 12.0 * (1.0 - x2 / 30.0))
+        safe_x = jnp.where(jnp.abs(x) > 1e-4, x, 1.0)
+        e_odd = jnp.where(
+            jnp.abs(x) > 1e-4, (1.0 - jnp.cos(safe_x)) / safe_x, e_odd_taylor
+        )
+
+        L = self.time_window_au
+        alpha = self.taper_fraction
+        flat_limit = 0.5 * L * (1.0 - alpha)
+        abs_tc = jnp.sqrt(tc * tc + 1e-30)
+        taper_width = jnp.maximum(0.5 * alpha * L, 1e-30)
+        taper_arg = jnp.clip((abs_tc - flat_limit) / taper_width, 0.0, 1.0)
+        window = jnp.where(
+            tc * tc <= flat_limit * flat_limit,
+            1.0,
+            jnp.where(
+                tc * tc >= (0.5 * L) ** 2,
+                0.0,
+                0.5 * (1.0 + jnp.cos(jnp.pi * taper_arg)),
+            ),
+        )
+        return window * e_even * self.E0, window * e_odd * self.E0
+
+    def _raw_electric_field_centered(self, tc):
+        """Analytical windowed sinc field at centered time ``tc = t - t0``."""
+        f_even, f_odd = self._raw_basis_fields_centered(tc)
+        return f_even * jnp.cos(self.cep) + f_odd * jnp.sin(self.cep)
+
+    @property
+    def A_samples(self):
+        return self.A_even_samples * jnp.cos(self.cep) + self.A_odd_samples * jnp.sin(
+            self.cep
+        )
+
+    def tree_flatten(self):
+        return (self.A_even_samples, self.A_odd_samples, self.E0, self.cep, self.t0), (
+            self.peak_intensity,
+            self.bandwidth_au,
+            self.time_window_au,
+            self.taper_fraction,
+            self.t_start,
+            self.dt_sample,
+        )
+
+    @classmethod
+    def tree_unflatten(cls, aux, children):
+        obj = object.__new__(cls)
+        obj.A_even_samples, obj.A_odd_samples, obj.E0, obj.cep, obj.t0 = children
+        (
+            obj.peak_intensity,
+            obj.bandwidth_au,
+            obj.time_window_au,
+            obj.taper_fraction,
+            obj.t_start,
+            obj.dt_sample,
+        ) = aux
+        return obj
+
+    @property
+    def n_pol(self) -> int:
+        return int(self.A_even_samples.shape[-1])
+
+    @property
+    def n_samples(self) -> int:
+        return int(self.A_even_samples.shape[0])
+
+    def get_w0(self) -> float:
+        return float(self.bandwidth_au)
+
+    def vector_potential(self, t, cep_shift=0.0):
+        """Cubic-Hermite interpolation of ``A(t)``; zero outside the window."""
+        s = (t - self.t0 - self.t_start) / self.dt_sample
+        n = self.n_samples
+        i = jnp.floor(s).astype(jnp.int32)
+        f = s - i
+        phi = self.cep + cep_shift
+        c_phi = jnp.cos(phi)
+        s_phi = jnp.sin(phi)
+
+        def at(k):
+            idx = jnp.clip(k, 0, n - 1)
+            return self.A_even_samples[idx] * c_phi + self.A_odd_samples[idx] * s_phi
+
+        p0, p1 = at(i), at(i + 1)
+        m0 = 0.5 * (at(i + 1) - at(i - 1))
+        m1 = 0.5 * (at(i + 2) - at(i))
+        f2 = f * f
+        f3 = f2 * f
+        out = (
+            (2.0 * f3 - 3.0 * f2 + 1.0) * p0
+            + (f3 - 2.0 * f2 + f) * m0
+            + (-2.0 * f3 + 3.0 * f2) * p1
+            + (f3 - f2) * m1
+        )
+        inside = (s >= 0.0) & (s <= n - 1.0)
+        return jnp.where(inside, out, 0.0)
+
+    def time_interval(self):
+        half = 0.5 * self.time_window_au
+        t0 = float(self.t0)
+        return (t0 - half, t0 + half)
+
+
+#: Alias for :class:`FlatFrequencyPulse` (a flat frequency spectrum is a sinc in time).
+SincPulse = FlatFrequencyPulse
+
+
+@register_pytree_node_class
+class PolarizedPulse(_PulseDiagnosticsMixin):
+    """Embed a 1-D pulse along a crystallographic or Cartesian polarization vector.
+
+    Args:
+        pulse: A 1-D pulse (``n_pol=1``).
+        polarization: Direction vector of length 1, 2, or 3 (e.g. ``[1, 0, 0]``,
+            ``[0, 1, 0]``, ``[1, 1, 0]``, ``[1, 1, 1]``).  When a 3-element
+            crystallographic direction is given, trailing zero components are
+            automatically stripped so ``[1, 0, 0]`` stays 1-D (``n_pol=1``) and
+            ``[0, 1, 0]`` / ``[1, 1, 0]`` uses ``n_pol=2``, unless ``reduce_dim=False``.
+        cell: Optional :class:`~gasfir.normalization.Cell`,
+            :class:`~gasfir.parameter_sets.ParameterSet`, or medium name string
+            used to transform crystallographic directions ``[u, v, w]`` into the
+            orthonormal crystal Cartesian frame.
+        reduce_dim: Strip trailing zero polarization components when ``polarization``
+            has length 3 (default ``True`` when ``cell`` is supplied or when a
+            3-element integer/Miller vector like ``[1, 0, 0]`` is given).
+    """
+
+    def __init__(
+        self, pulse, polarization, *, cell=None, reduce_dim: bool | None = None
+    ):
+        if pulse.n_pol != 1:
+            raise ValueError(
+                f"PolarizedPulse wraps a 1-D pulse (n_pol=1); got n_pol={pulse.n_pol}"
+            )
+        raw = np.atleast_1d(np.asarray(polarization, dtype=np.float64))
+        if raw.ndim != 1 or raw.shape[0] not in (1, 2, 3):
+            raise ValueError(
+                f"polarization must be 1-D of length 1, 2, or 3; got {raw.shape}"
+            )
+        if cell is not None or raw.shape[0] == 3:
+            should_reduce = True if reduce_dim is None else bool(reduce_dim)
+            e_major, _ = resolve_polarization(
+                raw,
+                ellipticity=0.0,
+                cell=cell,
+                n_pol=None if should_reduce else int(raw.shape[0]),
+            )
+            pol = e_major
+        else:
+            norm = float(np.linalg.norm(raw))
+            pol = jnp.asarray(raw / norm if norm > 0.0 else raw, dtype=jnp.float64)
+        self.pulse = pulse
+        self.polarization = pol
+
+    def tree_flatten(self):
+        return (self.pulse, self.polarization), None
+
+    @classmethod
+    def tree_unflatten(cls, aux, children):
+        obj = object.__new__(cls)
+        obj.pulse, obj.polarization = children
+        return obj
+
+    @property
+    def n_pol(self) -> int:
+        return int(self.polarization.shape[0])
+
+    def get_w0(self) -> float:
+        return self.pulse.get_w0()
+
+    def vector_potential(self, t, cep_shift=0.0):
+        a_scalar = self.pulse.vector_potential(t, cep_shift=cep_shift)[0]
+        return a_scalar * self.polarization
+
+    def time_interval(self):
+        return self.pulse.time_interval()
+
+
+@register_pytree_node_class
+class SumOfPulses(_PulseDiagnosticsMixin):
+    """Coherent sum of several pulses with optional per-pulse delays and CEP shifts.
+
+    Constituent pulses with fewer polarization components than the highest-dimensional
+    pulse in the sum (e.g. combining a ``[1, 0, 0]`` pulse with ``n_pol=1`` and a
+    ``[0, 1, 0]`` pulse with ``n_pol=2``) are automatically zero-padded to the shared
+    subspace dimension ``max(p.n_pol for p in pulses)``.
+
+    Args:
+        pulses: Sequence of pulse objects.
+        delays: Optional sequence of per-pulse time delays in a.u. (default ``0.0``
+            for each pulse).  Differentiable JAX leaf.
+        cep_shifts: Optional sequence of per-pulse carrier-envelope phase shifts in
+            radians (default ``0.0`` for each pulse).  Differentiable JAX leaf.
+    """
+
+    def __init__(self, pulses: Sequence, delays=None, cep_shifts=None):
+        self.pulses = list(pulses)
+        if not self.pulses:
+            raise ValueError("SumOfPulses requires at least one pulse")
+        n = len(self.pulses)
+        if delays is None:
+            self.delays = jnp.zeros(n, dtype=jnp.float64)
+        else:
+            d = jnp.atleast_1d(jnp.asarray(delays, dtype=jnp.float64))
+            if d.shape != (n,):
+                raise ValueError(
+                    f"delays must have length {n} to match pulses; got shape {d.shape}"
+                )
+            self.delays = d
+        if cep_shifts is None:
+            self.cep_shifts = jnp.zeros(n, dtype=jnp.float64)
+        else:
+            c = jnp.atleast_1d(jnp.asarray(cep_shifts, dtype=jnp.float64))
+            if c.shape != (n,):
+                raise ValueError(
+                    f"cep_shifts must have length {n} to match pulses; got shape {c.shape}"
+                )
+            self.cep_shifts = c
+
+    def tree_flatten(self):
+        return (self.pulses, self.delays, self.cep_shifts), None
+
+    @classmethod
+    def tree_unflatten(cls, aux, children):
+        obj = object.__new__(cls)
+        obj.pulses, obj.delays, obj.cep_shifts = children
+        return obj
+
+    @property
+    def n_pol(self) -> int:
+        return max(int(p.n_pol) for p in self.pulses)
+
+    def get_w0(self) -> float:
+        return min(p.get_w0() for p in self.pulses)
+
+    def _eval_padded(self, p, t_shifted, cep_shift):
+        v = p.vector_potential(t_shifted, cep_shift=cep_shift)
+        pad = self.n_pol - int(p.n_pol)
+        if pad > 0:
+            return jnp.pad(v, (0, pad))
+        return v
+
+    def vector_potential(self, t, cep_shift=0.0):
+        out = self._eval_padded(
+            self.pulses[0],
+            t - self.delays[0],
+            self.cep_shifts[0] + cep_shift,
+        )
+        for idx, p in enumerate(self.pulses[1:], start=1):
+            out = out + self._eval_padded(
+                p,
+                t - self.delays[idx],
+                self.cep_shifts[idx] + cep_shift,
+            )
+        return out
+
+    def time_interval(self):
+        lo = min(
+            p.time_interval()[0] + float(self.delays[i])
+            for i, p in enumerate(self.pulses)
+        )
+        hi = max(
+            p.time_interval()[1] + float(self.delays[i])
+            for i, p in enumerate(self.pulses)
+        )
+        return (lo, hi)
+
+
+@register_pytree_node_class
+class DataPulse(_PulseDiagnosticsMixin):
+    r"""A pulse given as sampled numerical data rather than a closed form.
+
+    Port of legacy ``gasfir.pulse.DataPulse``, with one deliberate change: the
+    interpolant is **cubic Hermite**, not a linear one.  ``E`` is obtained as
+    ``-dA/dt`` by ``jacfwd`` (the design contract at the top of this module),
+    and the derivative of a linear interpolant is piecewise *constant* -- it
+    would turn a smooth field into a staircase and destroy the quadrature.
+    Cubic Hermite is :math:`C^1`, so ``E`` comes out continuous.
+
+    The samples are a differentiable leaf, so gradients reach the measured
+    waveform itself -- useful for fitting a retrieved pulse alongside the
+    kernel parameters.
+
+    Args:
+        t: Uniformly spaced sample times (a.u.), strictly increasing.  Uniform
+            spacing is required: it makes the interpolation a gather rather
+            than a search, which matters because this runs inside the traced
+            precompute for every dense-grid point.
+        A: Vector potential samples, shape ``(n,)`` or ``(n, n_pol)``.
+        E: Electric field samples instead of ``A``; integrated to
+            ``A(t) = -int E dt'`` with ``A(t[0]) = 0``.  Exactly one of ``A``
+            or ``E`` must be given.
+        t0: Time offset; the pulse is evaluated at ``t - t0``.
+
+    Note:
+        ``A`` must vanish at both ends of the window (no net momentum kick).
+        This is checked and warned about rather than enforced, because a
+        slightly non-zero tail is normal for measured data.
+    """
+
+    def __init__(self, t, A=None, E=None, t0=0.0):
+        if (A is None) == (E is None):
+            raise ValueError("give exactly one of A= or E=")
+        t = jnp.asarray(t, dtype=jnp.float64)
+        if t.ndim != 1 or t.shape[0] < 4:
+            raise ValueError("t must be 1-D with at least 4 samples")
+
+        spacing = jnp.diff(t)
+        dt = float(spacing[0])
+        if not bool(jnp.all(jnp.abs(spacing - dt) < 1e-9 * abs(dt))):
+            raise ValueError("t must be uniformly spaced; resample the data first")
+
+        if E is not None:
+            E = jnp.atleast_2d(jnp.asarray(E, dtype=jnp.float64).T).T
+            A = -cumulative_simpson(E, t, axis=0)
+        else:
+            A = jnp.atleast_2d(jnp.asarray(A, dtype=jnp.float64).T).T
+
+        peak_a = float(jnp.max(jnp.abs(A)))
+        if peak_a > 0.0:
+            end_max = float(
+                jnp.maximum(jnp.max(jnp.abs(A[0])), jnp.max(jnp.abs(A[-1])))
+            )
+            if end_max > 0.05 * peak_a:
+                warnings.warn(
+                    f"DataPulse: vector potential does not vanish at window boundaries "
+                    f"(max(|A[0]|, |A[-1]|) = {end_max:.3e}, {end_max / peak_a:.1%} of peak).",
+                    UserWarning,
+                    stacklevel=2,
+                )
+
+        self.A_samples = A
+        self.t_start = float(t[0])
+        self.dt_sample = dt
+        self.t0 = jnp.asarray(t0, dtype=jnp.float64)
+
+    def tree_flatten(self):
+        return (self.A_samples, self.t0), (self.t_start, self.dt_sample)
+
+    @classmethod
+    def tree_unflatten(cls, aux, children):
+        obj = object.__new__(cls)
+        obj.A_samples, obj.t0 = children
+        obj.t_start, obj.dt_sample = aux
+        return obj
+
+    @property
+    def n_pol(self) -> int:
+        return int(self.A_samples.shape[-1])
+
+    @property
+    def n_samples(self) -> int:
+        return int(self.A_samples.shape[0])
+
+    def vector_potential(self, t, cep_shift=0.0):
+        """Cubic-Hermite interpolation of ``A``; zero outside the data window."""
+        s = (t - self.t0 - self.t_start) / self.dt_sample
+        n = self.n_samples
+        i = jnp.floor(s).astype(jnp.int32)
+        f = s - i
+
+        def at(k):
+            return self.A_samples[jnp.clip(k, 0, n - 1)]
+
+        p0, p1 = at(i), at(i + 1)
+        # centred-difference tangents, in units of one sample spacing
+        m0 = 0.5 * (at(i + 1) - at(i - 1))
+        m1 = 0.5 * (at(i + 2) - at(i))
+
+        f2 = f * f
+        f3 = f2 * f
+        out = (
+            (2.0 * f3 - 3.0 * f2 + 1.0) * p0
+            + (f3 - 2.0 * f2 + f) * m0
+            + (-2.0 * f3 + 3.0 * f2) * p1
+            + (f3 - f2) * m1
+        )
+        inside = (s >= 0.0) & (s <= n - 1.0)
+        return jnp.where(inside, out, 0.0)
+
+    def time_interval(self):
+        t0 = float(self.t0)
+        return (
+            self.t_start + t0,
+            self.t_start + (self.n_samples - 1) * self.dt_sample + t0,
+        )
+
+
+# --------------------------------------------------------------------------
+# Layer 1: the once-only precompute
+# --------------------------------------------------------------------------
+
+
+@register_pytree_node_class
+class PulseFields:
+    """Dense-grid field arrays -- **computed once, reused every optimiser step**.
+
+    Attributes:
+        A:     ``(n_dense, n_pol)``            vector potential
+        E:     ``(n_dense, n_pol)``            electric field, ``-dA/dt``
+        intA:  ``(n_dense, n_pol)``            cumulative ``int A_i dt``
+        intAA: ``(n_dense, n_pol, n_pol)``     cumulative ``int A_i A_j dt``
+        intEE: ``(n_dense, n_pol, n_pol)``     cumulative ``int E_i E_j dt``
+
+    Nothing here depends on the kernel parameters, so an optimiser that varies
+    only ``a0..a6`` never recomputes any of it.
+    """
+
+    def __init__(self, A, E, intA, intAA, intEE):
+        self.A, self.E, self.intA, self.intAA, self.intEE = A, E, intA, intAA, intEE
+
+    def tree_flatten(self):
+        return (self.A, self.E, self.intA, self.intAA, self.intEE), None
+
+    @classmethod
+    def tree_unflatten(cls, aux, children):
+        obj = object.__new__(cls)
+        obj.A, obj.E, obj.intA, obj.intAA, obj.intEE = children
+        return obj
+
+    @property
+    def n_pol(self) -> int:
+        return int(self.A.shape[-1])
+
+
+def _cumulative_detrended(y: jnp.ndarray, t: jnp.ndarray) -> jnp.ndarray:
+    """Cumulative integral with the mean removed before accumulation.
+
+    Why this matters: ``int A_i A_j dt`` has a positive-definite diagonal, so it
+    grows monotonically and a plain cumulative sum accumulates round-off in one
+    direction.  Measured against the legacy analytic ``cos8`` integrals, that
+    floors the accuracy of ``int A^2`` at ~70 ulps of its own maximum no matter
+    how far the quadrature is refined -- the limit is round-off, not truncation.
+
+    Splitting off the mean fixes it::
+
+        int y dt  =  int (y - c) dt  +  c * (t - t_0),     c = <y>
+
+    The second term is exact, and the accumulated part now oscillates about
+    zero instead of climbing, so its round-off stays proportional to the much
+    smaller residual.  ``int A dt`` is already near-zero-mean and is unaffected.
+    """
+    c = jnp.mean(y, axis=0, keepdims=True)
+    resid = cumulative_simpson(y - c, t, axis=0)
+    ramp = (t - t[0]).reshape((-1,) + (1,) * (y.ndim - 1))
+    return resid + c * ramp
+
+
+DEFAULT_REFINE = 4
+"""Default quadrature refinement.
+
+Measured against the legacy analytic ``cos8`` integrals: ``refine=1`` gives
+~2e-9 relative on ``int A dt``, ``refine=4`` ~1e-12, at a cost that is linear in
+``refine`` and paid once per pulse.  4 puts the quadrature error far below the
+~1e-8 floor set by legacy's fast-math reassociation, so it is never the
+limiting term.
+"""
+
+
+def precompute_fields(pulse, grid: Grid, refine: int = DEFAULT_REFINE) -> PulseFields:
+    """Validate, then dispatch to the jitted implementation.
+
+    The argument checks stay out here so they raise ordinary Python errors
+    instead of tracer errors, and so they cost nothing inside the trace.
+    """
+    if pulse.n_pol != grid.n_pol:
+        raise ValueError(
+            f"pulse has n_pol={pulse.n_pol} but grid has n_pol={grid.n_pol}"
+        )
+    if refine < 1:
+        raise ValueError(f"refine must be >= 1, got {refine}")
+    return _precompute_fields(pulse, grid=grid, refine=int(refine))
+
+
+@functools.partial(jax.jit, static_argnames=("grid", "refine"))
+def _precompute_fields(pulse, grid: Grid, refine: int) -> PulseFields:
+    """Evaluate every field quantity a kernel can need, on the dense grid.
+
+    ``E`` comes from ``jacfwd`` of ``A`` -- exact to machine precision, with no
+    hand-derived expression to get wrong.  The integrals come from cumulative
+    Simpson, which is ``O(h^4)``.
+
+    Args:
+        pulse: Any object exposing ``vector_potential(t) -> (n_pol,)``.
+        grid: Static grid; ``grid.n_pol`` must match the pulse.
+        refine: Integrate on a grid ``refine`` times finer than ``grid.dT``,
+            then subsample back.  Quadrature error falls as ``refine**-4``, at
+            a cost linear in ``refine`` -- and only on this once-per-pulse
+            precompute, never in the ``(n_T, n_t)`` hot loop.  Raise it for
+            short wavelengths or coarse ``dT``, where a plain ``refine=1``
+            Simpson step resolves few points per optical cycle.
+
+    Returns:
+        A :class:`PulseFields` pytree, always sampled on ``grid.t_dense``.
+    """
+    t = jnp.asarray(grid.t_dense)
+
+    A = jax.vmap(pulse.vector_potential)(t)  # (n_dense, n_pol)
+    E = -jax.vmap(jax.jacfwd(pulse.vector_potential))(t)  # (n_dense, n_pol)
+
+    if refine == 1:
+        t_int, A_int, E_int = t, A, E
+    else:
+        n_fine = (grid.n_dense - 1) * refine + 1
+        t_int = jnp.asarray((jnp.arange(n_fine) - grid.N * refine) * (grid.dT / refine))
+        A_int = jax.vmap(pulse.vector_potential)(t_int)
+        E_int = -jax.vmap(jax.jacfwd(pulse.vector_potential))(t_int)
+
+    intA = _cumulative_detrended(A_int, t_int)[::refine]
+    intAA = _cumulative_detrended(A_int[:, :, None] * A_int[:, None, :], t_int)[
+        ::refine
+    ]
+    intEE = _cumulative_detrended(E_int[:, :, None] * E_int[:, None, :], t_int)[
+        ::refine
+    ]
+
+    return PulseFields(A=A, E=E, intA=intA, intAA=intAA, intEE=intEE)
+
+
+# --------------------------------------------------------------------------
+# Layer 2: contract the medium tensors -- O(n_dense), runs per parameter update
+# --------------------------------------------------------------------------
+
+
+@register_pytree_node_class
+class ContractedFields:
+    """Output of :func:`contract_medium`; the kernel's actual input.
+
+    ``intA2_eff = M^-1_ij int A_i A_j``  and  ``intE2_eff = alpha_ij int E_i E_j``
+    are scalars per dense-grid point, so the ``(n_T, n_t)`` hot loop gathers
+    scalars regardless of ``n_pol``.  Producing them costs ``O(n_dense*n_pol^2)``
+    -- negligible next to the kernel, which is what makes re-fitting the
+    anisotropy cheap.
+    """
+
+    def __init__(self, A, E, intA, intA2_eff, intE2_eff, inv_mass):
+        self.A = A
+        self.E = E
+        self.intA = intA
+        self.intA2_eff = intA2_eff
+        self.intE2_eff = intE2_eff
+        # kept because Abar . M^-1 . Abar is a product of two *gathered*
+        # differences and so cannot be folded into the dense arrays
+        self.inv_mass = inv_mass
+
+    def tree_flatten(self):
+        return (
+            self.A,
+            self.E,
+            self.intA,
+            self.intA2_eff,
+            self.intE2_eff,
+            self.inv_mass,
+        ), None
+
+    @classmethod
+    def tree_unflatten(cls, aux, children):
+        obj = object.__new__(cls)
+        (
+            obj.A,
+            obj.E,
+            obj.intA,
+            obj.intA2_eff,
+            obj.intE2_eff,
+            obj.inv_mass,
+        ) = children
+        return obj
+
+    @property
+    def n_pol(self) -> int:
+        return int(self.A.shape[-1])
+
+
+def contract_medium(fields: PulseFields, inv_mass, alpha) -> ContractedFields:
+    """Fold the effective-mass and polarisability tensors into the dense arrays.
+
+    If ``inv_mass`` or ``alpha`` is supplied as a full ``(3, 3)`` crystal tensor
+    while ``fields.n_pol`` is ``1`` (e.g. ``[1, 0, 0]``) or ``2`` (e.g. in the
+    ``(001)`` plane), the active ``(:n_pol, :n_pol)`` block is sliced automatically.
+
+    Args:
+        fields: Output of :func:`precompute_fields`.
+        inv_mass: Inverse effective-mass tensor ``(n_pol, n_pol)`` (or ``(3, 3)``).
+            For an isotropic medium this is ``I / m_eff``.
+        alpha: Stark polarisability tensor ``(n_pol, n_pol)`` (or ``(3, 3)``),
+            already divided by ``m_eff`` to match the legacy
+            ``alphaPol * E2diff / 2 / m_eff``.
+
+    Returns:
+        :class:`ContractedFields`, ready for the kernel.
+    """
+    n = fields.n_pol
+    inv_mass_n = jnp.asarray(inv_mass, dtype=jnp.float64)[:n, :n]
+    alpha_n = jnp.asarray(alpha, dtype=jnp.float64)[:n, :n]
+    intA2_eff = jnp.einsum("ij,kij->k", inv_mass_n, fields.intAA)
+    intE2_eff = jnp.einsum("ij,kij->k", alpha_n, fields.intEE)
+    return ContractedFields(
+        A=fields.A,
+        E=fields.E,
+        intA=fields.intA,
+        intA2_eff=intA2_eff,
+        intE2_eff=intE2_eff,
+        inv_mass=inv_mass_n,
+    )
+
+
+def isotropic_tensors(n_pol: int, m_eff=1.0, alpha_pol=0.0):
+    """Build ``(inv_mass, alpha)`` for an isotropic medium.
+
+    Reproduces the legacy scalar behaviour: ``inv_mass = I/m_eff`` and
+    ``alpha = alpha_pol * I / m_eff``.
+    """
+    eye = jnp.eye(n_pol, dtype=jnp.float64)
+    return eye / m_eff, eye * (alpha_pol / m_eff)
+
+
+# --------------------------------------------------------------------------
+# Crystallographic / Cartesian polarization helpers & convenience constructors
+# --------------------------------------------------------------------------
+
+
+def _resolve_cell(cell):
+    """Coerce a ``Cell``, ``ParameterSet``, or medium name ``str`` to ``Cell | None``."""
+    if cell is None:
+        return None
+    from .normalization import Cell
+
+    if isinstance(cell, Cell):
+        return cell
+    if hasattr(cell, "cell"):
+        return cell.cell
+    if isinstance(cell, str):
+        from .parameter_sets import get_parameters
+
+        return get_parameters(cell).cell
+    raise TypeError(
+        f"Expected Cell, ParameterSet, medium name str, or None; got {type(cell)!r}"
+    )
+
+
+def _direction_to_unit_3d(uvw, cell=None) -> np.ndarray:
+    """Convert a 1-, 2-, or 3-component direction ``[u, v, w]`` to a 3-D unit Cartesian vector."""
+    resolved_cell = _resolve_cell(cell)
+    if resolved_cell is not None:
+        return np.asarray(resolved_cell.direction_to_cartesian(uvw), dtype=np.float64)
+    raw = np.atleast_1d(np.asarray(uvw, dtype=np.float64))
+    if raw.ndim != 1 or not (1 <= raw.shape[0] <= 3):
+        raise ValueError(
+            f"polarization direction must be 1-D of length 1..3; got {raw.shape}"
+        )
+    vec = np.zeros(3, dtype=np.float64)
+    vec[: raw.shape[0]] = raw
+    norm = float(np.linalg.norm(vec))
+    if norm <= 0.0:
+        raise ValueError("polarization direction vector must be non-zero")
+    return vec / norm
+
+
+def resolve_polarization(
+    polarization=None,
+    *,
+    ellipticity=0.0,
+    minor_axis=None,
+    cell=None,
+    n_pol: int | None = None,
+) -> tuple[jnp.ndarray, jnp.ndarray]:
+    """Resolve major and minor unit polarization vectors in the minimal active dimension.
+
+    Directions are specified in crystallographic Miller notation ``[u, v, w]``
+    (e.g. ``[1, 0, 0]``, ``[0, 1, 0]``, ``[1, 1, 0]``, ``[1, 1, 1]``).  For
+    atoms or cubic crystals (``cell=None``), these coincide with standard
+    Cartesian axes; when ``cell`` is given, ``[u, v, w]`` is transformed by the
+    crystal's lattice matrix :attr:`~gasfir.normalization.Cell.lattice_matrix`
+    into the orthonormal crystal Cartesian frame.
+
+    Trailing unused axes are stripped unless ``n_pol`` is explicitly pinned higher:
+
+    * Linear along ``[1, 0, 0]`` -> ``n_pol = 1`` (scalar 1-D kernel).
+    * Linear along ``[0, 1, 0]`` or ``[1, 1, 0]``, or elliptical/circular in
+      the ``xy`` plane -> ``n_pol = 2``.
+    * Out-of-plane ``[u, v, w]`` with :math:`w \\ne 0` -> ``n_pol = 3``.
+
+    Returns:
+        Tuple ``(e_major, e_minor)`` of 1-D JAX arrays of length ``n_pol_eff``.
+    """
+    e1_3d = _direction_to_unit_3d(
+        [1.0, 0.0, 0.0] if polarization is None else polarization, cell=cell
+    )
+    is_zero_ellip = isinstance(ellipticity, (int, float)) and float(ellipticity) == 0.0
+    if not is_zero_ellip or minor_axis is not None:
+        if minor_axis is None:
+            minor_dir = (
+                [0.0, 1.0, 0.0]
+                if (abs(e1_3d[0]) > 1e-6 or abs(e1_3d[2]) > 1e-6)
+                else [1.0, 0.0, 0.0]
+            )
+        else:
+            minor_dir = minor_axis
+        d2 = _direction_to_unit_3d(minor_dir, cell=cell)
+        v2 = d2 - np.dot(d2, e1_3d) * e1_3d
+        norm2 = float(np.linalg.norm(v2))
+        if norm2 <= 1e-12:
+            raise ValueError("minor_axis must not be parallel to polarization")
+        e2_3d = v2 / norm2
+    else:
+        e2_3d = np.zeros(3, dtype=np.float64)
+
+    if abs(e1_3d[2]) > 1e-12 or abs(e2_3d[2]) > 1e-12:
+        min_dim = 3
+    elif abs(e1_3d[1]) > 1e-12 or abs(e2_3d[1]) > 1e-12:
+        min_dim = 2
+    else:
+        min_dim = 1
+
+    if n_pol is not None:
+        req = int(n_pol)
+        if req not in (1, 2, 3):
+            raise ValueError(f"n_pol must be 1, 2, or 3; got {n_pol}")
+        if not is_zero_ellip and req < 2:
+            raise ValueError("ellipticity requires n_pol >= 2")
+        if req < min_dim:
+            raise ValueError(
+                f"polarization direction requires n_pol >= {min_dim}; got n_pol={req}"
+            )
+        eff_dim = req
+    else:
+        eff_dim = min_dim
+
+    return (
+        jnp.asarray(e1_3d[:eff_dim], dtype=jnp.float64),
+        jnp.asarray(e2_3d[:eff_dim], dtype=jnp.float64),
+    )
+
+
+def _tau_from_fwhm(fwhm_au, N: int):
+    """Envelope half-width from the intensity FWHM, matching legacy."""
+    return jnp.pi * fwhm_au / (4.0 * jnp.arccos(2.0 ** (-1.0 / (2 * N))))
+
+
+def create_pulse(
+    wavelength_nm,
+    intensity_Wcm2,
+    cep,
+    fwhm_cycles,
+    N: int = 8,
+    t0=0.0,
+    n_pol: int | None = None,
+    ellipticity=0.0,
+    *,
+    polarization=None,
+    minor_axis=None,
+    cell=None,
+):
+    """Build a :class:`CosNPulse` from experimental quantities.
+
+    Args:
+        wavelength_nm: Central wavelength (nm).
+        intensity_Wcm2: Peak intensity (W/cm^2).
+        cep: Carrier-envelope phase (rad).
+        fwhm_cycles: Intensity FWHM in optical cycles.
+        N: Envelope power (static).
+        t0: Pulse centre (a.u.).
+        n_pol: Optional explicit number of polarization components (1, 2, or 3).
+            When ``None`` (default), the minimal active dimension is chosen
+            automatically from ``polarization`` and ``ellipticity`` (``[1, 0, 0]``
+            uses ``n_pol=1``, ``[0, 1, 0]`` / ``[1, 1, 0]`` or elliptical in the
+            ``xy`` plane uses ``n_pol=2``, and out-of-plane ``[u, v, w]`` uses
+            ``n_pol=3``).
+        ellipticity: Minor/major amplitude ratio.  ``0`` = linear, ``1`` =
+            circular.
+        polarization: Crystallographic or Cartesian major-axis direction
+            ``[u, v, w]`` (default ``[1, 0, 0]``).
+        minor_axis: Optional second direction ``[u2, v2, w2]`` defining the
+            polarization plane when ``ellipticity != 0`` (default ``[0, 1, 0]``,
+            orthogonalised against ``polarization``).
+        cell: Optional :class:`~gasfir.normalization.Cell`,
+            :class:`~gasfir.parameter_sets.ParameterSet`, or medium name string
+            for non-cubic crystal directions.
+
+    Returns:
+        A :class:`CosNPulse`.
+    """
+    e_major, e_minor = resolve_polarization(
+        polarization,
+        ellipticity=ellipticity,
+        minor_axis=minor_axis,
+        cell=cell,
+        n_pol=n_pol,
+    )
+
+    w0 = AtomicUnits.wavelength_nm_to_omega_au(wavelength_nm)
+    a0 = AtomicUnits.intensity_Wcm2_to_field_au(intensity_Wcm2) / w0
+    fwhm_au = optical_cycles_to_au(fwhm_cycles, wavelength_nm)
+    tau = _tau_from_fwhm(fwhm_au, N)
+
+    A0 = a0 * e_major
+    B0 = (a0 * ellipticity) * e_minor
+
+    return CosNPulse(A0=A0, B0=B0, w0=w0, tau=tau, cep=cep, t0=t0, N=N)
+
+
+def create_flattop_pulse(
+    wavelength_nm,
+    intensity_Wcm2,
+    cep,
+    rise_fall_cycles: float = 1.0,
+    flat_cycles: float = 4.0,
+    t0=0.0,
+    n_pol: int | None = None,
+    ellipticity=0.0,
+    *,
+    polarization=None,
+    minor_axis=None,
+    cell=None,
+) -> FlatTopPulse:
+    """Build a :class:`FlatTopPulse` from experimental quantities in optical cycles."""
+    e_major, e_minor = resolve_polarization(
+        polarization,
+        ellipticity=ellipticity,
+        minor_axis=minor_axis,
+        cell=cell,
+        n_pol=n_pol,
+    )
+
+    w0 = AtomicUnits.wavelength_nm_to_omega_au(wavelength_nm)
+    a0 = AtomicUnits.intensity_Wcm2_to_field_au(intensity_Wcm2) / w0
+    rise_au = optical_cycles_to_au(rise_fall_cycles, wavelength_nm)
+    flat_au = optical_cycles_to_au(flat_cycles, wavelength_nm)
+
+    A0 = a0 * e_major
+    B0 = (a0 * ellipticity) * e_minor
+
+    return FlatTopPulse(
+        A0=A0,
+        B0=B0,
+        w0=w0,
+        rise_fall_time=rise_au,
+        flat_time=flat_au,
+        cep=cep,
+        t0=t0,
+    )
+
+
+# --------------------------------------------------------------------------
+# Pump--Probe, TIPTOE, and NPS
+# --------------------------------------------------------------------------
+
+
+def _resolve_eg_au(E_g=None, params=None) -> float:
+    """Extract bandgap / ionization potential in a.u. from ``E_g`` or ``params``."""
+    if E_g is not None:
+        if isinstance(E_g, str):
+            from .atomic_data import get_ionization_potential
+
+            val = get_ionization_potential(E_g, unit="au")
+            if val is None:
+                raise KeyError(f"Unknown element or target {E_g!r}")
+            return float(val)
+        return float(E_g)
+    if params is not None:
+        if hasattr(params, "E_g"):
+            return float(params.E_g)
+        if isinstance(params, dict) and "E_g" in params:
+            return float(params["E_g"])
+    return 0.0
+
+
+def _ensure_kernel_params(params):
+    """Coerce a ParameterSet, KernelParams, or dict into a KernelParams."""
+    from .kernel import KernelParams
+
+    if isinstance(params, KernelParams):
+        return params
+    if hasattr(params, "to_kernel_params"):
+        return params.to_kernel_params()
+    if isinstance(params, dict):
+        allowed = set(KernelParams._fields)
+        return KernelParams(**{k: v for k, v in params.items() if k in allowed})
+    raise TypeError(
+        f"Expected KernelParams, ParameterSet, or dict; got {type(params)!r}"
+    )
+
+
+@dataclass(frozen=True)
+class PumpProbeBatch:
+    """Precomputed pump--probe delay scan ready for fast kernel evaluation.
+
+    Attributes:
+        delays: 1-D NumPy array of pump--probe delays in a.u., shape ``(n_delays,)``.
+        grid: Static :class:`~gasfir.grids.Grid` shared across the scan.
+        pump_fields: :class:`PulseFields` for the pump alone on ``grid``.
+        fields_batch: Batched :class:`PulseFields` with leading axis ``n_delays``.
+        mode: ``"general"``, ``"tiptoe"``, or ``"nps"``.
+        direction: ``"collinear"`` or ``"orthogonal"``.
+    """
+
+    delays: np.ndarray
+    grid: Grid
+    pump_fields: PulseFields
+    fields_batch: PulseFields
+    mode: str = "general"
+    direction: str = "collinear"
+
+
+class PumpProbe:
+    r"""General two-pulse pump--probe setup with precomputation and TIPTOE/NPS support.
+
+    Combines a fixed ``pump`` pulse with a time-delayed ``probe`` pulse,
+    supports both ``"collinear"`` (same polarization) and ``"orthogonal"``
+    (perpendicular 2-D polarization) geometries, precomputes the entire delay
+    scan onto a shared :class:`~gasfir.grids.Grid` in one vectorised pass, and
+    evaluates:
+
+    * **Total ionization probability** :math:`P(\tau)` across all delays.
+    * **TIPTOE signal** (``mode="tiptoe"``, collinear):
+      :math:`S_{\mathrm{TIPTOE}}(\tau) = P(\text{pump} + \text{probe}(\tau)) - P(\text{pump})`.
+    * **NPS drift current** (``mode="nps"``, orthogonal):
+
+      .. math::
+          J_i(\tau) = \int_{-\infty}^{\infty} \Gamma(t_b; \tau)\,
+              \sum_j (M^{-1})_{ij}\, A_j(t_b; \tau)\, \mathrm{d}t_b,
+
+      where :math:`(M^{-1})_{ij}` defaults to the isotropic inverse effective
+      mass :math:`\delta_{ij} / m_{\mathrm{eff}}` from ``params`` or accepts a
+      general :math:`(n_{\mathrm{pol}}, n_{\mathrm{pol}})` inverse mass tensor.
+
+    Args:
+        pump: Fixed pump pulse.
+        probe: Probe pulse to be delayed by :math:`\tau`.
+        mode: ``"general"`` (default), ``"tiptoe"``, or ``"nps"``.
+        direction: ``"collinear"`` or ``"orthogonal"`` (alias
+            ``"perpendicular"``).  Defaults to ``"orthogonal"`` when
+            ``mode="nps"`` and ``"collinear"`` otherwise.
+    """
+
+    def __init__(
+        self,
+        pump,
+        probe,
+        *,
+        mode: str = "general",
+        direction: Optional[str] = None,
+    ) -> None:
+        mode_norm = mode.strip().lower()
+        if mode_norm not in ("general", "tiptoe", "nps"):
+            raise ValueError(
+                f"mode must be 'general', 'tiptoe', or 'nps'; got {mode!r}"
+            )
+        if direction is None:
+            dir_norm = "orthogonal" if mode_norm == "nps" else "collinear"
+        else:
+            dir_norm = direction.strip().lower()
+            if dir_norm == "perpendicular":
+                dir_norm = "orthogonal"
+        if dir_norm not in ("collinear", "orthogonal"):
+            raise ValueError(
+                f"direction must be 'collinear' or 'orthogonal'; got {direction!r}"
+            )
+
+        self.pump = pump
+        self.probe = probe
+        self.mode = mode_norm
+        self.direction = dir_norm
+
+        if dir_norm == "orthogonal":
+            if pump.n_pol == 1 and probe.n_pol == 1:
+                self.pump_polarized = PolarizedPulse(pump, [1.0, 0.0])
+                self.probe_polarized = PolarizedPulse(probe, [0.0, 1.0])
+            elif max(pump.n_pol, probe.n_pol) >= 2:
+                self.pump_polarized = pump
+                self.probe_polarized = probe
+            else:
+                raise ValueError(
+                    f"Cannot form orthogonal PumpProbe from pump (n_pol={pump.n_pol}) "
+                    f"and probe (n_pol={probe.n_pol})"
+                )
+        else:
+            self.pump_polarized = pump
+            self.probe_polarized = probe
+
+    @property
+    def n_pol(self) -> int:
+        return max(int(self.pump_polarized.n_pol), int(self.probe_polarized.n_pol))
+
+    def at_delay(self, delay: float, cep_shift: float = 0.0) -> SumOfPulses:
+        """Return a :class:`SumOfPulses` with the probe delayed by ``delay`` a.u."""
+        return SumOfPulses(
+            [self.pump_polarized, self.probe_polarized],
+            delays=[0.0, delay],
+            cep_shifts=[0.0, cep_shift],
+        )
+
+    def return_delay_array(
+        self,
+        delay_min: float | None = None,
+        delay_max: float | None = None,
+        oversample: int = 4,
+        *,
+        E_g: float | str | None = None,
+        params=None,
+    ) -> np.ndarray:
+        r"""Delay grid sampled using :math:`\omega_{\max} = \max(\omega_{\mathrm{pump}}, \omega_{\mathrm{probe}}, E_g)`.
+
+        The oscillation period corresponding to the highest frequency scale is
+        :math:`T_0 = 2\pi / \max(\omega_{\mathrm{pump}}, \omega_{\mathrm{probe}}, E_g)`
+        and the delay step is :math:`\Delta\tau = T_0 / \text{oversample}`
+        (with ``oversample=2`` corresponding to the Nyquist rate of :math:`\omega_{\max}`).
+
+        Args:
+            delay_min: Start of the delay range in a.u. (default: ``-1.5`` times
+                the touching distance of pump and probe).
+            delay_max: End of the delay range in a.u. (default: ``+1.5`` times
+                the touching distance).
+            oversample: Samples per period :math:`T_0` (default 4, i.e. 2x Nyquist).
+            E_g: Material bandgap / ionization potential in a.u. (or an element /
+                parameter-set name such as ``"Ar"`` or ``"SiO2_Ulmic"``).
+            params: Optional :class:`~gasfir.kernel.KernelParams` or
+                :class:`~gasfir.parameter_sets.ParameterSet` from which ``E_g``
+                is read if ``E_g`` is not passed directly.
+        """
+        w_pump = float(self.pump.get_w0())
+        w_probe = float(self.probe.get_w0())
+        eg_au = _resolve_eg_au(E_g=E_g, params=params)
+        w_max = max(w_pump, w_probe, eg_au)
+
+        t0_period = 2.0 * np.pi / w_max
+        dt_step = t0_period / float(oversample)
+
+        if delay_min is None or delay_max is None:
+            p_min, p_max = self.pump.time_interval()
+            r_min, r_max = self.probe.time_interval()
+            pump_half = 0.5 * (p_max - p_min)
+            probe_half = 0.5 * (r_max - r_min)
+            half_range = 1.5 * (pump_half + probe_half)
+            if delay_min is None:
+                delay_min = -half_range
+            if delay_max is None:
+                delay_max = +half_range
+
+        n_steps = int(np.ceil((delay_max - delay_min) / dt_step)) + 1
+        return np.linspace(float(delay_min), float(delay_max), max(2, n_steps))
+
+    def precompute(
+        self,
+        delays: Optional[Sequence[float] | np.ndarray] = None,
+        *,
+        grid: Optional[Grid] = None,
+        E_g: float | str | None = None,
+        params=None,
+        dt: float = 2.0,
+        dT: Optional[float] = None,
+        refine: int = DEFAULT_REFINE,
+        window_scale: float = 2.0,
+        oversample: int = 4,
+    ) -> PumpProbeBatch:
+        """Precompute the pump and all delayed pump+probe fields on a shared grid.
+
+        Because :class:`SumOfPulses` treats ``delays`` as a differentiable
+        pytree leaf, ``jax.vmap`` compiles the Layer-1 precompute once and
+        evaluates the entire delay array in a single vectorised XLA call.
+        """
+        if delays is None:
+            delays_arr = self.return_delay_array(
+                oversample=oversample, E_g=E_g, params=params
+            )
+        else:
+            delays_arr = np.asarray(delays, dtype=np.float64)
+
+        if grid is None:
+            dT_val = (
+                float(dT)
+                if dT is not None
+                else dT_for_pulses([self.pump, self.probe], dt)
+            )
+            p_min, p_max = self.pump.time_interval()
+            grid = Grid(
+                t_min=float(window_scale * p_min),
+                t_max=float(window_scale * p_max),
+                dt=float(dt),
+                dT=dT_val,
+                n_pol=self.n_pol,
+                exact_window=True,
+            )
+        elif grid.n_pol != self.n_pol:
+            grid = grid.with_n_pol(self.n_pol)
+
+        from .observables import _PaddedPulse
+
+        pump_for_grid = (
+            _PaddedPulse(self.pump_polarized, grid.n_pol)
+            if self.pump_polarized.n_pol < grid.n_pol
+            else self.pump_polarized
+        )
+        pump_fields = precompute_fields(pump_for_grid, grid, refine=refine)
+
+        def _one_delay(tau):
+            combined = SumOfPulses(
+                [self.pump_polarized, self.probe_polarized],
+                delays=jnp.stack([jnp.asarray(0.0, dtype=jnp.float64), tau]),
+            )
+            return _precompute_fields(combined, grid=grid, refine=int(refine))
+
+        fields_batch = jax.jit(jax.vmap(_one_delay))(
+            jnp.asarray(delays_arr, dtype=jnp.float64)
+        )
+        return PumpProbeBatch(
+            delays=delays_arr,
+            grid=grid,
+            pump_fields=pump_fields,
+            fields_batch=fields_batch,
+            mode=self.mode,
+            direction=self.direction,
+        )
+
+    def probabilities(
+        self,
+        params,
+        delays: Optional[Sequence[float] | np.ndarray] = None,
+        *,
+        batch: Optional[PumpProbeBatch] = None,
+        chunk_size: int | str | None = "auto",
+    ) -> jnp.ndarray:
+        """Compute total ionization probability ``P(tau)`` across all delays."""
+        from .observables import ionization_probability_batch
+
+        kparams = _ensure_kernel_params(params)
+        if batch is None:
+            batch = self.precompute(delays, params=kparams)
+        return ionization_probability_batch(
+            batch.fields_batch, batch.grid, kparams, chunk_size=chunk_size
+        )
+
+    def tiptoe_signal(
+        self,
+        params,
+        delays: Optional[Sequence[float] | np.ndarray] = None,
+        *,
+        batch: Optional[PumpProbeBatch] = None,
+        chunk_size: int | str | None = "auto",
+    ) -> jnp.ndarray:
+        """Compute the differential TIPTOE yield ``P(pump + probe(tau)) - P(pump)``."""
+        from .observables import ionization_probability, ionization_probability_batch
+
+        kparams = _ensure_kernel_params(params)
+        if batch is None:
+            batch = self.precompute(delays, params=kparams)
+        p_pump = ionization_probability(batch.pump_fields, batch.grid, kparams)
+        p_tot = ionization_probability_batch(
+            batch.fields_batch, batch.grid, kparams, chunk_size=chunk_size
+        )
+        return p_tot - p_pump
+
+    def drift_current(
+        self,
+        params,
+        delays: Optional[Sequence[float] | np.ndarray] = None,
+        *,
+        batch: Optional[PumpProbeBatch] = None,
+        inv_mass: Optional[jnp.ndarray] = None,
+        gate_only: bool = False,
+    ) -> jnp.ndarray:
+        r"""Compute the delay-dependent residual drift current :math:`\mathbf{J}(\tau)`.
+
+        Evaluates:
+
+        .. math::
+            J_i(\tau) = \int_{-\infty}^{\infty} \Gamma(t_b; \tau)\,
+                \sum_j (M^{-1})_{ij}\, A_j(t_b; \tau)\, \mathrm{d}t_b
+
+        over the ionization-moment grid ``t_b = grid.t_grid``, returning an
+        array of shape ``(n_delays, n_pol)`` in atomic units.
+
+        Args:
+            params: :class:`~gasfir.kernel.KernelParams` or
+                :class:`~gasfir.parameter_sets.ParameterSet`.
+            delays: Delay array in a.u. (ignored if ``batch`` is supplied).
+            batch: Precomputed :class:`PumpProbeBatch`.
+            inv_mass: Optional ``(n_pol, n_pol)`` inverse effective-mass tensor
+                :math:`(M^{-1})_{ij}`.  Defaults to ``I / params.m_eff``.
+            gate_only: If ``True``, use the impulsive pump-gate approximation
+                :math:`\Gamma(t_b; \tau) \approx \Gamma_{\mathrm{pump}}(t_b)`,
+                which requires only a single kernel evaluation for the pump.
+        """
+        from .observables import ionization_rate
+
+        kparams = _ensure_kernel_params(params)
+        if batch is None:
+            batch = self.precompute(delays, params=kparams)
+
+        grid = batch.grid
+        tj = jnp.asarray(grid.tj_index)
+        m_inv = (
+            isotropic_tensors(self.n_pol, kparams.m_eff, kparams.alpha_pol)[0]
+            if inv_mass is None
+            else jnp.asarray(inv_mass, dtype=jnp.float64)
+        )
+
+        t_tb = jnp.asarray(grid.t_grid)
+        if gate_only:
+            gamma_pump = ionization_rate(batch.pump_fields, grid, kparams)  # (n_t,)
+            a_at_tb = batch.fields_batch.A[:, tj, :]  # (n_delays, n_t, n_pol)
+            v_at_tb = jnp.einsum("ij,dtj->dti", m_inv, a_at_tb)
+            integrand = gamma_pump[None, :, None] * v_at_tb
+            return simpson(integrand, t_tb, axis=1)
+
+        @jax.jit
+        def _one_current(fields_d):
+            gamma_tb = ionization_rate(fields_d, grid, kparams)  # (n_t,)
+            a_tb = fields_d.A[tj, :]  # (n_t, n_pol)
+            v_tb = jnp.einsum("ij,tj->ti", m_inv, a_tb)  # (n_t, n_pol)
+            return simpson(gamma_tb[:, None] * v_tb, t_tb, axis=0)
+
+        return jax.lax.map(_one_current, batch.fields_batch)
+
+    def nps_signal(
+        self,
+        params,
+        delays: Optional[Sequence[float] | np.ndarray] = None,
+        *,
+        batch: Optional[PumpProbeBatch] = None,
+        inv_mass: Optional[jnp.ndarray] = None,
+        gate_only: bool = False,
+    ) -> jnp.ndarray:
+        """Probe-direction component of the NPS drift current, shape ``(n_delays,)``."""
+        j_vec = self.drift_current(
+            params,
+            delays=delays,
+            batch=batch,
+            inv_mass=inv_mass,
+            gate_only=gate_only,
+        )
+        probe_axis = 1 if self.n_pol >= 2 else 0
+        return j_vec[:, probe_axis]
+
+    def signal(
+        self,
+        params,
+        delays: Optional[Sequence[float] | np.ndarray] = None,
+        *,
+        batch: Optional[PumpProbeBatch] = None,
+        **kwargs,
+    ) -> jnp.ndarray:
+        """Compute the default observable for ``self.mode``."""
+        if self.mode == "tiptoe":
+            return self.tiptoe_signal(params, delays=delays, batch=batch, **kwargs)
+        if self.mode == "nps":
+            return self.nps_signal(params, delays=delays, batch=batch, **kwargs)
+        return self.probabilities(params, delays=delays, batch=batch, **kwargs)
+
+
+class TIPTOE(PumpProbe):
+    """Collinear pump--probe wrapper configured for TIPTOE yield-modulation scans."""
+
+    def __init__(self, pump, probe, *, direction: str = "collinear") -> None:
+        super().__init__(pump, probe, mode="tiptoe", direction=direction)
+
+
+class NPS(PumpProbe):
+    """Orthogonal pump--probe wrapper configured for NPS drift-current scans."""
+
+    def __init__(self, pump, probe, *, direction: str = "orthogonal") -> None:
+        super().__init__(pump, probe, mode="nps", direction=direction)

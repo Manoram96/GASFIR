@@ -16,7 +16,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from gasfir_jax.retrieval import (
+from gasfir.retrieval import (
     Parameters,
     RetrievalConfig,
     apply_bound_taper,

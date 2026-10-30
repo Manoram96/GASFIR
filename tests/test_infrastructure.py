@@ -11,8 +11,8 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from gasfir_jax.grids import Grid
-from gasfir_jax.observables import ionization_probability, ionization_rate
+from gasfir.grids import Grid
+from gasfir.observables import ionization_probability, ionization_rate
 
 
 def test_x64_is_enabled():
@@ -29,7 +29,7 @@ def test_field_arrays_are_float64(small_case):
 
 
 def test_kernel_is_complex128(small_case):
-    from gasfir_jax.kernel import kernel_matrices
+    from gasfir.kernel import kernel_matrices
 
     _, grid, fields, params = small_case
     f0, phase0 = kernel_matrices(fields, grid, params)

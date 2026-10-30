@@ -1,6 +1,6 @@
-gasfir_jax.units
+gasfir.units
 ================
 
-.. automodule:: gasfir_jax.units
+.. automodule:: gasfir.units
    :members:
    :show-inheritance:

@@ -34,8 +34,8 @@ sys.path.insert(0, str(HERE))
 
 import scan_retrieval as S  # noqa: E402
 
-from gasfir_jax import resources as R  # noqa: E402
-from gasfir_jax.retrieval import (  # noqa: E402
+from gasfir import resources as R  # noqa: E402
+from gasfir.retrieval import (  # noqa: E402
     Parameters,
     RetrievalConfig,
     _free_residual,

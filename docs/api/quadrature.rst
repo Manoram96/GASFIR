@@ -1,6 +1,6 @@
-gasfir_jax.quadrature
+gasfir.quadrature
 =====================
 
-.. automodule:: gasfir_jax.quadrature
+.. automodule:: gasfir.quadrature
    :members:
    :show-inheritance:

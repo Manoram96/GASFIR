@@ -208,6 +208,59 @@ class Cell:
         """Wigner-Seitz volume per atom, bohr^3."""
         return self.volume_au3 / self.n_atoms
 
+    @property
+    def lattice_matrix(self) -> Tuple[Tuple[float, float, float], ...]:
+        r"""The :math:`3 \times 3` lattice matrix :math:`\mathbf{L} = [\mathbf{a}_1 \mid \mathbf{a}_2 \mid \mathbf{a}_3]` in bohr.
+
+        Follows the standard crystallographic Cartesian alignment:
+        :math:`\mathbf{a}_1` along :math:`\hat{\mathbf{x}}`, :math:`\mathbf{a}_2`
+        in the :math:`xy`-plane, and :math:`\mathbf{a}_3` completing the
+        right-handed frame.  A Miller direction :math:`[u, v, w]` maps to the
+        real-space Cartesian vector :math:`\mathbf{d} = \mathbf{L}\,(u, v, w)^T`.
+        """
+        e = self.lattice_constants_au
+        a, b, c = (e * 3) if len(e) == 1 else e
+        al, be, ga = (math.radians(x) for x in self.angles_deg)
+        ca, cb, cg = math.cos(al), math.cos(be), math.cos(ga)
+        sg = math.sin(ga)
+        det = max(1.0 - ca * ca - cb * cb - cg * cg + 2.0 * ca * cb * cg, 0.0)
+        c_y = c * (ca - cb * cg) / sg if abs(sg) > 1e-12 else 0.0
+        c_z = c * math.sqrt(det) / sg if abs(sg) > 1e-12 else c
+        return (
+            (a, b * cg, c * cb),
+            (0.0, b * sg, c_y),
+            (0.0, 0.0, c_z),
+        )
+
+    def direction_to_cartesian(self, uvw) -> Tuple[float, float, float]:
+        r"""Map a crystallographic direction :math:`[u, v, w]` to a unit Cartesian vector.
+
+        Args:
+            uvw: Sequence of 1, 2, or 3 direction indices (e.g. ``[1, 0, 0]``,
+                ``[1, 1, 0]``, or ``[1, 1, 1]``).  1-D or 2-D inputs are padded
+                with trailing zeros to length 3 before multiplying by
+                :attr:`lattice_matrix`.
+
+        Returns:
+            Normalized 3-tuple ``(ex, ey, ez)`` in the crystal Cartesian frame.
+        """
+        raw = [float(x) for x in uvw]
+        if not (1 <= len(raw) <= 3):
+            raise ValueError(
+                f"direction uvw must have 1, 2, or 3 components; got {len(raw)}"
+            )
+        while len(raw) < 3:
+            raw.append(0.0)
+        u, v, w = raw
+        L = self.lattice_matrix
+        dx = L[0][0] * u + L[0][1] * v + L[0][2] * w
+        dy = L[1][0] * u + L[1][1] * v + L[1][2] * w
+        dz = L[2][0] * u + L[2][1] * v + L[2][2] * w
+        norm = math.sqrt(dx * dx + dy * dy + dz * dz)
+        if norm <= 0.0:
+            raise ValueError("crystallographic direction vector must be non-zero")
+        return (dx / norm, dy / norm, dz / norm)
+
     # --- persistence -----------------------------------------------------
 
     def to_dict(self) -> Dict[str, Any]:
@@ -363,7 +416,7 @@ def convert_units(value, cell: "Cell", frm: str = "per_atom", to: str = "per_cel
         ``value`` in units ``to``, same shape.
 
     Example:
-        >>> from gasfir_jax.normalization import Cell, convert_units
+        >>> from gasfir.normalization import Cell, convert_units
         >>> cell = Cell.orthorhombic((9.2849, 16.0819, 10.2143), 18)
         >>> round(convert_units(3.333, cell, "per_atom", "per_cell"), 2)
         60.0

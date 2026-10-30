@@ -1,0 +1,355 @@
+"""Tests for pulse classes, diagnostics, and PumpProbe / TIPTOE / NPS."""
+
+from __future__ import annotations
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pytest
+
+from gasfir.grids import Grid
+from gasfir.observables import probability_from_pulse
+from gasfir.parameter_sets import get_parameters
+from gasfir.pulses import (
+    NPS,
+    TIPTOE,
+    DataPulse,
+    FlatFrequencyPulse,
+    FlatTopPulse,
+    PolarizedPulse,
+    PumpProbe,
+    SincPulse,
+    SumOfPulses,
+    create_flattop_pulse,
+    create_pulse,
+    flatTopPulse,
+)
+
+
+def test_cosn_pulse_diagnostics_and_keldysh():
+    pulse = create_pulse(800.0, 1e14, 0.0, 4.0)
+    assert pulse.central_wavelength_nm() == pytest.approx(800.0, rel=1e-6)
+    assert pulse.peak_intensity_Wcm2() == pytest.approx(1e14, rel=1e-2)
+    gamma_num = pulse.keldysh_parameter(0.5)
+    gamma_str = pulse.keldysh_parameter("H_TDSE_diabatic")
+    assert gamma_num == pytest.approx(gamma_str, rel=1e-12)
+    assert 1.0 < gamma_num < 1.15
+    p1 = float(probability_from_pulse(pulse, "H_diabatic"))
+    p2 = float(probability_from_pulse(pulse, get_parameters("H_diabatic")))
+    p3 = float(pulse.ionization_probability("H_diabatic"))
+    assert p1 == pytest.approx(p2, rel=1e-12)
+    assert p1 == pytest.approx(p3, rel=1e-12)
+    assert 0.0 < p1 < 1.0
+    t_arr, r_arr = pulse.ionization_rate("H_diabatic", return_time=True)
+    assert t_arr.shape == r_arr.shape
+    assert float(jnp.max(r_arr)) > 0.0
+
+
+def test_flattop_pulse_and_alias():
+    assert flatTopPulse is FlatTopPulse
+    p1 = create_flattop_pulse(800.0, 1e14, 0.0, rise_fall_cycles=1.0, flat_cycles=3.0)
+    p2 = FlatTopPulse(
+        central_wavelength=800.0,
+        peak_intensity=1e14,
+        cep=0.0,
+        rise_fall_time=float(p1.rise_fall_time),
+        flat_time=float(p1.flat_time),
+    )
+    t = jnp.linspace(p1.time_interval()[0], p1.time_interval()[1], 201)
+    np.testing.assert_allclose(
+        p1.get_vector_potential(t), p2.get_vector_potential(t), rtol=1e-12, atol=1e-12
+    )
+    # E(t) = -dA/dt must be finite everywhere, including t = 0
+    e_field = p1.get_electric_field(t)
+    assert np.all(np.isfinite(np.asarray(e_field)))
+    # Outside the support window A(t) is identically zero
+    lo, hi = p1.time_interval()
+    assert float(p1.vector_potential(jnp.asarray(lo - 10.0))[0]) == 0.0
+    assert float(p1.vector_potential(jnp.asarray(hi + 10.0))[0]) == 0.0
+
+
+def test_flat_frequency_pulse_and_sinc_alias():
+    assert SincPulse is FlatFrequencyPulse
+    p = SincPulse(
+        peak_intensity=1e13,
+        bandwidth_au=0.1,
+        time_window_au=200.0,
+        taper_fraction=0.2,
+        cep=0.25,
+    )
+    lo, hi = p.time_interval()
+    assert (lo, hi) == (-100.0, 100.0)
+    t = jnp.linspace(lo, hi, 201)
+    a_vals = p.get_vector_potential(t)
+    e_vals = p.get_electric_field(t)
+    assert np.all(np.isfinite(np.asarray(a_vals)))
+    assert np.all(np.isfinite(np.asarray(e_vals)))
+    # Vanishes at both endpoints (no net momentum kick)
+    assert abs(float(a_vals[0])) < 1e-10
+    assert abs(float(a_vals[-1])) < 1e-6
+
+
+def test_sum_of_pulses_validation():
+    with pytest.raises(ValueError, match="at least one pulse"):
+        SumOfPulses([])
+
+    # Combining a [1, 0, 0] pulse (n_pol=1) and a [0, 1, 0] pulse (n_pol=2)
+    # automatically promotes to n_pol=2 (not 3)
+    p1 = create_pulse(800.0, 1e14, 0.0, 2.0, polarization=[1, 0, 0])
+    p2 = create_pulse(800.0, 1e14, 0.0, 2.0, polarization=[0, 1, 0])
+    assert p1.n_pol == 1
+    assert p2.n_pol == 2
+    summed = SumOfPulses([p1, p2])
+    assert summed.n_pol == 2
+    v = np.asarray(summed.vector_potential(jnp.asarray(5.0)))
+    assert v.shape == (2,)
+    assert v[0] == pytest.approx(
+        float(p1.vector_potential(jnp.asarray(5.0))[0]), rel=1e-12
+    )
+    assert v[1] == pytest.approx(
+        float(p2.vector_potential(jnp.asarray(5.0))[1]), rel=1e-12
+    )
+
+
+def test_data_pulse_warns_on_nonzero_boundary():
+    t = np.linspace(-50.0, 50.0, 101)
+    # Non-zero at boundaries -> should warn
+    a_bad = np.ones_like(t)
+    with pytest.warns(UserWarning, match="vanish at window boundaries"):
+        DataPulse(t, A=a_bad)
+
+    # Zero at boundaries -> no warning
+    a_good = np.sin(np.pi * t / 50.0) ** 2 * np.sin(0.1 * t)
+    dp = DataPulse(t, A=a_good)
+    assert dp.n_pol == 1
+
+
+def test_polarized_pulse_embeds_1d_into_2d():
+    p1 = create_pulse(800.0, 1e14, 0.0, 2.0, n_pol=1)
+    px = PolarizedPulse(p1, [1.0, 0.0])
+    py = PolarizedPulse(p1, [0.0, 1.0])
+    assert px.n_pol == 2 and py.n_pol == 2
+    v_x = np.asarray(px.vector_potential(jnp.asarray(5.0)))
+    v_y = np.asarray(py.vector_potential(jnp.asarray(5.0)))
+    assert v_x[1] == 0.0 and v_y[0] == 0.0
+    assert v_x[0] == pytest.approx(v_y[1], rel=1e-12)
+
+
+def test_pump_probe_delay_array_uses_max_of_pump_probe_and_eg():
+    pump = create_pulse(1000.0, 1e13, 0.0, 1.0)
+    probe = create_pulse(2000.0, 1e10, 0.0, 1.0)
+    pp = PumpProbe(pump, probe)
+
+    # Without E_g: step set by pump (1000 nm -> w = 0.04556 a.u.)
+    d_no_eg = pp.return_delay_array(delay_min=-100.0, delay_max=100.0, oversample=4)
+    # With E_g = 0.5 a.u. (Hydrogen, > w_pump): step must be finer!
+    d_with_eg = pp.return_delay_array(
+        delay_min=-100.0, delay_max=100.0, oversample=4, E_g=0.5
+    )
+    assert len(d_with_eg) > len(d_no_eg)
+    expected_dt = (2.0 * np.pi / 0.5) / 4.0
+    actual_dt = d_with_eg[1] - d_with_eg[0]
+    assert actual_dt == pytest.approx(expected_dt, rel=5e-2)
+
+
+def test_tiptoe_signal_tracks_weak_probe_and_vanishes_for_zero_probe():
+    params = get_parameters("H_TDSE_diabatic").to_kernel_params()
+    pump = create_pulse(800.0, 1e14, 0.0, 1.0)
+    zero_probe = create_pulse(800.0, 0.0, 0.0, 1.0)
+
+    scanner = TIPTOE(pump, zero_probe)
+    assert scanner.mode == "tiptoe"
+    assert scanner.direction == "collinear"
+    delays = np.array([-20.0, 0.0, 20.0])
+    grid = Grid(t_min=-120.0, t_max=120.0, dt=4.0, dT=0.5, exact_window=True)
+    batch = scanner.precompute(delays, grid=grid, refine=1)
+    sig = np.asarray(scanner.signal(params, batch=batch))
+    np.testing.assert_allclose(sig, 0.0, atol=1e-14)
+
+
+def test_nps_orthogonal_drift_current_and_custom_inverse_mass():
+    params = get_parameters("SiO2_Ulmic").to_kernel_params()
+    pump = create_pulse(800.0, 1e14, 0.0, 1.0)
+    probe = create_pulse(1600.0, 1e11, 0.0, 1.0)
+
+    nps = NPS(pump, probe)
+    assert nps.mode == "nps"
+    assert nps.direction == "orthogonal"
+    assert nps.n_pol == 2
+
+    delays = np.array([-30.0, 0.0, 30.0])
+    grid = Grid(t_min=-120.0, t_max=120.0, dt=4.0, dT=0.5, n_pol=2, exact_window=True)
+    batch = nps.precompute(delays, grid=grid, refine=1)
+
+    # Isotropic default M^-1 = I / m_eff
+    j_iso = np.asarray(nps.drift_current(params, batch=batch, gate_only=True))
+    assert j_iso.shape == (3, 2)
+    assert np.all(np.isfinite(j_iso))
+
+    # Custom anisotropic inverse mass tensor M^-1: scaling row 1 by 2x scales J_1 by 2x
+    m_inv_aniso = np.diag([1.0 / params.m_eff, 2.0 / params.m_eff])
+    j_aniso = np.asarray(
+        nps.drift_current(params, batch=batch, inv_mass=m_inv_aniso, gate_only=True)
+    )
+    np.testing.assert_allclose(j_aniso[:, 1], 2.0 * j_iso[:, 1], rtol=1e-12)
+    np.testing.assert_allclose(
+        np.asarray(nps.signal(params, batch=batch, gate_only=True)),
+        j_iso[:, 1],
+        rtol=1e-12,
+    )
+
+
+def test_sum_of_pulses_delays_and_cep_shifts():
+    from gasfir import SumOfPulses
+
+    p1 = create_pulse(800.0, 1e14, 0.1, 2.0)
+    p2 = create_pulse(400.0, 2e13, 0.3, 2.0)
+    delay2 = 15.0
+    dcep2 = 0.7
+
+    summed = SumOfPulses([p1, p2], delays=[0.0, delay2], cep_shifts=[0.0, dcep2])
+    p2_explicit = create_pulse(400.0, 2e13, 0.3 + dcep2, 2.0, t0=delay2)
+    summed_explicit = SumOfPulses([p1, p2_explicit])
+
+    t = jnp.linspace(-200.0, 200.0, 201)
+    np.testing.assert_allclose(
+        np.asarray(jax.vmap(summed.vector_potential)(t)),
+        np.asarray(jax.vmap(summed_explicit.vector_potential)(t)),
+        atol=1e-13,
+    )
+    assert summed.time_interval() == pytest.approx(summed_explicit.time_interval())
+
+    # Differentiable w.r.t. both delays and cep_shifts
+    grad_delay = jax.grad(
+        lambda tau: SumOfPulses(
+            [p1, p2], delays=jnp.stack([0.0, tau])
+        ).vector_potential(5.0)[0]
+    )(jnp.asarray(delay2))
+    grad_cep = jax.grad(
+        lambda dphi: SumOfPulses(
+            [p1, p2], cep_shifts=jnp.stack([0.0, dphi])
+        ).vector_potential(5.0)[0]
+    )(jnp.asarray(dcep2))
+    assert np.isfinite(float(grad_delay)) and abs(float(grad_delay)) > 0.0
+    assert np.isfinite(float(grad_cep)) and abs(float(grad_cep)) > 0.0
+
+
+def test_arbitrary_pulse_batch_rates_and_probabilities():
+    from gasfir import (
+        SincPulse,
+        create_flattop_pulse,
+        ionization_probability,
+        ionization_probability_batch,
+        ionization_rate,
+        ionization_rate_batch,
+        prepare,
+        prepare_batch,
+    )
+    from gasfir.datasets import build_dataset
+
+    pulses = [
+        create_pulse(800.0, 1e14, 0.0, 1.5),
+        create_flattop_pulse(800.0, 5e13, 0.2, 1.0, 1.5),
+        SincPulse(8e13, bandwidth_au=0.06, time_window_au=240.0),
+    ]
+    grid = Grid(t_min=-180.0, t_max=180.0, dt=4.0, dT=0.5, exact_window=True)
+
+    # Direct batch call with explicit grid
+    t_b, rates_b = ionization_rate_batch(
+        pulses, grid, "H_diabatic", refine=1, return_time=True
+    )
+    probs_b = ionization_probability_batch(pulses, grid, "H_diabatic", refine=1)
+    assert rates_b.shape == (len(pulses), grid.n_t)
+    assert t_b.shape == (grid.n_t,)
+    assert probs_b.shape == (len(pulses),)
+
+    # Must match individual prepare + ionization_rate / ionization_probability on the same grid
+    for idx, p in enumerate(pulses):
+        f_i = prepare(p, grid, refine=1)
+        r_i = ionization_rate(f_i, grid, "H_diabatic")
+        p_i = ionization_probability(f_i, grid, "H_diabatic")
+        np.testing.assert_allclose(
+            np.asarray(rates_b[idx]), np.asarray(r_i), rtol=1e-12, atol=1e-15
+        )
+        np.testing.assert_allclose(
+            float(probs_b[idx]), float(p_i), rtol=1e-12, atol=1e-15
+        )
+
+    # Precomputed prepare_batch with automatic grid and mixed n_pol (1-D + 2-D)
+    mixed_pulses = [
+        create_pulse(800.0, 1e14, 0.0, 1.0, n_pol=1),
+        create_pulse(800.0, 1e14, 0.0, 1.0, n_pol=2, ellipticity=0.5),
+    ]
+    fields_batch, auto_grid = prepare_batch(mixed_pulses, dt=4.0, dT=0.5, refine=1)
+    assert auto_grid.n_pol == 2
+    probs_mixed = ionization_probability_batch(fields_batch, auto_grid, "H_diabatic")
+    assert probs_mixed.shape == (2,)
+    assert np.all(np.isfinite(np.asarray(probs_mixed)))
+
+    # build_dataset from arbitrary pulse list
+    ds = build_dataset(pulses, target=[0.01, 0.005, 0.008], grid=grid, refine=1)
+    assert len(ds) == 3
+    np.testing.assert_allclose(
+        np.asarray(ionization_probability_batch(ds.fields, ds.grid, "H_diabatic")),
+        np.asarray(probs_b),
+        rtol=1e-12,
+    )
+
+
+def test_crystallographic_polarization_and_minimal_n_pol():
+    from gasfir import Cell, ionization_probability, prepare
+
+    # 1. Minimal dimension rules: [1, 0, 0] -> 1D, [1, 1, 0] -> 2D, [1, 1, 1] -> 3D
+    p_100 = create_pulse(800.0, 1e14, 0.0, 1.5, polarization=[1, 0, 0])
+    p_110 = create_pulse(800.0, 1e14, 0.0, 1.5, polarization=[1, 1, 0])
+    p_111 = create_pulse(800.0, 1e14, 0.0, 1.5, polarization=[1, 1, 1])
+    p_circ = create_pulse(
+        800.0, 1e14, 0.0, 1.5, polarization=[1, 0, 0], ellipticity=1.0
+    )
+
+    assert p_100.n_pol == 1
+    assert p_110.n_pol == 2
+    assert p_111.n_pol == 3
+    assert p_circ.n_pol == 2
+
+    # In an isotropic medium, linear polarization along [1, 0, 0], [1, 1, 0], and [1, 1, 1]
+    # must give the exact same ionization probability
+    lo, hi = p_100.time_interval()
+    g1 = Grid(t_min=lo, t_max=hi, dt=4.0, dT=0.5, n_pol=1, exact_window=True)
+    g2 = Grid(t_min=lo, t_max=hi, dt=4.0, dT=0.5, n_pol=2, exact_window=True)
+    g3 = Grid(t_min=lo, t_max=hi, dt=4.0, dT=0.5, n_pol=3, exact_window=True)
+
+    prob_100 = float(
+        ionization_probability(prepare(p_100, g1, refine=1), g1, "H_diabatic")
+    )
+    prob_110 = float(
+        ionization_probability(prepare(p_110, g2, refine=1), g2, "H_diabatic")
+    )
+    prob_111 = float(
+        ionization_probability(prepare(p_111, g3, refine=1), g3, "H_diabatic")
+    )
+    assert prob_110 == pytest.approx(prob_100, rel=1e-12)
+    assert prob_111 == pytest.approx(prob_100, rel=1e-12)
+
+    # 2. Non-cubic crystal cell: orthorhombic SiO2 [1, 1, 0] weights x and y by lattice edges (a, b)
+    p_sio2_110 = create_pulse(
+        800.0, 1e14, 0.0, 1.5, polarization=[1, 1, 0], cell="SiO2_TBmBJ"
+    )
+    assert p_sio2_110.n_pol == 2
+    sio2_cell = get_parameters("SiO2_TBmBJ").cell
+    a, b, _ = sio2_cell.lattice_constants_au
+    ratio = float(p_sio2_110.A0[1] / p_sio2_110.A0[0])
+    assert ratio == pytest.approx(b / a, rel=1e-12)
+
+    # Hexagonal cell (gamma = 120 deg): [0, 1, 0] is (-1/2, sqrt(3)/2, 0) in crystal Cartesian frame
+    hex_cell = Cell((9.0, 9.0, 10.0), n_atoms=9, angles_deg=(90.0, 90.0, 120.0))
+    ex, ey, ez = hex_cell.direction_to_cartesian([0, 1, 0])
+    assert ex == pytest.approx(-0.5, abs=1e-12)
+    assert ey == pytest.approx(np.sqrt(3.0) / 2.0, abs=1e-12)
+    assert ez == pytest.approx(0.0, abs=1e-12)
+
+    # 3. 3x3 anisotropic inverse-mass tensor automatically slices (:n_pol, :n_pol) for 1D/2D pulses
+    inv_mass_3x3 = np.diag([1.0 / 0.25, 1.0 / 0.50, 1.0 / 0.80])
+    f_100_aniso = prepare(p_100, g1, inv_mass=inv_mass_3x3, refine=1)
+    assert f_100_aniso.inv_mass.shape == (1, 1)
+    assert float(f_100_aniso.inv_mass[0, 0]) == pytest.approx(4.0, rel=1e-12)

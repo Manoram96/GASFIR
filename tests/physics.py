@@ -10,7 +10,7 @@ All standard test pulses are built around hydrogen (Ip = 0.5 a.u.):
     Duration    : 6 optical cycles
 """
 
-from gasfir_jax import AtomicUnits
+from gasfir import AtomicUnits
 
 IP_H_AU: float = 0.5
 """Hydrogen ionization potential in atomic units."""

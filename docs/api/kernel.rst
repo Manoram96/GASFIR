@@ -1,6 +1,6 @@
-gasfir_jax.kernel
+gasfir.kernel
 =================
 
-.. automodule:: gasfir_jax.kernel
+.. automodule:: gasfir.kernel
    :members:
    :show-inheritance:

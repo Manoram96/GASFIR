@@ -15,13 +15,18 @@ from __future__ import annotations
 
 import pytest
 
-from gasfir_jax import resources as R
+from gasfir import resources as R
 
 
 @pytest.fixture(autouse=True)
 def clean_state(monkeypatch):
     """No calibration or env override leaks between tests."""
     for var in (
+        "GASFIR_BYTES_PER_ELEMENT",
+        "GASFIR_MEM_BUDGET",
+        "GASFIR_MEM_FRACTION",
+        "GASFIR_PULSE_CHUNK",
+        "GASFIR_OUTER_CHUNK",
         "GASFIR_JAX_BYTES_PER_ELEMENT",
         "GASFIR_JAX_MEM_BUDGET",
         "GASFIR_JAX_MEM_FRACTION",
@@ -53,7 +58,7 @@ def test_calibration_overrides_the_default():
 def test_env_var_beats_calibration(monkeypatch):
     """An explicit override is the operator's decision and must win."""
     R.set_bytes_per_element(512.0)
-    monkeypatch.setenv("GASFIR_JAX_BYTES_PER_ELEMENT", "99")
+    monkeypatch.setenv("GASFIR_BYTES_PER_ELEMENT", "99")
     assert R.get_bytes_per_element() == 99.0
 
 
@@ -371,7 +376,7 @@ def test_slurm_still_takes_precedence(monkeypatch):
 
 
 def test_explicit_budget_beats_everything(monkeypatch):
-    monkeypatch.setenv("GASFIR_JAX_MEM_BUDGET", "2500000000")
+    monkeypatch.setenv("GASFIR_MEM_BUDGET", "2500000000")
     monkeypatch.setenv("SLURM_MEM_PER_NODE", "16384")
     mem, source = R._detect_memory("cpu", [], 1)
-    assert (mem, source) == (2500000000, "GASFIR_JAX_MEM_BUDGET")
+    assert (mem, source) == (2500000000, "GASFIR_MEM_BUDGET")

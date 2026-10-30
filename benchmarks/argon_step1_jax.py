@@ -27,9 +27,9 @@ sys.path.insert(0, str(HERE))
 
 import argon_config as cfg  # noqa: E402
 
-from gasfir_jax.datasets import build_dataset, fwhm_au_from_row  # noqa: E402
-from gasfir_jax.kernel import KernelParams  # noqa: E402
-from gasfir_jax.observables import ionization_probability_batch  # noqa: E402
+from gasfir.datasets import build_dataset, fwhm_au_from_row  # noqa: E402
+from gasfir.kernel import KernelParams  # noqa: E402
+from gasfir.observables import ionization_probability_batch  # noqa: E402
 
 
 def make_params(theta) -> KernelParams:
@@ -55,7 +55,7 @@ def build_buckets(table, n_buckets: int, dt, dT, refine, progress=False):
     the memory ceiling.
 
     Returns:
-        List of :class:`~gasfir_jax.datasets.Dataset`, and the row order used,
+        List of :class:`~gasfir.datasets.Dataset`, and the row order used,
         so residuals can be mapped back to input rows.
     """
     tau = np.array([fwhm_au_from_row(r) for _, r in table.iterrows()], dtype=float)
@@ -139,8 +139,8 @@ def main() -> None:
     work = sum(len(b) * b.grid.n_T * b.grid.n_t for b in buckets) / 1e6
 
     # What one shared grid would have cost, for the bucketing write-up.
-    from gasfir_jax.datasets import pulses_from_table
-    from gasfir_jax.grids import Grid
+    from gasfir.datasets import pulses_from_table
+    from gasfir.grids import Grid
 
     all_grid = Grid.covering(
         [p.time_interval() for p in pulses_from_table(sub)], dt=cfg.DT, dT=cfg.DTT

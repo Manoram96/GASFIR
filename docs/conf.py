@@ -15,7 +15,7 @@ sys.path.insert(0, os.path.abspath("../src"))
 
 # -- Project ----------------------------------------------------------------
 
-project = "GASFIR-JAX"
+project = "GASFIR"
 copyright = "2026, Manoram Agarwal"
 author = "Manoram Agarwal"
 
@@ -24,10 +24,11 @@ author = "Manoram Agarwal"
 try:
     from importlib.metadata import version as _pkg_version
 
-    release = _pkg_version("gasfir-jax")
+    release = _pkg_version("gasfir")
     version = ".".join(release.split(".")[:2])
 except Exception:
-    release = version = "0.0.0"
+    release = "2.0.0"
+    version = "2.0"
 
 # -- General ----------------------------------------------------------------
 
@@ -71,11 +72,15 @@ napoleon_use_admonition_for_notes = True
 # ~35 "duplicate object description" warnings for the dataclasses and NamedTuples.
 napoleon_use_ivar = True
 
-intersphinx_mapping = {
-    "python": ("https://docs.python.org/3", None),
-    "numpy": ("https://numpy.org/doc/stable/", None),
-    "jax": ("https://docs.jax.dev/en/latest/", None),
-}
+intersphinx_mapping = (
+    {}
+    if os.environ.get("GASFIR_DOCS_OFFLINE")
+    else {
+        "python": ("https://docs.python.org/3", None),
+        "numpy": ("https://numpy.org/doc/stable/", None),
+        "jax": ("https://docs.jax.dev/en/latest/", None),
+    }
+)
 
 # -- HTML -------------------------------------------------------------------
 

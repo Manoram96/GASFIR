@@ -1,6 +1,6 @@
-gasfir_jax.grids
+gasfir.grids
 ================
 
-.. automodule:: gasfir_jax.grids
+.. automodule:: gasfir.grids
    :members:
    :show-inheritance:

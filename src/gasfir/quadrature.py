@@ -139,7 +139,7 @@ def cumulative_simpson(y: jnp.ndarray, x: jnp.ndarray, axis: int = 0) -> jnp.nda
 
     Note:
         Uniform spacing is assumed and is guaranteed by
-        :class:`~gasfir_jax.grids.Grid`, whose dense grid is an ``arange``.
+        :class:`~gasfir.grids.Grid`, whose dense grid is an ``arange``.
     """
     y = jnp.moveaxis(y, axis, 0)
     n = x.shape[0]

@@ -36,11 +36,11 @@ So the allocation rule is:
 Everything is overridable: a planner that guesses wrong on an unfamiliar
 machine should be correctable without a code change.
 
-    GASFIR_JAX_MEM_BUDGET          bytes, overrides the detected budget
-    GASFIR_JAX_MEM_FRACTION        fraction of detected memory to use
-    GASFIR_JAX_BYTES_PER_ELEMENT   working bytes per kernel element
-    GASFIR_JAX_PULSE_CHUNK         force the pulse chunk
-    GASFIR_JAX_OUTER_CHUNK         force the outer chunk
+    GASFIR_MEM_BUDGET          bytes, overrides the detected budget
+    GASFIR_MEM_FRACTION        fraction of detected memory to use
+    GASFIR_BYTES_PER_ELEMENT   working bytes per kernel element
+    GASFIR_PULSE_CHUNK         force the pulse chunk
+    GASFIR_OUTER_CHUNK         force the outer chunk
 """
 
 from __future__ import annotations
@@ -122,6 +122,8 @@ AVAILABLE_FRACTION = 0.6
 
 def _env_int(name: str) -> Optional[int]:
     v = os.environ.get(name)
+    if not v and name.startswith("GASFIR_") and not name.startswith("GASFIR_JAX_"):
+        v = os.environ.get(name.replace("GASFIR_", "GASFIR_JAX_", 1))
     if not v:
         return None
     try:
@@ -237,11 +239,17 @@ def _cgroup_memory_limit(
 
 
 def _detect_memory(platform: str, devices, n_local: int) -> tuple[int, str]:
-    forced = _env_int("GASFIR_JAX_MEM_BUDGET")
-    if forced:
-        return forced, "GASFIR_JAX_MEM_BUDGET"
+    for budget_var in ("GASFIR_MEM_BUDGET", "GASFIR_JAX_MEM_BUDGET"):
+        if os.environ.get(budget_var):
+            forced = _env_int(budget_var)
+            if forced:
+                return forced, budget_var
 
-    frac = float(os.environ.get("GASFIR_JAX_MEM_FRACTION", DEFAULT_MEMORY_FRACTION))
+    frac = float(
+        os.environ.get("GASFIR_MEM_FRACTION")
+        or os.environ.get("GASFIR_JAX_MEM_FRACTION")
+        or DEFAULT_MEMORY_FRACTION
+    )
 
     if platform in ("gpu", "tpu") and devices:
         try:
@@ -371,8 +379,8 @@ def plan_kernel(
     per_item = max(1, grid_elements * bpe * (1 + tang))
     slots = max(1, int(p.memory_bytes // per_item))
 
-    forced_pulse = _env_int("GASFIR_JAX_PULSE_CHUNK")
-    forced_outer = _env_int("GASFIR_JAX_OUTER_CHUNK")
+    forced_pulse = _env_int("GASFIR_PULSE_CHUNK")
+    forced_outer = _env_int("GASFIR_OUTER_CHUNK")
 
     # The outer axis is embarrassingly parallel, so it is what gets spread
     # across devices; nothing has to be communicated between its items.
@@ -434,7 +442,7 @@ _BYTES_PER_ELEMENT: Optional[float] = None
 
 def get_bytes_per_element() -> float:
     """Working bytes per kernel element: env override, calibration, or default."""
-    forced = _env_int("GASFIR_JAX_BYTES_PER_ELEMENT")
+    forced = _env_int("GASFIR_BYTES_PER_ELEMENT")
     if forced:
         return float(forced)
     if _BYTES_PER_ELEMENT is not None:
@@ -717,7 +725,7 @@ def enable_fast_math(safe: bool = False, force: bool = False) -> Optional[str]:
     sweep and where the error concentrates.
 
     Must run **before the XLA backend initialises**, which happens on the first
-    computation.  Importing :mod:`gasfir_jax` does this for you; calling it
+    computation.  Importing :mod:`gasfir` does this for you; calling it
     afterwards has no effect and warns.
 
     Args:
@@ -731,7 +739,10 @@ def enable_fast_math(safe: bool = False, force: bool = False) -> Optional[str]:
     import sys
     import warnings
 
-    if _truthy(os.environ.get("GASFIR_JAX_NO_FAST_MATH")):
+    if _truthy(
+        os.environ.get("GASFIR_NO_FAST_MATH")
+        or os.environ.get("GASFIR_JAX_NO_FAST_MATH")
+    ):
         return None
 
     existing = os.environ.get("XLA_FLAGS", "")
@@ -745,8 +756,8 @@ def enable_fast_math(safe: bool = False, force: bool = False) -> Optional[str]:
             # A live backend means flags are already baked in.
             if jax.lib.xla_bridge.backends.cache_info().currsize:  # type: ignore[attr-defined]
                 warnings.warn(
-                    "gasfir_jax: XLA backend already initialised, so fast-math "
-                    "flags will not take effect.  Import gasfir_jax before "
+                    "gasfir: XLA backend already initialised, so fast-math "
+                    "flags will not take effect.  Import gasfir before "
                     "running any JAX computation, or set XLA_FLAGS yourself.",
                     RuntimeWarning,
                     stacklevel=2,

@@ -19,10 +19,10 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from gasfir_jax.grids import Grid
-from gasfir_jax.kernel import KernelParams
-from gasfir_jax.observables import prepare
-from gasfir_jax.pulses import create_pulse
+from gasfir.grids import Grid
+from gasfir.kernel import KernelParams
+from gasfir.observables import prepare
+from gasfir.pulses import create_pulse
 
 # label -> (wavelength_nm, intensity_Wcm2, cep, fwhm_cycles)
 #

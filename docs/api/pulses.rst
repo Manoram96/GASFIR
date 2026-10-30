@@ -1,6 +1,6 @@
-gasfir_jax.pulses
+gasfir.pulses
 =================
 
-.. automodule:: gasfir_jax.pulses
+.. automodule:: gasfir.pulses
    :members:
    :show-inheritance:

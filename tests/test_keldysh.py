@@ -18,7 +18,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from gasfir_jax.keldysh import (
+from gasfir.keldysh import (
     adk_matching_a4,
     gasfir_beta,
     gasfir_f_closed,
@@ -31,8 +31,8 @@ from gasfir_jax.keldysh import (
     keldysh_gamma,
     sfa_params,
 )
-from gasfir_jax.kernel import KernelParams
-from gasfir_jax.units import AtomicUnits as AU
+from gasfir.kernel import KernelParams
+from gasfir.units import AtomicUnits as AU
 
 jax.config.update("jax_enable_x64", True)
 

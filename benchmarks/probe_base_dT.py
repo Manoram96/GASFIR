@@ -27,9 +27,9 @@ sys.path.insert(0, str(HERE))
 
 import argon_config as cfg  # noqa: E402
 
-from gasfir_jax.datasets import build_dataset, fwhm_au_from_row  # noqa: E402
-from gasfir_jax.kernel import KernelParams, kernel_matrices  # noqa: E402
-from gasfir_jax.observables import ionization_probability_batch  # noqa: E402
+from gasfir.datasets import build_dataset, fwhm_au_from_row  # noqa: E402
+from gasfir.kernel import KernelParams, kernel_matrices  # noqa: E402
+from gasfir.observables import ionization_probability_batch  # noqa: E402
 
 REF_DT = 0.03125
 CANDIDATES = [0.5, 0.25, 0.125, 0.0625]

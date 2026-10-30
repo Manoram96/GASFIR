@@ -1,4 +1,4 @@
-name: gasfir_jax
+name: gasfir
 channels:
   - conda-forge
 dependencies:

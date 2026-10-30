@@ -1,6 +1,6 @@
-gasfir_jax.datasets
+gasfir.datasets
 ===================
 
-.. automodule:: gasfir_jax.datasets
+.. automodule:: gasfir.datasets
    :members:
    :show-inheritance:

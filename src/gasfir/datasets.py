@@ -9,7 +9,7 @@ A table needs the columns ``wavel`` (nm), ``intens`` (W/cm^2), ``cep`` (rad),
 
 One structural difference from legacy matters: ``vmap`` needs every pulse in a
 batch to live on the **same grid**, so :func:`build_dataset` widens a single
-:class:`~gasfir_jax.grids.Grid` to cover the longest pulse and evaluates all of
+:class:`~gasfir.grids.Grid` to cover the longest pulse and evaluates all of
 them on it.  Legacy instead picked ``dt``/``dT`` per pulse from its wavelength
 (``kernels.py:910``) -- note that legacy's choice is also *order-dependent*,
 because ``dt_val`` is reassigned with ``min(...)`` inside the loop and so ratchets
@@ -24,48 +24,11 @@ from pathlib import Path
 import jax.numpy as jnp
 import numpy as np
 
+from .atomic_data import ALPHA_POL, IP_EV  # noqa: F401
 from .grids import Grid
 from .observables import prepare, stack_fields
 from .pulses import create_pulse
 from .units import AtomicUnits, optical_cycles_to_au
-
-# Ionization potentials in eV, from legacy scratch/research/Argon.py
-IP_EV = {
-    "H": 13.6057,
-    "He": 24.587,
-    "He_Hacc5": 24.59,
-    "Ne": 21.564,
-    "Kr": 14.0,
-    "Xe": 12.13,
-    "Ar": 15.7596,
-    "H2_Hacc5": 15.439,
-    "CO_Hacc5": 14.3,
-    "N2_Hacc5": 14.531,
-    "Rb": 4.1771,
-    "Cs": 3.8939,
-    "Fr": 4.0727,
-    "K": 4.3407,
-    "SiO2": 8.96,
-}
-
-# Static dipole polarisabilities (a.u.), same source
-ALPHA_POL = {
-    "H": 4.51,
-    "He": 1.38,
-    "Ne": 2.66,
-    "Kr": 16.8,
-    "Xe": 27.3,
-    "Ar": 11.1,
-    "He_Hacc5": 1.38,
-    "H2_Hacc5": 0.0,
-    "CO_Hacc5": 13.08,
-    "N2_Hacc5": 11.5,
-    "Rb": 320.0,
-    "Cs": 401.0,
-    "Fr": 318.0,
-    "K": 290.0,
-    "SiO2": 6.16,
-}
 
 
 @dataclass
@@ -73,7 +36,7 @@ class Dataset:
     """A batch of pulses with targets, ready for fitting.
 
     Attributes:
-        fields: Stacked :class:`~gasfir_jax.pulses.ContractedFields` with a
+        fields: Stacked :class:`~gasfir.pulses.ContractedFields` with a
             leading batch axis -- **this is the cached Layer-1/2 product**.
         grid: The shared static grid.
         target: Measured/simulated ionization probabilities, shape ``(n,)``.
@@ -101,7 +64,7 @@ def fwhm_au_from_row(row) -> float:
 
 
 def pulses_from_table(table, n_pol: int = 1, envelope_N: int = 8, ellipticity=0.0):
-    """Build one :class:`~gasfir_jax.pulses.CosNPulse` per row.
+    """Build one :class:`~gasfir.pulses.CosNPulse` per row.
 
     Args:
         table: DataFrame with ``wavel``, ``intens``, ``cep`` and a duration column.
@@ -132,11 +95,13 @@ def pulses_from_table(table, n_pol: int = 1, envelope_N: int = 8, ellipticity=0.
 
 
 def build_dataset(
-    table,
+    table_or_pulses,
+    target=None,
     *,
+    grid: Grid | None = None,
     dt: float = 2.0,
     dT: float | str = "auto",
-    n_pol: int = 1,
+    n_pol: int | None = None,
     relative_sigma: float = 1e-2,
     refine: int = 4,
     envelope_N: int = 8,
@@ -144,16 +109,21 @@ def build_dataset(
     exact_window: bool = False,
     dT_target: float = 1e-3,
 ) -> Dataset:
-    """Precompute Layers 1 and 2 for every row -- the once-only cost.
+    """Precompute Layers 1 and 2 for a pulse table or sequence of pulse objects.
 
     After this returns, an optimiser step touches only the kernel.
 
     Args:
-        table: DataFrame of pulse parameters and targets (column ``Y``).
+        table_or_pulses: Either a DataFrame of pulse parameters and targets
+            (column ``Y``), or an arbitrary sequence of pulse objects.
+        target: Optional 1-D array of target ionization probabilities when
+            ``table_or_pulses`` is a sequence of pulse objects.
+        grid: Optional explicit :class:`~gasfir.grids.Grid`.  When ``None``, a
+            shared grid is built automatically to cover all pulses.
         dt: Ionization-moment spacing (a.u.).
         dT: Excursion-time spacing (a.u.), or ``"auto"`` (default) to pick it
             from the pulses' own spectrum via
-            :func:`~gasfir_jax.grids.dT_for_pulses`, which also switches
+            :func:`~gasfir.grids.dT_for_pulses`, which also switches
             ``exact_window`` on because the resulting ``dT`` need not sit on the
             integer lattice.  ``"auto"`` was measured at 40 % less work for
             *better* accuracy than a uniform ``dT`` on a 200-1200 nm scan, since
@@ -163,7 +133,7 @@ def build_dataset(
         n_pol: Polarization components.
         relative_sigma: Uncertainty as a fraction of each target value.
         refine: Quadrature refinement for the field integrals.
-        envelope_N: Envelope power.
+        envelope_N: Envelope power (used when ``table_or_pulses`` is a DataFrame).
         dT_target: Relative accuracy the ``"auto"`` dT aims for.  Ignored when
             ``dT`` is a float.
         progress: Print a progress line every 20 pulses.
@@ -171,38 +141,66 @@ def build_dataset(
     Returns:
         A :class:`Dataset`.
     """
-    pulses = pulses_from_table(table, n_pol=n_pol, envelope_N=envelope_N)
-    if dT == "auto":
-        from .grids import dT_for_pulses
+    from .observables import _PaddedPulse
 
-        # A spectral dT need not land on the integer lattice, so exact_window has
-        # to come with it -- see Grid.
-        dT_value = float(dT_for_pulses(pulses, dt, target=dT_target))
-        exact_window = True
+    if hasattr(table_or_pulses, "iterrows"):
+        table = table_or_pulses
+        resolved_n_pol = 1 if n_pol is None else int(n_pol)
+        pulses = pulses_from_table(table, n_pol=resolved_n_pol, envelope_N=envelope_N)
+        if target is None and "Y" in table:
+            target_arr = jnp.asarray(table["Y"].to_numpy(), dtype=jnp.float64)
+        elif target is not None:
+            target_arr = jnp.asarray(target, dtype=jnp.float64)
+        else:
+            target_arr = jnp.zeros(len(pulses), dtype=jnp.float64)
     else:
-        dT_value = float(dT)
-    grid = Grid.covering(
-        [p.time_interval() for p in pulses],
-        dt=dt,
-        dT=dT_value,
-        n_pol=n_pol,
-        exact_window=exact_window,
-    )
+        table = None
+        pulses = list(table_or_pulses)
+        if not pulses:
+            raise ValueError("build_dataset requires at least one pulse")
+        resolved_n_pol = (
+            int(n_pol)
+            if n_pol is not None
+            else max(int(getattr(p, "n_pol", 1)) for p in pulses)
+        )
+        target_arr = (
+            jnp.zeros(len(pulses), dtype=jnp.float64)
+            if target is None
+            else jnp.asarray(target, dtype=jnp.float64)
+        )
+
+    if grid is None:
+        if dT == "auto":
+            from .grids import dT_for_pulses
+
+            # A spectral dT need not land on the integer lattice, so exact_window has
+            # to come with it -- see Grid.
+            dT_value = float(dT_for_pulses(pulses, dt, target=dT_target))
+            exact_window = True
+        else:
+            dT_value = float(dT)
+        grid = Grid.covering(
+            [p.time_interval() for p in pulses],
+            dt=dt,
+            dT=dT_value,
+            n_pol=resolved_n_pol,
+            exact_window=exact_window,
+        )
 
     per_pulse = []
     for i, p in enumerate(pulses):
-        per_pulse.append(prepare(p, grid, refine=refine))
+        p_eff = _PaddedPulse(p, grid.n_pol) if p.n_pol < grid.n_pol else p
+        per_pulse.append(prepare(p_eff, grid, refine=refine))
         if progress and (i + 1) % 20 == 0:
             print(f"    precomputed {i+1}/{len(pulses)} pulses", flush=True)
 
-    target = jnp.asarray(table["Y"].to_numpy(), dtype=jnp.float64)
-    sigma = jnp.maximum(jnp.abs(target) * relative_sigma, 1e-12)
+    sigma = jnp.maximum(jnp.abs(target_arr) * relative_sigma, 1e-12)
     return Dataset(
         fields=stack_fields(per_pulse),
         grid=grid,
-        target=target,
+        target=target_arr,
         sigma=sigma,
-        table=table,
+        table=table if table is not None else pulses,
     )
 
 

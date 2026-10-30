@@ -12,7 +12,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from gasfir_jax.quadrature import (
+from gasfir.quadrature import (
     cumulative_simpson,
     integrate_oscillating,
     simpson,

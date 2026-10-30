@@ -7,16 +7,15 @@ What is on by default
 Both of these are on because they were measured, and both are documented in full
 in :doc:`../performance`:
 
-**XLA fast-math** -- 1.51x.  Equivalent to what legacy's numba kernel already
-compiles with, which is why the port was 1.39x slower per element without it.
-Disable with ``GASFIR_JAX_NO_FAST_MATH=1``.
+**XLA fast-math** -- 1.51x.  Equivalent to the fast-math flags used by Numba in
+GASFIR v1.x.  Disable with ``GASFIR_NO_FAST_MATH=1``.
 
 **Spectral dT** -- 40% less work at *better* accuracy, because a uniform ``dT``
-has to satisfy the bluest pulse in the set.  Legacy structurally cannot do this:
-its per-pulse ``dT`` logic only ever decreases.
+has to satisfy the bluest pulse in the set.
 
-Together: **2.87x faster than legacy** per evaluation, 556 ms against 1593 ms on
-the 51-pulse hydrogen set.
+Together: **2.87x faster than GASFIR v1.x** per evaluation on CPU, 556 ms against
+1593 ms on the 51-pulse hydrogen set (and 444x faster on an NVIDIA A100 GPU than 1
+CPU core).
 
 Batching
 --------
@@ -50,11 +49,11 @@ Overrides
 
 .. code-block:: bash
 
-   GASFIR_JAX_MEM_BUDGET=2500000000     # bytes; pin it rather than detect it
-   GASFIR_JAX_MEM_FRACTION=0.6          # fraction of detected memory
-   GASFIR_JAX_BYTES_PER_ELEMENT=256     # working bytes per kernel element
-   GASFIR_JAX_PULSE_CHUNK=2             # force the pulse chunk
-   GASFIR_JAX_OUTER_CHUNK=1             # force the outer chunk
+   GASFIR_MEM_BUDGET=2500000000     # bytes; pin it rather than detect it
+   GASFIR_MEM_FRACTION=0.6          # fraction of detected memory
+   GASFIR_BYTES_PER_ELEMENT=256     # working bytes per kernel element
+   GASFIR_PULSE_CHUNK=2             # force the pulse chunk
+   GASFIR_OUTER_CHUNK=1             # force the outer chunk
 
 .. warning::
 
@@ -68,13 +67,13 @@ Compilation caching is off
 --------------------------
 
 ``jax.jit``'s in-RAM cache is untouched, and removes every repeat compile within a
-process.  The *persistent* one is opt-in:
+process.  The *persistent* disk cache is opt-in:
 
 .. code-block:: bash
 
-   GASFIR_JAX_CACHE=1                   # node-local search; /dev/shm preferred
-   GASFIR_JAX_CACHE_DIR=/path           # explicit
-   GASFIR_JAX_CACHE_MAX_BYTES=2000000000
+   GASFIR_CACHE=1                   # node-local search; /dev/shm preferred
+   GASFIR_CACHE_DIR=/path           # explicit
+   GASFIR_CACHE_MAX_BYTES=2000000000
 
 .. warning::
 
@@ -100,7 +99,7 @@ Run the calibration first (:ref:`calibration`), and check the reported plan:
 
    cpu: 1 device(s) x 1 process(es), 10 cores, 2.5 GB budget (cgroup memory limit)
 
-The source in parentheses matters.  Precedence is ``GASFIR_JAX_MEM_BUDGET`` >
+The source in parentheses matters.  Precedence is ``GASFIR_MEM_BUDGET`` >
 SLURM variables > cgroup > psutil > ``sysconf``.  If it says ``psutil available
 memory`` on a job you expected to be limited, the limit is not being seen, and the
 planner is budgeting from the whole node.

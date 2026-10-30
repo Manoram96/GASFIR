@@ -11,8 +11,14 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from gasfir_jax.units import AtomicUnits as AU
-from gasfir_jax.units import optical_cycles_to_au
+from gasfir.atomic_data import (
+    IONIZATION_POTENTIALS_EV,
+    get_ionization_potential,
+    get_polarizability,
+    list_elements,
+)
+from gasfir.units import AtomicUnits as AU
+from gasfir.units import OptCyc_au, optical_cycles_to_au
 
 # --- round trips -----------------------------------------------------------
 
@@ -22,10 +28,20 @@ from gasfir_jax.units import optical_cycles_to_au
     [
         (AU.au_to_nm, AU.nm_to_au, 1.0),
         (AU.nm_to_au, AU.au_to_nm, 800.0),
+        (AU.au_to_m, AU.m_to_au, 1.0),
+        (AU.m_to_au, AU.au_to_m, 1e-9),
+        (AU.au_to_angstrom, AU.angstrom_to_au, 1.0),
+        (AU.angstrom_to_au, AU.au_to_angstrom, 5.43),
         (AU.au_to_fs, AU.fs_to_au, 41.34),
         (AU.fs_to_au, AU.au_to_fs, 2.5),
+        (AU.au_to_s, AU.s_to_au, 100.0),
+        (AU.s_to_au, AU.au_to_s, 1e-15),
         (AU.au_to_eV, AU.eV_to_au, 0.5),
         (AU.eV_to_au, AU.au_to_eV, 27.211),
+        (AU.au_to_joule, AU.joule_to_au, 1.0),
+        (AU.joule_to_au, AU.au_to_joule, 1e-18),
+        (AU.au_to_Vm, AU.Vm_to_au, 0.05),
+        (AU.Vm_to_au, AU.au_to_Vm, 1e10),
         (AU.au_to_VA, AU.VA_to_au, 0.05),
         (AU.VA_to_au, AU.au_to_VA, 2.5),
         (AU.wavelength_nm_to_omega_au, AU.omega_au_to_wavelength_nm, 800.0),
@@ -33,6 +49,8 @@ from gasfir_jax.units import optical_cycles_to_au
         (AU.photon_energy_eV_to_omega_au, AU.omega_au_to_photon_energy_eV, 1.55),
         (AU.intensity_Wcm2_to_field_au, AU.field_au_to_intensity_Wcm2, 1e14),
         (AU.field_au_to_intensity_Wcm2, AU.intensity_Wcm2_to_field_au, 0.0534),
+        (AU.intensity_Wcm2_to_au, AU.au_to_intensity_Wcm2, 1e14),
+        (AU.au_to_intensity_Wcm2, AU.intensity_Wcm2_to_au, 0.00285),
     ],
 )
 def test_round_trip(fwd, back, value):
@@ -157,3 +175,59 @@ def test_conversions_accept_arrays():
     assert np.all(np.diff(omega) < 0)  # shorter wavelength, higher omega
     back = np.asarray(AU.omega_au_to_wavelength_nm(omega))
     assert np.allclose(back, lam, rtol=1e-12)
+
+
+# --- atomic ionization potential database ----------------------------------
+
+
+def test_opt_cyc_au_alias():
+    assert float(OptCyc_au(2.0, 800.0)) == float(optical_cycles_to_au(2.0, 800.0))
+
+
+def test_list_elements_covers_all_118_elements():
+    elems = list_elements()
+    assert len(elems) == 118
+    assert elems[0] == "H"
+    assert elems[-1] == "Og"
+
+
+@pytest.mark.parametrize(
+    "query,expected_au",
+    [
+        ("H", 13.5984 / AU.eV),
+        ("hydrogen", 13.5984 / AU.eV),
+        ("Ar", 15.7596 / AU.eV),
+        ("argon", 15.7596 / AU.eV),
+        ("He", 24.5874 / AU.eV),
+        ("helium", 24.5874 / AU.eV),
+        ("SiO2_Ulmic", 0.347),
+        ("SiO2", 8.960 / AU.eV),
+        ("H_TDSE_diabatic", 0.5),
+        ("Hydrogen", 0.5),  # alias -> H_diabatic
+        ("H2_Hacc5", 15.439 / AU.eV),
+    ],
+)
+def test_get_ionization_potential_resolves_symbols_names_and_parameter_sets(
+    query, expected_au
+):
+    got = get_ionization_potential(query, unit="au")
+    assert got is not None
+    assert got == pytest.approx(expected_au, rel=1e-6)
+    got_ev = get_ionization_potential(query, unit="eV")
+    assert got_ev == pytest.approx(expected_au * AU.eV, rel=1e-6)
+
+
+def test_get_ionization_potential_unknown_returns_none():
+    assert get_ionization_potential("Unobtainium") is None
+    assert get_ionization_potential("") is None
+
+
+def test_every_nist_element_resolves():
+    for sym, ev in IONIZATION_POTENTIALS_EV.items():
+        assert get_ionization_potential(sym) == pytest.approx(ev / AU.eV, rel=1e-12)
+
+
+def test_get_polarizability():
+    assert get_polarizability("Ar") == pytest.approx(11.1)
+    assert get_polarizability("argon") == pytest.approx(11.1)
+    assert get_polarizability("Unknown") is None

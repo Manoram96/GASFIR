@@ -7,8 +7,8 @@ A wavelength scan
 .. code-block:: python
 
    import numpy as np
-   from gasfir_jax import Grid, KernelParams, create_pulse, ionization_probability
-   from gasfir_jax.observables import prepare
+   from gasfir import Grid, KernelParams, create_pulse, ionization_probability
+   from gasfir.observables import prepare
 
    H = KernelParams(E_g=0.5, a0=6.5145636716865285, a1=3.5,
                     a2=3.412961064100051, a3=3.1901975961759295, a4=-0.5)
@@ -30,8 +30,8 @@ Batching a table
 .. code-block:: python
 
    import pandas as pd
-   from gasfir_jax import ionization_probability_batch
-   from gasfir_jax.datasets import build_dataset
+   from gasfir import ionization_probability_batch
+   from gasfir.datasets import build_dataset
 
    table = pd.DataFrame({
        "wavel":   [400.0, 600.0, 800.0],

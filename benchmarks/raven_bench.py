@@ -95,10 +95,10 @@ def main():
     import jax
     import numpy as np
 
-    import gasfir_jax  # noqa: F401  (fast-math flags, float64)
-    from gasfir_jax import Grid, KernelParams, create_pulse
-    from gasfir_jax.grids import dT_for_pulses
-    from gasfir_jax.observables import (
+    import gasfir  # noqa: F401  (fast-math flags, float64)
+    from gasfir import Grid, KernelParams, create_pulse
+    from gasfir.grids import dT_for_pulses
+    from gasfir.observables import (
         ionization_probability_batch,
         prepare,
         stack_fields,

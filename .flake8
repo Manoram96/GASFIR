@@ -34,12 +34,12 @@ per-file-ignores =
     # reach XLA_FLAGS *before* `import jax`, so enable_fast_math() runs first
     # (E402).  Everything else it imports is a re-export forming the public API,
     # which flake8 reads as unused (F401).
-    src/gasfir_jax/__init__.py: E402, F401
+    src/gasfir/__init__.py: E402, F401
     # `l` is the angular-momentum quantum number and `m` its projection -- the
     # standard notation, and `l` is part of adk_rate's signature and its
     # static_argnames, so renaming it would change the public API to satisfy a
     # rule about `l` looking like `1`.
-    src/gasfir_jax/quasistatic.py: E741
+    src/gasfir/quasistatic.py: E741
     # Benchmarks put the package on sys.path before importing it, so their
     # imports cannot all sit at the top of the file.
     # `I` is intensity and `E` field amplitude -- physics notation (E741).
