@@ -349,6 +349,20 @@ def rate_from_pulse(
     return rate
 
 
+def _complete_basis(B0: np.ndarray, target_n_pol: int) -> np.ndarray:
+    """Orthonormally complete a basis to ``target_n_pol`` columns in 3D while preserving existing columns."""
+    n0 = B0.shape[1]
+    if n0 >= target_n_pol:
+        return B0[:, :target_n_pol]
+    eye = np.eye(3, dtype=np.float64)
+    mat = np.column_stack([B0, eye])
+    q, _ = np.linalg.qr(mat)
+    for i in range(n0):
+        if np.dot(q[:, i], B0[:, i]) < 0:
+            q[:, i] *= -1.0
+    return q[:, :target_n_pol]
+
+
 @jax.tree_util.register_pytree_node_class
 class _PaddedPulse:
     """Internal adapter that pads a lower-``n_pol`` pulse with trailing zeros to match ``target_n_pol``."""
@@ -377,7 +391,8 @@ class _PaddedPulse:
 
     @property
     def basis(self):
-        return np.eye(3, dtype=np.float64)[:, : self.n_pol]
+        b0 = pulse_basis(self.pulse)
+        return _complete_basis(b0, self.n_pol)
 
 
 def prepare_batch(

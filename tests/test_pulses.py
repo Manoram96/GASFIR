@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from gasfir.grids import Grid
-from gasfir.observables import probability_from_pulse
+from gasfir.observables import prepare, prepare_batch, probability_from_pulse
 from gasfir.parameter_sets import get_parameters
 from gasfir.pulses import (
     NPS,
@@ -420,3 +420,39 @@ def test_automatic_grid_and_prepare_without_n_pol():
     t, rate = p_lin.ionization_rate("H_diabatic", dt=4.0, dT=0.5, return_time=True)
     assert len(t) == len(rate)
     assert np.max(rate) > 1e-4
+
+
+def test_orthogonal_pulses_crystal_anisotropy_off_diagonal():
+    """Two orthogonal pulses tilted relative to an anisotropic crystal automatically project to an off-diagonal effective mass tensor."""
+    theta = np.deg2rad(30.0)
+    e1 = [np.cos(theta), np.sin(theta), 0.0]
+    e2 = [-np.sin(theta), np.cos(theta), 0.0]
+    pump = create_pulse(800.0, 1e14, 0.0, 2.0, polarization=e1)
+    probe = create_pulse(800.0, 1e12, 0.0, 2.0, polarization=e2)
+    sop = SumOfPulses([pump, probe])
+
+    # Purely diagonal in crystal Cartesian coordinates
+    m_crystal_inv = np.diag([2.0, 0.67, 1.0])
+
+    # 1. Single SumOfPulses projection
+    f_sop = prepare(sop, inv_mass=m_crystal_inv, dt=2.0, dT=0.25, refine=1)
+    assert f_sop.inv_mass.shape == (2, 2)
+    # Expected analytical projection:
+    # m_11 = 2.0*cos^2(30) + 0.67*sin^2(30) = 1.6675
+    # m_22 = 2.0*sin^2(30) + 0.67*cos^2(30) = 1.0025
+    # |m_12| = 0.5 * (2.0 - 0.67) * sin(60) = 0.57590689
+    assert np.isclose(f_sop.inv_mass[0, 0], 1.6675, atol=1e-4)
+    assert np.isclose(f_sop.inv_mass[1, 1], 1.0025, atol=1e-4)
+    assert np.isclose(abs(f_sop.inv_mass[0, 1]), 0.5759, atol=1e-3)
+    assert np.isclose(f_sop.inv_mass[0, 1], f_sop.inv_mass[1, 0])
+
+    # 2. Batch projection via prepare_batch
+    pulses = [pump, probe, sop]
+    f_batch, grid = prepare_batch(pulses, inv_mass=m_crystal_inv, dt=2.0, dT=0.25, refine=1)
+    assert f_batch.inv_mass.shape == (3, 2, 2)
+    # pump projection
+    assert np.isclose(f_batch.inv_mass[0, 0, 0], 1.6675, atol=1e-4)
+    # probe projection
+    assert np.isclose(f_batch.inv_mass[1, 0, 0], 1.0025, atol=1e-4)
+    # sop projection
+    assert np.allclose(f_batch.inv_mass[2], f_sop.inv_mass)
