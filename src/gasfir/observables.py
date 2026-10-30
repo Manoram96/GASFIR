@@ -30,6 +30,8 @@ from .pulses import (
     contract_medium,
     isotropic_tensors,
     precompute_fields,
+    project_tensor,
+    pulse_basis,
 )
 from .quadrature import integrate_oscillating, simpson
 
@@ -168,10 +170,13 @@ def ionization_probability(
 
 def prepare(
     pulse,
-    grid: Grid,
+    grid: Grid | None = None,
     inv_mass=None,
     alpha=None,
     refine: int = DEFAULT_REFINE,
+    *,
+    dt: float = 2.0,
+    dT: float | str = "auto",
 ):
     """Run the once-only field precompute for a single pulse.
 
@@ -182,21 +187,35 @@ def prepare(
 
     Args:
         pulse: Any pulse spec.
-        grid: Static grid.
-        inv_mass: Optional explicit ``(n_pol, n_pol)`` inverse-mass tensor.
+        grid: Optional static :class:`~gasfir.grids.Grid`.  If ``None``, an
+            optimal grid is built automatically from the pulse.
+        inv_mass: Optional explicit ``(n_pol, n_pol)`` or ``(3, 3)`` inverse-mass
+            tensor.  If a ``(3, 3)`` crystal tensor is supplied, it is automatically
+            projected into the pulse's polarization basis via :math:`B^T M^{-1} B`.
             Supplying this (with ``alpha``) pre-contracts for a **fixed**
             medium, which is ~3% faster per evaluation but makes ``m_eff`` and
             ``alpha_pol`` non-fittable.  Use it only for anisotropic media,
             which the scalar ``KernelParams`` fields cannot express, or when
             the medium is genuinely fixed.
-        alpha: Optional explicit ``(n_pol, n_pol)`` polarisability tensor.
+        alpha: Optional explicit ``(n_pol, n_pol)`` or ``(3, 3)`` polarisability tensor.
         refine: Quadrature refinement, see
             :func:`~gasfir.pulses.precompute_fields`.
+        dt: Ionization-moment spacing in a.u. when ``grid=None`` (default ``2.0``).
+        dT: Excursion-time spacing in a.u. or ``"auto"`` when ``grid=None``.
 
     Returns:
         :class:`~gasfir.pulses.PulseFields`, or
         :class:`~gasfir.pulses.ContractedFields` if tensors were supplied.
     """
+    if grid is None:
+        grid = Grid.from_pulse(pulse, dt=dt, dT=dT)
+
+    basis = pulse_basis(pulse)
+    if inv_mass is not None:
+        inv_mass = project_tensor(inv_mass, basis)
+    if alpha is not None:
+        alpha = project_tensor(alpha, basis)
+
     fields = precompute_fields(pulse, grid, refine=refine)
     if inv_mass is None and alpha is None:
         return fields
@@ -269,14 +288,7 @@ def probability_from_pulse(
         if grid is not None:
             resolved_grid = grid
         else:
-            lo, hi = pulse.time_interval()
-            resolved_grid = Grid(
-                t_min=float(lo),
-                t_max=float(hi),
-                dt=float(dt),
-                dT=float(dT),
-                n_pol=int(getattr(pulse, "n_pol", 1)),
-            )
+            resolved_grid = Grid.from_pulse(pulse, dt=float(dt), dT=dT)
     fields = prepare(pulse, resolved_grid)
     return _ionization_probability_jit(
         fields, resolved_grid, resolved_params, return_electron_density
@@ -290,7 +302,7 @@ def rate_from_pulse(
     *,
     grid: Grid | None = None,
     dt: float = 2.0,
-    dT: float = 0.25,
+    dT: float | str = "auto",
     return_time: bool = False,
 ):
     """Sub-cycle ionization rate :math:`\\Gamma(t)` straight from a pulse and medium parameters.
@@ -311,7 +323,7 @@ def rate_from_pulse(
         params: Medium parameters when ``grid_or_params`` is a :class:`~gasfir.grids.Grid`.
         grid: Optional explicit :class:`~gasfir.grids.Grid`.
         dt: Ionization-moment step in a.u. when building the grid automatically.
-        dT: Excursion-time step in a.u. when building the grid automatically.
+        dT: Excursion-time step in a.u. or ``"auto"`` when building the grid automatically.
         return_time: If ``True``, return ``(t_grid, rate)`` instead of ``rate`` alone.
 
     Returns:
@@ -328,14 +340,7 @@ def rate_from_pulse(
         if grid is not None:
             resolved_grid = grid
         else:
-            lo, hi = pulse.time_interval()
-            resolved_grid = Grid(
-                t_min=float(lo),
-                t_max=float(hi),
-                dt=float(dt),
-                dT=float(dT),
-                n_pol=int(getattr(pulse, "n_pol", 1)),
-            )
+            resolved_grid = Grid.from_pulse(pulse, dt=float(dt), dT=dT)
     fields = prepare(pulse, resolved_grid)
     rate = _ionization_rate_jit(fields, resolved_grid, resolved_params)
     if return_time:

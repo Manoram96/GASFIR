@@ -207,6 +207,30 @@ class Grid:
             exact_window=exact_window,
         )
 
+    @classmethod
+    def from_pulse(
+        cls,
+        pulse,
+        dt: float = 2.0,
+        dT: float | str = "auto",
+        n_pol: int | None = None,
+        exact_window: bool | None = None,
+        dT_target: float = 1e-3,
+    ) -> "Grid":
+        """Build an optimal Grid matching a single pulse.
+
+        Window bounds (t_min, t_max) and active polarization dimension
+        (n_pol) are inferred directly from the pulse.
+        """
+        return grid_for_pulses(
+            [pulse],
+            dt=dt,
+            dT=dT,
+            n_pol=n_pol,
+            exact_window=exact_window,
+            dT_target=dT_target,
+        )
+
     def with_n_pol(self, n_pol: int) -> "Grid":
         return Grid(self.t_min, self.t_max, self.dt, self.dT, n_pol, self.exact_window)
 

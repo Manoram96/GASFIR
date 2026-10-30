@@ -254,3 +254,50 @@ also accepts either a DataFrame (with columns ``wavel``, ``intens``, ``cep``,
 less work for *better* accuracy than a uniform ``dT``), and ``chunk_size="auto"``
 sizes the ``vmap`` batch from the machine's available memory.  See
 :doc:`retrieval` for full details.
+
+Polarization: linear, elliptical, and crystal directions
+--------------------------------------------------------
+
+In GASFIR, defining polarization is dead simple: you only define the physical
+quantities, and the computational dimension is inferred automatically.
+
+* **Linear polarization along any direction**: Whether pointing along ``[1, 0, 0]``,
+  ``[1, 1, 0]``, or an arbitrary 3-D direction like ``[1, 1, 1]``, linear pulses are
+  purely one-dimensional in space.  GASFIR runs them through the fast **1-D scalar
+  kernel** while projecting crystal mass and polarizability tensors exactly
+  along the field direction (:math:`m_{\mathrm{eff}}^{-1} = \hat{\mathbf{e}}^T \mathbf{M}^{-1} \hat{\mathbf{e}}`).
+* **Elliptical and circular polarization**: An elliptical field traces out a 2-D
+  plane in time.  Setting ``ellipticity != 0`` automatically promotes the pulse
+  to the **2-D tensor kernel**.
+
+You **never** need to configure or pass internal dimension arguments (like ``n_pol``):
+
+.. code-block:: python
+
+   from gasfir import create_circular_pulse, create_elliptical_pulse, create_pulse
+
+   # 1. Linear pulse along arbitrary crystal directions (executes as fast 1-D scalar):
+   p_100 = create_pulse(800.0, 1.2e14, 0.0, 2.0, polarization=[1, 0, 0])
+   p_111 = create_pulse(800.0, 1.2e14, 0.0, 2.0, polarization=[1, 1, 1], cell="Si_TBmBJ")
+
+   # 2. Elliptical pulse in the (001) plane (or with arbitrary rotation angle):
+   p_ellip = create_elliptical_pulse(
+       wavelength_nm=800.0,
+       intensity_Wcm2=1.2e14,
+       cep=0.0,
+       fwhm_cycles=2.0,
+       ellipticity=0.3,   # minor-to-major amplitude ratio (0 = linear, 1 = circular)
+       angle_deg=45.0,    # rotates major axis by 45 degrees in the xy plane
+   )
+
+   # 3. Circular pulse (right-handed or left-handed):
+   p_circ = create_circular_pulse(800.0, 1.2e14, 0.0, 2.0, handedness="right")
+
+   # Calculate rates and probabilities directly without manual grid or dimension setup:
+   P_lin   = p_111.ionization_probability("Si_TBmBJ")
+   P_circ  = p_circ.ionization_probability("H_diabatic")
+   t, rate = p_ellip.ionization_rate("H_diabatic", return_time=True)
+
+When combining multiple pulses with :class:`~gasfir.SumOfPulses`, collinear pulses
+remain 1-D, while cross-polarized pulses automatically promote to 2-D or 3-D.
+See :doc:`pulses` for in-depth details on crystal frames and tensor projections.

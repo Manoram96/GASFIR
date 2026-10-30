@@ -264,6 +264,29 @@ class _PulseDiagnosticsMixin:
             return_time=return_time,
         )
 
+    def prepare(
+        self,
+        grid=None,
+        inv_mass=None,
+        alpha=None,
+        refine: int = 4,
+        *,
+        dt: float = 2.0,
+        dT: float | str = "auto",
+    ):
+        """Precompute field integrals for this pulse, automatically configuring grid and tensors."""
+        from .observables import prepare
+
+        return prepare(
+            self,
+            grid=grid,
+            inv_mass=inv_mass,
+            alpha=alpha,
+            refine=refine,
+            dt=dt,
+            dT=dT,
+        )
+
 
 # --------------------------------------------------------------------------
 # Pulse specifications (pytrees: every field is a differentiable leaf)
@@ -383,6 +406,7 @@ class FlatTopPulse(_PulseDiagnosticsMixin):
         *,
         central_wavelength=None,
         peak_intensity=None,
+        basis=None,
     ):
         # Support v1 positional call: FlatTopPulse(central_wavelength, peak_intensity, cep, rise_fall_time, flat_time, t0=0.0)
         if central_wavelength is not None and peak_intensity is not None:
@@ -420,6 +444,7 @@ class FlatTopPulse(_PulseDiagnosticsMixin):
         self.flat_time = jnp.asarray(flat_time, dtype=jnp.float64)
         self.cep = jnp.asarray(cep, dtype=jnp.float64)
         self.t0 = jnp.asarray(t0, dtype=jnp.float64)
+        self._basis = _freeze_basis(basis)
 
     def tree_flatten(self):
         return (
@@ -430,7 +455,7 @@ class FlatTopPulse(_PulseDiagnosticsMixin):
             self.flat_time,
             self.cep,
             self.t0,
-        ), None
+        ), self._basis
 
     @classmethod
     def tree_unflatten(cls, aux, children):
@@ -444,6 +469,7 @@ class FlatTopPulse(_PulseDiagnosticsMixin):
             obj.cep,
             obj.t0,
         ) = children
+        obj._basis = aux
         return obj
 
     @property
@@ -511,6 +537,7 @@ class FlatFrequencyPulse(_PulseDiagnosticsMixin):
         n_pol: int | None = None,
         polarization=None,
         cell=None,
+        basis=None,
     ):
         self.peak_intensity = float(peak_intensity)
         self.bandwidth_au = float(bandwidth_au)
@@ -520,10 +547,11 @@ class FlatFrequencyPulse(_PulseDiagnosticsMixin):
         self.t0 = jnp.asarray(t0, dtype=jnp.float64)
 
         e0 = float(AtomicUnits.intensity_Wcm2_to_field_au(peak_intensity))
-        e_major, _ = resolve_polarization(
-            polarization, ellipticity=0.0, cell=cell, n_pol=n_pol
+        e_major, _, basis_res = resolve_polarization(
+            polarization, ellipticity=0.0, cell=cell, n_pol=n_pol, return_basis=True
         )
         self.E0 = e0 * e_major
+        self._basis = _freeze_basis(basis if basis is not None else basis_res)
 
         n_pts = int(n_samples) if int(n_samples) % 2 == 1 else int(n_samples) + 1
         half = 0.5 * self.time_window_au
@@ -590,6 +618,7 @@ class FlatFrequencyPulse(_PulseDiagnosticsMixin):
             self.taper_fraction,
             self.t_start,
             self.dt_sample,
+            self._basis,
         )
 
     @classmethod
@@ -603,6 +632,7 @@ class FlatFrequencyPulse(_PulseDiagnosticsMixin):
             obj.taper_fraction,
             obj.t_start,
             obj.dt_sample,
+            obj._basis,
         ) = aux
         return obj
 
@@ -689,26 +719,30 @@ class PolarizedPulse(_PulseDiagnosticsMixin):
             )
         if cell is not None or raw.shape[0] == 3:
             should_reduce = True if reduce_dim is None else bool(reduce_dim)
-            e_major, _ = resolve_polarization(
+            e_major, _, basis = resolve_polarization(
                 raw,
                 ellipticity=0.0,
                 cell=cell,
                 n_pol=None if should_reduce else int(raw.shape[0]),
+                return_basis=True,
             )
             pol = e_major
+            self._basis = _freeze_basis(basis)
         else:
             norm = float(np.linalg.norm(raw))
             pol = jnp.asarray(raw / norm if norm > 0.0 else raw, dtype=jnp.float64)
+            self._basis = _freeze_basis(np.eye(3, dtype=np.float64)[:, : raw.shape[0]])
         self.pulse = pulse
         self.polarization = pol
 
     def tree_flatten(self):
-        return (self.pulse, self.polarization), None
+        return (self.pulse, self.polarization), self._basis
 
     @classmethod
     def tree_unflatten(cls, aux, children):
         obj = object.__new__(cls)
         obj.pulse, obj.polarization = children
+        obj._basis = aux
         return obj
 
     @property
@@ -726,14 +760,36 @@ class PolarizedPulse(_PulseDiagnosticsMixin):
         return self.pulse.time_interval()
 
 
+def _combine_pulse_bases(pulses) -> tuple[np.ndarray, tuple[jnp.ndarray, ...]]:
+    """Compute the joint orthonormal basis for a sequence of pulses."""
+    bases = [pulse_basis(p) for p in pulses]
+    if all(
+        b.shape == bases[0].shape and np.allclose(b, bases[0], atol=1e-10)
+        for b in bases[1:]
+    ):
+        n = bases[0].shape[1]
+        eye = jnp.eye(n, dtype=jnp.float64)
+        return bases[0], tuple(eye for _ in bases)
+
+    stacked = np.column_stack(bases)
+    u, s, _ = np.linalg.svd(stacked, full_matrices=False)
+    rank = int(np.sum(s > 1e-7))
+    if rank == 0:
+        comb = np.eye(3, dtype=np.float64)[:, :1]
+        rank = 1
+    else:
+        comb = u[:, :rank]
+    proj_matrices = tuple(jnp.asarray(comb.T @ b, dtype=jnp.float64) for b in bases)
+    return comb, proj_matrices
+
+
 @register_pytree_node_class
 class SumOfPulses(_PulseDiagnosticsMixin):
     """Coherent sum of several pulses with optional per-pulse delays and CEP shifts.
 
-    Constituent pulses with fewer polarization components than the highest-dimensional
-    pulse in the sum (e.g. combining a ``[1, 0, 0]`` pulse with ``n_pol=1`` and a
-    ``[0, 1, 0]`` pulse with ``n_pol=2``) are automatically zero-padded to the shared
-    subspace dimension ``max(p.n_pol for p in pulses)``.
+    Constituent pulses are projected into their joint minimal subspace:
+    collinear pulses remain 1-D (scalar kernel), coplanar pulses use 2-D,
+    and out-of-plane fields use 3-D.
 
     Args:
         pulses: Sequence of pulse objects.
@@ -766,41 +822,39 @@ class SumOfPulses(_PulseDiagnosticsMixin):
                     f"cep_shifts must have length {n} to match pulses; got shape {c.shape}"
                 )
             self.cep_shifts = c
+        comb_basis, proj_mats = _combine_pulse_bases(self.pulses)
+        self._basis = _freeze_basis(comb_basis)
+        self._proj_matrices = proj_mats
 
     def tree_flatten(self):
-        return (self.pulses, self.delays, self.cep_shifts), None
+        return (self.pulses, self.delays, self.cep_shifts), (
+            self._basis,
+            self._proj_matrices,
+        )
 
     @classmethod
     def tree_unflatten(cls, aux, children):
         obj = object.__new__(cls)
         obj.pulses, obj.delays, obj.cep_shifts = children
+        obj._basis, obj._proj_matrices = aux
         return obj
 
     @property
     def n_pol(self) -> int:
+        if self._basis is not None:
+            return len(self._basis[0])
         return max(int(p.n_pol) for p in self.pulses)
 
     def get_w0(self) -> float:
         return min(p.get_w0() for p in self.pulses)
 
-    def _eval_padded(self, p, t_shifted, cep_shift):
-        v = p.vector_potential(t_shifted, cep_shift=cep_shift)
-        pad = self.n_pol - int(p.n_pol)
-        if pad > 0:
-            return jnp.pad(v, (0, pad))
-        return v
-
     def vector_potential(self, t, cep_shift=0.0):
-        out = self._eval_padded(
-            self.pulses[0],
-            t - self.delays[0],
-            self.cep_shifts[0] + cep_shift,
+        out = self._proj_matrices[0] @ self.pulses[0].vector_potential(
+            t - self.delays[0], cep_shift=self.cep_shifts[0] + cep_shift
         )
         for idx, p in enumerate(self.pulses[1:], start=1):
-            out = out + self._eval_padded(
-                p,
-                t - self.delays[idx],
-                self.cep_shifts[idx] + cep_shift,
+            out = out + self._proj_matrices[idx] @ p.vector_potential(
+                t - self.delays[idx], cep_shift=self.cep_shifts[idx] + cep_shift
             )
         return out
 
@@ -848,7 +902,7 @@ class DataPulse(_PulseDiagnosticsMixin):
         slightly non-zero tail is normal for measured data.
     """
 
-    def __init__(self, t, A=None, E=None, t0=0.0):
+    def __init__(self, t, A=None, E=None, t0=0.0, *, basis=None):
         if (A is None) == (E is None):
             raise ValueError("give exactly one of A= or E=")
         t = jnp.asarray(t, dtype=jnp.float64)
@@ -883,15 +937,20 @@ class DataPulse(_PulseDiagnosticsMixin):
         self.t_start = float(t[0])
         self.dt_sample = dt
         self.t0 = jnp.asarray(t0, dtype=jnp.float64)
+        self._basis = _freeze_basis(basis)
 
     def tree_flatten(self):
-        return (self.A_samples, self.t0), (self.t_start, self.dt_sample)
+        return (self.A_samples, self.t0), (
+            self.t_start,
+            self.dt_sample,
+            self._basis,
+        )
 
     @classmethod
     def tree_unflatten(cls, aux, children):
         obj = object.__new__(cls)
         obj.A_samples, obj.t0 = children
-        obj.t_start, obj.dt_sample = aux
+        obj.t_start, obj.dt_sample, obj._basis = aux
         return obj
 
     @property
@@ -1140,8 +1199,12 @@ def contract_medium(fields: PulseFields, inv_mass, alpha) -> ContractedFields:
         :class:`ContractedFields`, ready for the kernel.
     """
     n = fields.n_pol
-    inv_mass_n = jnp.asarray(inv_mass, dtype=jnp.float64)[:n, :n]
-    alpha_n = jnp.asarray(alpha, dtype=jnp.float64)[:n, :n]
+    inv_mass_n = jnp.asarray(inv_mass, dtype=jnp.float64)
+    alpha_n = jnp.asarray(alpha, dtype=jnp.float64)
+    if inv_mass_n.shape == (3, 3) and n != 3:
+        inv_mass_n = inv_mass_n[:n, :n]
+    if alpha_n.shape == (3, 3) and n != 3:
+        alpha_n = alpha_n[:n, :n]
     intA2_eff = jnp.einsum("ij,kij->k", inv_mass_n, fields.intAA)
     intE2_eff = jnp.einsum("ij,kij->k", alpha_n, fields.intEE)
     return ContractedFields(
@@ -1210,11 +1273,19 @@ def resolve_polarization(
     polarization=None,
     *,
     ellipticity=0.0,
+    angle_deg: float = 0.0,
     minor_axis=None,
     cell=None,
     n_pol: int | None = None,
-) -> tuple[jnp.ndarray, jnp.ndarray]:
-    """Resolve major and minor unit polarization vectors in the minimal active dimension.
+    return_basis: bool = False,
+) -> tuple[jnp.ndarray, jnp.ndarray] | tuple[jnp.ndarray, jnp.ndarray, np.ndarray]:
+    """Resolve major and minor unit polarization vectors and basis in the minimal active dimension.
+
+    Linear pulses along any direction ``[u, v, w]`` are represented as 1-D scalar
+    fields along their direction vector, compiling to the fastest scalar kernel
+    while retaining exact crystal coordinate tensor projection.
+    Elliptical and circular pulses are represented as 2-D fields in their
+    polarization plane.
 
     Directions are specified in crystallographic Miller notation ``[u, v, w]``
     (e.g. ``[1, 0, 0]``, ``[0, 1, 0]``, ``[1, 1, 0]``, ``[1, 1, 1]``).  For
@@ -1223,30 +1294,32 @@ def resolve_polarization(
     crystal's lattice matrix :attr:`~gasfir.normalization.Cell.lattice_matrix`
     into the orthonormal crystal Cartesian frame.
 
-    Trailing unused axes are stripped unless ``n_pol`` is explicitly pinned higher:
-
-    * Linear along ``[1, 0, 0]`` -> ``n_pol = 1`` (scalar 1-D kernel).
-    * Linear along ``[0, 1, 0]`` or ``[1, 1, 0]``, or elliptical/circular in
-      the ``xy`` plane -> ``n_pol = 2``.
-    * Out-of-plane ``[u, v, w]`` with :math:`w \\ne 0` -> ``n_pol = 3``.
-
     Returns:
-        Tuple ``(e_major, e_minor)`` of 1-D JAX arrays of length ``n_pol_eff``.
+        Tuple ``(e_major, e_minor)`` of 1-D JAX arrays, or ``(e_major, e_minor, basis)``
+        if ``return_basis=True``.
     """
-    e1_3d = _direction_to_unit_3d(
-        [1.0, 0.0, 0.0] if polarization is None else polarization, cell=cell
-    )
+    if polarization is None and abs(angle_deg) > 1e-12:
+        th = np.deg2rad(angle_deg)
+        e1_3d = np.array([np.cos(th), np.sin(th), 0.0], dtype=np.float64)
+    else:
+        e1_3d = _direction_to_unit_3d(
+            [1.0, 0.0, 0.0] if polarization is None else polarization, cell=cell
+        )
+
     is_zero_ellip = isinstance(ellipticity, (int, float)) and float(ellipticity) == 0.0
     if not is_zero_ellip or minor_axis is not None:
-        if minor_axis is None:
+        if minor_axis is not None:
+            d2 = _direction_to_unit_3d(minor_axis, cell=cell)
+        elif polarization is None and abs(angle_deg) > 1e-12:
+            th = np.deg2rad(angle_deg)
+            d2 = np.array([-np.sin(th), np.cos(th), 0.0], dtype=np.float64)
+        else:
             minor_dir = (
                 [0.0, 1.0, 0.0]
                 if (abs(e1_3d[0]) > 1e-6 or abs(e1_3d[2]) > 1e-6)
                 else [1.0, 0.0, 0.0]
             )
-        else:
-            minor_dir = minor_axis
-        d2 = _direction_to_unit_3d(minor_dir, cell=cell)
+            d2 = _direction_to_unit_3d(minor_dir, cell=cell)
         v2 = d2 - np.dot(d2, e1_3d) * e1_3d
         norm2 = float(np.linalg.norm(v2))
         if norm2 <= 1e-12:
@@ -1255,31 +1328,31 @@ def resolve_polarization(
     else:
         e2_3d = np.zeros(3, dtype=np.float64)
 
-    if abs(e1_3d[2]) > 1e-12 or abs(e2_3d[2]) > 1e-12:
-        min_dim = 3
-    elif abs(e1_3d[1]) > 1e-12 or abs(e2_3d[1]) > 1e-12:
-        min_dim = 2
-    else:
-        min_dim = 1
-
     if n_pol is not None:
         req = int(n_pol)
         if req not in (1, 2, 3):
             raise ValueError(f"n_pol must be 1, 2, or 3; got {n_pol}")
         if not is_zero_ellip and req < 2:
             raise ValueError("ellipticity requires n_pol >= 2")
-        if req < min_dim:
-            raise ValueError(
-                f"polarization direction requires n_pol >= {min_dim}; got n_pol={req}"
-            )
         eff_dim = req
+        e_major = jnp.asarray(e1_3d[:eff_dim], dtype=jnp.float64)
+        e_minor = jnp.asarray(e2_3d[:eff_dim], dtype=jnp.float64)
+        basis = np.eye(3, dtype=np.float64)[:, :eff_dim]
     else:
-        eff_dim = min_dim
+        if is_zero_ellip and minor_axis is None:
+            eff_dim = 1
+            e_major = jnp.asarray([1.0], dtype=jnp.float64)
+            e_minor = jnp.asarray([0.0], dtype=jnp.float64)
+            basis = e1_3d[:, None]
+        else:
+            eff_dim = 2
+            e_major = jnp.asarray([1.0, 0.0], dtype=jnp.float64)
+            e_minor = jnp.asarray([0.0, 1.0], dtype=jnp.float64)
+            basis = np.column_stack([e1_3d, e2_3d])
 
-    return (
-        jnp.asarray(e1_3d[:eff_dim], dtype=jnp.float64),
-        jnp.asarray(e2_3d[:eff_dim], dtype=jnp.float64),
-    )
+    if return_basis:
+        return e_major, e_minor, basis
+    return e_major, e_minor
 
 
 def _tau_from_fwhm(fwhm_au, N: int):
@@ -1297,6 +1370,7 @@ def create_pulse(
     n_pol: int | None = None,
     ellipticity=0.0,
     *,
+    angle_deg: float = 0.0,
     polarization=None,
     minor_axis=None,
     cell=None,
@@ -1311,13 +1385,10 @@ def create_pulse(
         N: Envelope power (static).
         t0: Pulse centre (a.u.).
         n_pol: Optional explicit number of polarization components (1, 2, or 3).
-            When ``None`` (default), the minimal active dimension is chosen
-            automatically from ``polarization`` and ``ellipticity`` (``[1, 0, 0]``
-            uses ``n_pol=1``, ``[0, 1, 0]`` / ``[1, 1, 0]`` or elliptical in the
-            ``xy`` plane uses ``n_pol=2``, and out-of-plane ``[u, v, w]`` uses
-            ``n_pol=3``).
-        ellipticity: Minor/major amplitude ratio.  ``0`` = linear, ``1`` =
-            circular.
+            When ``None`` (default), linear pulses automatically use ``1`` (scalar
+            kernel) along their direction vector, and elliptical pulses use ``2``.
+        ellipticity: Minor/major amplitude ratio.  ``0`` = linear, ``1`` = circular.
+        angle_deg: Optional in-plane rotation angle of the major axis in degrees.
         polarization: Crystallographic or Cartesian major-axis direction
             ``[u, v, w]`` (default ``[1, 0, 0]``).
         minor_axis: Optional second direction ``[u2, v2, w2]`` defining the
@@ -1330,12 +1401,14 @@ def create_pulse(
     Returns:
         A :class:`CosNPulse`.
     """
-    e_major, e_minor = resolve_polarization(
+    e_major, e_minor, basis = resolve_polarization(
         polarization,
         ellipticity=ellipticity,
+        angle_deg=angle_deg,
         minor_axis=minor_axis,
         cell=cell,
         n_pol=n_pol,
+        return_basis=True,
     )
 
     w0 = AtomicUnits.wavelength_nm_to_omega_au(wavelength_nm)
@@ -1346,7 +1419,7 @@ def create_pulse(
     A0 = a0 * e_major
     B0 = (a0 * ellipticity) * e_minor
 
-    return CosNPulse(A0=A0, B0=B0, w0=w0, tau=tau, cep=cep, t0=t0, N=N)
+    return CosNPulse(A0=A0, B0=B0, w0=w0, tau=tau, cep=cep, t0=t0, N=N, basis=basis)
 
 
 def create_flattop_pulse(
@@ -1359,17 +1432,20 @@ def create_flattop_pulse(
     n_pol: int | None = None,
     ellipticity=0.0,
     *,
+    angle_deg: float = 0.0,
     polarization=None,
     minor_axis=None,
     cell=None,
 ) -> FlatTopPulse:
     """Build a :class:`FlatTopPulse` from experimental quantities in optical cycles."""
-    e_major, e_minor = resolve_polarization(
+    e_major, e_minor, basis = resolve_polarization(
         polarization,
         ellipticity=ellipticity,
+        angle_deg=angle_deg,
         minor_axis=minor_axis,
         cell=cell,
         n_pol=n_pol,
+        return_basis=True,
     )
 
     w0 = AtomicUnits.wavelength_nm_to_omega_au(wavelength_nm)
@@ -1388,6 +1464,99 @@ def create_flattop_pulse(
         flat_time=flat_au,
         cep=cep,
         t0=t0,
+        basis=basis,
+    )
+
+
+def create_elliptical_pulse(
+    wavelength_nm: float,
+    intensity_Wcm2: float,
+    cep: float = 0.0,
+    fwhm_cycles: float = 2.0,
+    ellipticity: float = 0.0,
+    *,
+    angle_deg: float = 0.0,
+    polarization=None,
+    minor_axis=None,
+    cell=None,
+    t0: float = 0.0,
+    N: int = 8,
+) -> CosNPulse:
+    """Build an elliptical (or circular) pulse with cos^N envelope.
+
+    Args:
+        wavelength_nm: Central wavelength (nm).
+        intensity_Wcm2: Peak intensity (W/cm^2) along the major axis.
+        cep: Carrier-envelope phase (rad).
+        fwhm_cycles: Intensity FWHM in optical cycles.
+        ellipticity: Ratio of minor to major field amplitude (0 = linear, 1 = circular).
+        angle_deg: Rotation angle of the ellipse major axis in degrees (default 0.0).
+        polarization: Crystallographic or Cartesian major-axis direction ``[u, v, w]``.
+        minor_axis: Crystallographic or Cartesian minor-axis direction ``[u2, v2, w2]``.
+        cell: Optional crystal Cell or medium name for crystallographic axes.
+        t0: Pulse centre (a.u.).
+        N: Envelope power (static).
+
+    Returns:
+        A 2-D :class:`CosNPulse` (or 1-D if ``ellipticity == 0.0``).
+    """
+    return create_pulse(
+        wavelength_nm=wavelength_nm,
+        intensity_Wcm2=intensity_Wcm2,
+        cep=cep,
+        fwhm_cycles=fwhm_cycles,
+        N=N,
+        t0=t0,
+        ellipticity=ellipticity,
+        angle_deg=angle_deg,
+        polarization=polarization,
+        minor_axis=minor_axis,
+        cell=cell,
+    )
+
+
+def create_circular_pulse(
+    wavelength_nm: float,
+    intensity_Wcm2: float,
+    cep: float = 0.0,
+    fwhm_cycles: float = 2.0,
+    *,
+    handedness: str = "right",
+    polarization=None,
+    minor_axis=None,
+    cell=None,
+    t0: float = 0.0,
+    N: int = 8,
+) -> CosNPulse:
+    """Build a circularly polarized pulse with cos^N envelope.
+
+    Args:
+        wavelength_nm: Central wavelength (nm).
+        intensity_Wcm2: Peak intensity (W/cm^2).
+        cep: Carrier-envelope phase (rad).
+        fwhm_cycles: Intensity FWHM in optical cycles.
+        handedness: ``"right"`` (default, ellipticity = +1.0) or ``"left"`` (ellipticity = -1.0).
+        polarization: Optional major axis direction ``[u, v, w]`` (default ``[1, 0, 0]``).
+        minor_axis: Optional minor axis direction ``[u2, v2, w2]`` (default ``[0, 1, 0]``).
+        cell: Optional crystal Cell or medium name.
+        t0: Pulse centre (a.u.).
+        N: Envelope power (static).
+
+    Returns:
+        A 2-D :class:`CosNPulse` with circular polarization.
+    """
+    sign = -1.0 if str(handedness).lower() in ("left", "l", "lh", "lcp") else 1.0
+    return create_pulse(
+        wavelength_nm=wavelength_nm,
+        intensity_Wcm2=intensity_Wcm2,
+        cep=cep,
+        fwhm_cycles=fwhm_cycles,
+        N=N,
+        t0=t0,
+        ellipticity=sign,
+        polarization=polarization,
+        minor_axis=minor_axis,
+        cell=cell,
     )
 
 

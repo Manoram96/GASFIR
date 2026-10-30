@@ -93,12 +93,12 @@ def test_sum_of_pulses_validation():
     with pytest.raises(ValueError, match="at least one pulse"):
         SumOfPulses([])
 
-    # Combining a [1, 0, 0] pulse (n_pol=1) and a [0, 1, 0] pulse (n_pol=2)
-    # automatically promotes to n_pol=2 (not 3)
+    # Combining two 1D linear pulses along orthogonal axes [1, 0, 0] and [0, 1, 0]
+    # automatically promotes to n_pol=2 in the xy plane
     p1 = create_pulse(800.0, 1e14, 0.0, 2.0, polarization=[1, 0, 0])
     p2 = create_pulse(800.0, 1e14, 0.0, 2.0, polarization=[0, 1, 0])
     assert p1.n_pol == 1
-    assert p2.n_pol == 2
+    assert p2.n_pol == 1
     summed = SumOfPulses([p1, p2])
     assert summed.n_pol == 2
     v = np.asarray(summed.vector_potential(jnp.asarray(5.0)))
@@ -107,7 +107,7 @@ def test_sum_of_pulses_validation():
         float(p1.vector_potential(jnp.asarray(5.0))[0]), rel=1e-12
     )
     assert v[1] == pytest.approx(
-        float(p2.vector_potential(jnp.asarray(5.0))[1]), rel=1e-12
+        float(p2.vector_potential(jnp.asarray(5.0))[0]), rel=1e-12
     )
 
 
@@ -299,7 +299,8 @@ def test_arbitrary_pulse_batch_rates_and_probabilities():
 def test_crystallographic_polarization_and_minimal_n_pol():
     from gasfir import Cell, ionization_probability, prepare
 
-    # 1. Minimal dimension rules: [1, 0, 0] -> 1D, [1, 1, 0] -> 2D, [1, 1, 1] -> 3D
+    # 1. Minimal dimension rules: linear along any direction is 1D (scalar kernel),
+    # elliptical/circular is 2D.
     p_100 = create_pulse(800.0, 1e14, 0.0, 1.5, polarization=[1, 0, 0])
     p_110 = create_pulse(800.0, 1e14, 0.0, 1.5, polarization=[1, 1, 0])
     p_111 = create_pulse(800.0, 1e14, 0.0, 1.5, polarization=[1, 1, 1])
@@ -308,25 +309,23 @@ def test_crystallographic_polarization_and_minimal_n_pol():
     )
 
     assert p_100.n_pol == 1
-    assert p_110.n_pol == 2
-    assert p_111.n_pol == 3
+    assert p_110.n_pol == 1
+    assert p_111.n_pol == 1
     assert p_circ.n_pol == 2
 
     # In an isotropic medium, linear polarization along [1, 0, 0], [1, 1, 0], and [1, 1, 1]
-    # must give the exact same ionization probability
+    # all run as 1D scalar kernel and give the exact same ionization probability
     lo, hi = p_100.time_interval()
     g1 = Grid(t_min=lo, t_max=hi, dt=4.0, dT=0.5, n_pol=1, exact_window=True)
-    g2 = Grid(t_min=lo, t_max=hi, dt=4.0, dT=0.5, n_pol=2, exact_window=True)
-    g3 = Grid(t_min=lo, t_max=hi, dt=4.0, dT=0.5, n_pol=3, exact_window=True)
 
     prob_100 = float(
         ionization_probability(prepare(p_100, g1, refine=1), g1, "H_diabatic")
     )
     prob_110 = float(
-        ionization_probability(prepare(p_110, g2, refine=1), g2, "H_diabatic")
+        ionization_probability(prepare(p_110, g1, refine=1), g1, "H_diabatic")
     )
     prob_111 = float(
-        ionization_probability(prepare(p_111, g3, refine=1), g3, "H_diabatic")
+        ionization_probability(prepare(p_111, g1, refine=1), g1, "H_diabatic")
     )
     assert prob_110 == pytest.approx(prob_100, rel=1e-12)
     assert prob_111 == pytest.approx(prob_100, rel=1e-12)
@@ -335,10 +334,10 @@ def test_crystallographic_polarization_and_minimal_n_pol():
     p_sio2_110 = create_pulse(
         800.0, 1e14, 0.0, 1.5, polarization=[1, 1, 0], cell="SiO2_TBmBJ"
     )
-    assert p_sio2_110.n_pol == 2
+    assert p_sio2_110.n_pol == 1
     sio2_cell = get_parameters("SiO2_TBmBJ").cell
     a, b, _ = sio2_cell.lattice_constants_au
-    ratio = float(p_sio2_110.A0[1] / p_sio2_110.A0[0])
+    ratio = float(p_sio2_110.basis[1, 0] / p_sio2_110.basis[0, 0])
     assert ratio == pytest.approx(b / a, rel=1e-12)
 
     # Hexagonal cell (gamma = 120 deg): [0, 1, 0] is (-1/2, sqrt(3)/2, 0) in crystal Cartesian frame
@@ -348,8 +347,76 @@ def test_crystallographic_polarization_and_minimal_n_pol():
     assert ey == pytest.approx(np.sqrt(3.0) / 2.0, abs=1e-12)
     assert ez == pytest.approx(0.0, abs=1e-12)
 
-    # 3. 3x3 anisotropic inverse-mass tensor automatically slices (:n_pol, :n_pol) for 1D/2D pulses
+    # 3. 3x3 anisotropic inverse-mass tensor projects into 1D scalar for linear pulses
     inv_mass_3x3 = np.diag([1.0 / 0.25, 1.0 / 0.50, 1.0 / 0.80])
     f_100_aniso = prepare(p_100, g1, inv_mass=inv_mass_3x3, refine=1)
     assert f_100_aniso.inv_mass.shape == (1, 1)
     assert float(f_100_aniso.inv_mass[0, 0]) == pytest.approx(4.0, rel=1e-12)
+
+    f_111_aniso = prepare(p_111, g1, inv_mass=inv_mass_3x3, refine=1)
+    assert f_111_aniso.inv_mass.shape == (1, 1)
+    expected_111_mass = (1.0 / 0.25 + 1.0 / 0.50 + 1.0 / 0.80) / 3.0
+    assert float(f_111_aniso.inv_mass[0, 0]) == pytest.approx(
+        expected_111_mass, rel=1e-12
+    )
+
+
+def test_create_elliptical_and_circular_pulse_helpers():
+    from gasfir import create_circular_pulse, create_elliptical_pulse
+
+    # Elliptical pulse
+    p_ellip = create_elliptical_pulse(
+        800.0, 1e14, 0.0, 2.0, ellipticity=0.3, angle_deg=30.0
+    )
+    assert p_ellip.n_pol == 2
+    assert p_ellip.basis.shape == (3, 2)
+    # Check that major axis is rotated by 30 deg
+    th = np.deg2rad(30.0)
+    assert p_ellip.basis[0, 0] == pytest.approx(np.cos(th), rel=1e-6)
+    assert p_ellip.basis[1, 0] == pytest.approx(np.sin(th), rel=1e-6)
+
+    # Circular pulse: right-handed (ellipticity = +1)
+    p_circ_r = create_circular_pulse(800.0, 1e14, 0.0, 2.0, handedness="right")
+    assert p_circ_r.n_pol == 2
+    # B0 amplitude should match A0 amplitude
+    assert float(p_circ_r.B0[1]) == pytest.approx(float(p_circ_r.A0[0]), rel=1e-12)
+
+    # Circular pulse: left-handed (ellipticity = -1)
+    p_circ_l = create_circular_pulse(800.0, 1e14, 0.0, 2.0, handedness="left")
+    assert p_circ_l.n_pol == 2
+    assert float(p_circ_l.B0[1]) == pytest.approx(-float(p_circ_l.A0[0]), rel=1e-12)
+
+
+def test_automatic_grid_and_prepare_without_n_pol():
+    from gasfir import Grid, create_circular_pulse, create_pulse, prepare
+
+    p_lin = create_pulse(800.0, 1.2e14, 0.0, 1.5, polarization=[1, 1, 1])
+    p_circ = create_circular_pulse(800.0, 1.2e14, 0.0, 1.5)
+
+    # Grid.from_pulse
+    g_lin = Grid.from_pulse(p_lin, dt=2.0, dT=0.25)
+    assert g_lin.n_pol == 1
+    g_circ = Grid.from_pulse(p_circ, dt=2.0, dT=0.25)
+    assert g_circ.n_pol == 2
+
+    # prepare() without grid argument
+    f_lin = prepare(p_lin, dt=2.0, dT=0.25, refine=1)
+    assert f_lin.A.shape[-1] == 1
+
+    f_circ = prepare(p_circ, dt=2.0, dT=0.25, refine=1)
+    assert f_circ.A.shape[-1] == 2
+
+    # pulse.prepare() convenience method
+    f_lin_method = p_lin.prepare(dt=2.0, dT=0.25, refine=1)
+    assert f_lin_method.A.shape[-1] == 1
+
+    # End-to-end probability and rate without manual grid or n_pol configuration
+    prob_lin = float(p_lin.ionization_probability("H_diabatic", dt=4.0, dT=0.5))
+    prob_circ = float(p_circ.ionization_probability("H_diabatic", dt=4.0, dT=0.5))
+    assert prob_lin > 0.0
+    assert prob_circ > 0.0
+    assert prob_lin != prob_circ
+
+    t, rate = p_lin.ionization_rate("H_diabatic", dt=4.0, dT=0.5, return_time=True)
+    assert len(t) == len(rate)
+    assert np.max(rate) > 1e-4

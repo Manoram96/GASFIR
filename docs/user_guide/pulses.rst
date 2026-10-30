@@ -67,47 +67,70 @@ quadrature so the vector potential vanishes at both ends of the window:
 Polarization
 ------------
 
-Polarization directions are given as crystallographic directions ``[u, v, w]``.
-For atoms and cubic crystals these are simply the Cartesian axes; for non-cubic
+Polarization directions are specified as crystallographic directions ``[u, v, w]``.
+For atoms and cubic crystals these coincide with Cartesian axes; for non-cubic
 crystals, pass ``cell=`` (a :class:`~gasfir.Cell`, a
 :class:`~gasfir.ParameterSet`, or a medium name such as ``"SiO2_TBmBJ"``) and
 ``[u, v, w]`` is mapped through the cell's lattice vectors into the orthonormal
 crystal Cartesian frame -- the same frame in which effective-mass and
 polarizability tensors are defined.
 
-``n_pol`` is *static* and is chosen as the **smallest** dimension the field
-actually occupies, so the scalar 1-D kernel is used whenever possible:
+Automatic dimension reduction
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-===================================================  ============
-field                                                ``n_pol``
-===================================================  ============
-linear along ``[1, 0, 0]``                           1
-linear along ``[0, 1, 0]`` or ``[1, 1, 0]``          2
-elliptical / circular in the ``(001)`` plane         2
-any direction with a ``[0, 0, 1]`` component         3
-===================================================  ============
+In strong-field ionization, any field whose electric vector stays on a single
+line in space is physically a **one-dimensional scalar problem**.  GASFIR
+automatically represents every linear pulse as a 1-D scalar field along its unit
+direction vector :math:`\hat{\mathbf{e}}`, compiling to the fastest scalar
+kernel.
+
+When contracting against a :math:`3 \times 3` crystal inverse-mass tensor
+:math:`\mathbf{M}^{-1}` or polarizability tensor :math:`\boldsymbol{\alpha}`,
+the tensor is projected onto the field direction:
+
+.. math::
+
+   m_{\mathrm{eff}}^{-1} = \hat{\mathbf{e}}^T \mathbf{M}^{-1} \hat{\mathbf{e}},
+   \qquad
+   \alpha_{\mathrm{pol}} = \hat{\mathbf{e}}^T \boldsymbol{\alpha} \hat{\mathbf{e}}.
+
+Both projections evaluate to pure scalars.  The electron's acceleration along
+the laser field is :math:`a_{\parallel} = -e E(t) \, m_{\mathrm{eff}}^{-1}`,
+meaning the scalar 1-D kernel remains exact for any crystal direction.
+
+Higher dimensions are activated only when the electric field vector sweeps out
+multiple spatial dimensions over time:
+
+===================================================  ============  ============================================
+field type                                           ``n_pol``     computational path
+===================================================  ============  ============================================
+linear along any ``[u, v, w]``                       1             fastest 1-D scalar kernel
+elliptical / circular in any 2-D plane               2             2-D tensor kernel in polarization plane
+non-coplanar pulse combinations                      3             full 3-D tensor kernel
+===================================================  ============  ============================================
 
 .. code-block:: python
 
-   from gasfir import create_pulse
+   from gasfir import create_circular_pulse, create_elliptical_pulse, create_pulse
 
-   lin_100  = create_pulse(800.0, 1e14, 0.0, 2.0, polarization=[1, 0, 0])   # n_pol = 1
-   lin_110  = create_pulse(800.0, 1e14, 0.0, 2.0, polarization=[1, 1, 0])   # n_pol = 2
-   lin_111  = create_pulse(800.0, 1e14, 0.0, 2.0, polarization=[1, 1, 1])   # n_pol = 3
-   circular = create_pulse(800.0, 1e14, 0.0, 2.0, ellipticity=1.0)          # n_pol = 2
+   # Linear pulses along any direction execute as 1-D scalar kernels (n_pol = 1):
+   lin_100 = create_pulse(800.0, 1e14, 0.0, 2.0, polarization=[1, 0, 0])
+   lin_110 = create_pulse(800.0, 1e14, 0.0, 2.0, polarization=[1, 1, 0])
+   lin_111 = create_pulse(800.0, 1e14, 0.0, 2.0, polarization=[1, 1, 1])
 
    # Non-cubic crystal: [1, 1, 0] follows the alpha-quartz lattice vectors
    sio2_110 = create_pulse(800.0, 1e14, 0.0, 2.0, polarization=[1, 1, 0], cell="SiO2_TBmBJ")
 
-Elliptical and circular pulses are a convenience on top of this: ``polarization``
-sets the major axis, ``minor_axis`` (default ``[0, 1, 0]``, orthogonalised
-against the major axis) sets the plane, and ``ellipticity`` the amplitude ratio.
+   # Elliptical and circular pulses automatically execute as 2-D tensor kernels (n_pol = 2):
+   ellip = create_elliptical_pulse(
+       800.0, 1e14, 0.0, 2.0, ellipticity=0.3, angle_deg=30.0
+   )
+   circ = create_circular_pulse(800.0, 1e14, 0.0, 2.0, handedness="right")
 
-:class:`~gasfir.SumOfPulses` promotes its constituents to the smallest common
-dimension: summing a ``[1, 0, 0]`` pulse (``n_pol=1``) and a ``[0, 1, 0]`` pulse
-(``n_pol=2``) yields an ``n_pol=2`` field, not a 3-D one.  A full ``(3, 3)``
-inverse-mass or polarizability tensor passed to :func:`~gasfir.prepare` is
-sliced to the active ``(n_pol, n_pol)`` block automatically.
+:class:`~gasfir.SumOfPulses` computes the minimal joint subspace of its constituents:
+summing two collinear pulses (e.g. collinear pump and probe) remains 1-D, while
+cross-polarized pulses (e.g. pump along :math:`x` and probe along :math:`y`)
+automatically promote to 2-D.
 
 In GASFIR v1.x, linear and circular polarization lived in two separate source files
 that had drifted apart on off-diagonal ``a5``/``a6`` weights and on the Stark
