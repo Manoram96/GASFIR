@@ -760,7 +760,16 @@ class PolarizedPulse(_PulseDiagnosticsMixin):
         return self.pulse.time_interval()
 
 
-def _combine_pulse_bases(pulses) -> tuple[np.ndarray, tuple[jnp.ndarray, ...]]:
+def _freeze_matrix(m) -> tuple[tuple[float, ...], ...]:
+    arr = np.asarray(m, dtype=np.float64)
+    if arr.ndim == 1:
+        arr = arr[:, None]
+    return tuple(tuple(float(x) for x in row) for row in arr)
+
+
+def _combine_pulse_bases(
+    pulses,
+) -> tuple[np.ndarray, tuple[tuple[tuple[float, ...], ...], ...]]:
     """Compute the joint orthonormal basis for a sequence of pulses."""
     bases = [pulse_basis(p) for p in pulses]
     if all(
@@ -768,8 +777,8 @@ def _combine_pulse_bases(pulses) -> tuple[np.ndarray, tuple[jnp.ndarray, ...]]:
         for b in bases[1:]
     ):
         n = bases[0].shape[1]
-        eye = jnp.eye(n, dtype=jnp.float64)
-        return bases[0], tuple(eye for _ in bases)
+        eye = np.eye(n, dtype=np.float64)
+        return bases[0], tuple(_freeze_matrix(eye) for _ in bases)
 
     stacked = np.column_stack(bases)
     u, s, _ = np.linalg.svd(stacked, full_matrices=False)
@@ -779,7 +788,7 @@ def _combine_pulse_bases(pulses) -> tuple[np.ndarray, tuple[jnp.ndarray, ...]]:
         rank = 1
     else:
         comb = u[:, :rank]
-    proj_matrices = tuple(jnp.asarray(comb.T @ b, dtype=jnp.float64) for b in bases)
+    proj_matrices = tuple(_freeze_matrix(comb.T @ b) for b in bases)
     return comb, proj_matrices
 
 
@@ -849,12 +858,23 @@ class SumOfPulses(_PulseDiagnosticsMixin):
         return min(p.get_w0() for p in self.pulses)
 
     def vector_potential(self, t, cep_shift=0.0):
-        out = self._proj_matrices[0] @ self.pulses[0].vector_potential(
-            t - self.delays[0], cep_shift=self.cep_shifts[0] + cep_shift
+        def eval_p(p, proj_frozen, delay, shift):
+            proj = jnp.asarray(proj_frozen, dtype=jnp.float64)
+            v = p.vector_potential(t - delay, cep_shift=shift + cep_shift)
+            return proj @ v
+
+        out = eval_p(
+            self.pulses[0],
+            self._proj_matrices[0],
+            self.delays[0],
+            self.cep_shifts[0],
         )
         for idx, p in enumerate(self.pulses[1:], start=1):
-            out = out + self._proj_matrices[idx] @ p.vector_potential(
-                t - self.delays[idx], cep_shift=self.cep_shifts[idx] + cep_shift
+            out = out + eval_p(
+                p,
+                self._proj_matrices[idx],
+                self.delays[idx],
+                self.cep_shifts[idx],
             )
         return out
 
@@ -1180,33 +1200,40 @@ class ContractedFields:
         return int(self.A.shape[-1])
 
 
-def contract_medium(fields: PulseFields, inv_mass, alpha) -> ContractedFields:
+def contract_medium(fields: PulseFields, inv_mass, alpha=None) -> ContractedFields:
     """Fold the effective-mass and polarisability tensors into the dense arrays.
 
     If ``inv_mass`` or ``alpha`` is supplied as a full ``(3, 3)`` crystal tensor
     while ``fields.n_pol`` is ``1`` (e.g. ``[1, 0, 0]``) or ``2`` (e.g. in the
     ``(001)`` plane), the active ``(:n_pol, :n_pol)`` block is sliced automatically.
+    Supports both single fields and batched fields with a leading batch dimension.
 
     Args:
-        fields: Output of :func:`precompute_fields`.
+        fields: Output of :func:`precompute_fields` or :func:`prepare_batch`.
         inv_mass: Inverse effective-mass tensor ``(n_pol, n_pol)`` (or ``(3, 3)``).
             For an isotropic medium this is ``I / m_eff``.
         alpha: Stark polarisability tensor ``(n_pol, n_pol)`` (or ``(3, 3)``),
             already divided by ``m_eff`` to match the legacy
-            ``alphaPol * E2diff / 2 / m_eff``.
+            ``alphaPol * E2diff / 2 / m_eff``. Defaults to zero tensor if ``None``.
 
     Returns:
         :class:`ContractedFields`, ready for the kernel.
     """
     n = fields.n_pol
     inv_mass_n = jnp.asarray(inv_mass, dtype=jnp.float64)
-    alpha_n = jnp.asarray(alpha, dtype=jnp.float64)
+    if alpha is None:
+        alpha_n = jnp.zeros_like(inv_mass_n)
+    else:
+        alpha_n = jnp.asarray(alpha, dtype=jnp.float64)
     if inv_mass_n.shape == (3, 3) and n != 3:
         inv_mass_n = inv_mass_n[:n, :n]
     if alpha_n.shape == (3, 3) and n != 3:
         alpha_n = alpha_n[:n, :n]
-    intA2_eff = jnp.einsum("ij,kij->k", inv_mass_n, fields.intAA)
-    intE2_eff = jnp.einsum("ij,kij->k", alpha_n, fields.intEE)
+    intA2_eff = jnp.einsum("ij,...kij->...k", inv_mass_n, fields.intAA)
+    intE2_eff = jnp.einsum("ij,...kij->...k", alpha_n, fields.intEE)
+    batch_dims = fields.intAA.shape[:-3]
+    if batch_dims:
+        inv_mass_n = jnp.broadcast_to(inv_mass_n, batch_dims + (n, n))
     return ContractedFields(
         A=fields.A,
         E=fields.E,

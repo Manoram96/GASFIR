@@ -20,6 +20,7 @@ import functools
 
 import jax
 import jax.numpy as jnp
+import numpy as np
 
 from .grids import Grid, grid_for_pulses
 from .kernel import KernelParams, kernel_matrices
@@ -373,6 +374,10 @@ class _PaddedPulse:
 
     def time_interval(self):
         return self.pulse.time_interval()
+
+    @property
+    def basis(self):
+        return np.eye(3, dtype=np.float64)[:, : self.n_pol]
 
 
 def prepare_batch(
