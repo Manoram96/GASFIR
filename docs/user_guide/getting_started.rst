@@ -27,6 +27,22 @@ equivalently :func:`~gasfir.ionization_rate` and
    pulse  = create_pulse(800.0, 1e14, 0.0, 2.0)   # nm, W/cm^2, CEP (rad), FWHM (cycles)
    params = get_parameters("H_diabatic")
 
+:func:`~gasfir.get_parameters` returns the published, fitted medium -- printing
+it shows exactly what you are about to use, and
+:meth:`~gasfir.parameter_sets.ParameterSet.to_kernel_params` is the explicit
+conversion to the kernel's parameter pytree (done for you when you pass the
+set, or just its name, to any rate function):
+
+.. code-block:: pycon
+
+   >>> get_parameters("H_diabatic")
+   ParameterSet(values={'E_g': 0.5, 'a0': 6.5146, 'a1': 3.5, 'a2': 3.413,
+                        'a3': 3.1902, 'a4': -0.5},
+                cell=None, note='hydrogen, diabatic TDSE', verified=True)
+   >>> get_parameters("H_diabatic").to_kernel_params()
+   KernelParams(a0=6.5146, a1=3.5, a2=3.413, E_g=0.5, a3=3.1902, a4=-0.5,
+                a5=1.0, a6=1.0, m_eff=1.0, alpha_pol=0.0)
+
    # 1. Sub-cycle ionization rate Gamma(t) along the pulse (1-D arrays in a.u.):
    t, rate = rate_from_pulse(pulse, params, return_time=True)
    # t.shape == (593,), spanning [-592.0, 592.0] a.u. ([-14.32, 14.32] fs)
@@ -42,12 +58,32 @@ equivalently :func:`~gasfir.ionization_rate` and
 You can also pass the medium name directly as a string
 (``rate_from_pulse(pulse, "H_diabatic", return_time=True)`` and
 ``probability_from_pulse(pulse, "H_diabatic")``) or call the methods directly on
-the pulse object:
+the pulse object -- and overlay the rate on the driving field:
 
 .. code-block:: python
 
+   import matplotlib.pyplot as plt
+   import numpy as np
+
    t, rate = pulse.ionization_rate("H_diabatic", return_time=True)
-   P       = pulse.ionization_probability("H_diabatic")
+   P       = pulse.ionization_probability("H_diabatic")      # 1.064600e-02
+
+   t_fs = AtomicUnits.au_to_fs(t)
+   fig, ax_e = plt.subplots(figsize=(7.5, 3.4))
+   ax_e.plot(t_fs, np.squeeze(pulse.electric_field(t)), color="#64748b")
+   ax_e.set_xlabel("Time $t$ (fs)"); ax_e.set_ylabel(r"$E(t)$ (a.u.)")
+
+   ax_r = ax_e.twinx()
+   ax_r.plot(t_fs, np.asarray(rate) * 1e3, color="#2563eb")
+   ax_r.set_ylabel(r"$\Gamma(t)$ ($10^{-3}$ a.u.)")
+   ax_e.set_title(f"P = {float(P):.3e}")
+
+.. image:: ../_static/gs_rate_vs_field.png
+   :alt: Electric field and sub-cycle ionization rate of a 2-cycle 800 nm pulse in hydrogen, with the total ionization probability printed
+   :align: center
+
+The ionization bursts sit at the field crests and narrow as the instantaneous
+field weakens -- the sub-cycle structure that a cycle-averaged rate throws away.
 
 Because the entire calculation runs inside JAX, both the sub-cycle rate and the
 total probability are differentiable with respect to any pulse or medium
@@ -60,6 +96,47 @@ parameter (intensity, CEP, FWHM, delay, or :math:`a_0 \ldots a_6`):
    dP_dI = jax.grad(
        lambda I: probability_from_pulse(create_pulse(800.0, I, 0.0, 2.0), params)
    )(1e14)   # 5.168876e-16 per W/cm^2
+
+Differentiation does not stop at named parameters: the **sampled waveform
+itself** is a differentiable input.  Hand the field samples to
+:class:`~gasfir.DataPulse` inside the differentiated function and ``jax.grad``
+returns the sensitivity of any output -- the total probability, or the rate at
+one ionization moment -- to the field at every sample time, finite everywhere
+(no NaNs to mask):
+
+.. code-block:: python
+
+   import jax.numpy as jnp
+   from gasfir import DataPulse, Grid, ionization_probability, ionization_rate, prepare
+
+   base   = create_pulse(800.0, 1e14, 0.0, 2.0)
+   t0, t1 = base.time_interval()
+   t_s    = jnp.linspace(t0, t1, 1185)            # sample times (static)
+   E_s    = base.electric_field(t_s)              # field samples (differentiable)
+   grid   = Grid(t_min=float(t0), t_max=float(t1), dt=2.0, dT=0.25)
+
+   def probability_of(E_samples):
+       fields = prepare(DataPulse(t_s, E=E_samples), grid)
+       return ionization_probability(fields, grid, params)
+
+   def rate_at_crest(E_samples):
+       fields = prepare(DataPulse(t_s, E=E_samples), grid)
+       return ionization_rate(fields, grid, params)[len(grid.t_grid) // 2]
+
+   dP_dE = jax.grad(probability_of)(E_s)          # one reverse pass each,
+   dG_dE = jax.grad(rate_at_crest)(E_s)           # ~2 s on a laptop CPU
+
+.. image:: ../_static/gs_drate_dfield.png
+   :alt: Sensitivity of the total ionization probability and of the crest rate to the electric field at every sample time
+   :align: center
+
+The probability is sensitive to the field around the crests, with
+sign-alternating lobes on the neighbouring half-cycles; the *crest rate* only
+responds to the field within the short tunnelling window around its own
+ionization moment.  (The raw per-sample gradient carries a sample-scale comb
+from the quadrature and interpolation stencils; the figure shows the physical,
+smooth part -- the response to a narrow Gaussian field perturbation,
+:math:`\sigma = 5` a.u. -- which is one ``np.convolve`` away.)
 
 Pulse options at a glance
 -------------------------
@@ -117,6 +194,31 @@ delay-dependent differential ionization yield in one vectorised call:
   (Calling ``tiptoe.probabilities("H_diabatic", delays)`` returns the total
   probability :math:`P(\tau)` instead, and :class:`~gasfir.NPS` analogously outputs
   the orthogonal residual drift current :math:`J_{\mathrm{probe}}(\tau)`.)
+
+That tracking is the whole point of TIPTOE -- plotted against the probe field
+at the pump crest, :math:`E_{\mathrm{probe}}(-\tau)`, the two curves lie on top
+of each other:
+
+.. code-block:: python
+
+   import numpy as np
+
+   sel     = delays[np.abs(delays) <= 400.0][::4]   # central probe oscillations
+   signal  = tiptoe.signal("H_diabatic", sel)
+   E_probe = probe.electric_field(-sel)
+
+.. image:: ../_static/gs_tiptoe.png
+   :alt: TIPTOE differential ionization yield as a function of pump-probe delay, overlaid with the probe electric field it tracks
+   :align: center
+
+.. note::
+
+   The full Nyquist delay array samples against :math:`E_g` and spans the whole
+   overlap window -- 3399 delays here.  Each delay carries a full field
+   precompute, so the scan is **chunked against the machine's memory budget**
+   automatically (``GASFIR_MEM_BUDGET`` overrides the detected budget,
+   ``GASFIR_DELAY_CHUNK`` forces the chunk).  Restricting and striding the
+   delay window, as above, is still the cheapest way to a quick look.
 
 Comparing materials & computational efficiency: ``prepare``, ``ionization_rate``, and ``ionization_probability``
 ----------------------------------------------------------------------------------------------------------------
@@ -297,6 +399,15 @@ You **never** need to configure or pass internal dimension arguments (like ``n_p
    P_lin   = p_111.ionization_probability("Si_TBmBJ")
    P_circ  = p_circ.ionization_probability("H_diabatic")
    t, rate = p_ellip.ionization_rate("H_diabatic", return_time=True)
+
+At equal peak *intensity*, the three polarization states drive very different
+sub-cycle dynamics -- the linear pulse ionizes in sharp bursts at the crests,
+the circular pulse at a steady envelope-following rate (and, carrying the same
+intensity in two components, a larger total probability):
+
+.. image:: ../_static/gs_polarization.png
+   :alt: Field traces of linear, elliptical and circular 800 nm pulses, and the sub-cycle ionization rates and total probabilities they produce in hydrogen
+   :align: center
 
 When combining multiple pulses with :class:`~gasfir.SumOfPulses`, collinear pulses
 remain 1-D, while cross-polarized pulses automatically promote to 2-D or 3-D.
