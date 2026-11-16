@@ -1,4 +1,4 @@
-"""GASFIR: Generalized Analytical Strong-Field Ionization Rates.
+"""GASFIR: General Approximator for Strong Field Ionization Rates.
 
 Implementation of the GASFIR model (Agarwal, Scrinzi & Yakovlev, PRA 113,
 L021101, 2026) built on JAX for exact forward-mode automatic differentiation,

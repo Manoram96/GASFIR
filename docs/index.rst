@@ -1,7 +1,7 @@
 GASFIR
 ======
 
-**Generalized Analytical Strong-Field Ionization Rate** (Agarwal, Scrinzi &
+**General Approximator for Strong Field Ionization Rates** (Agarwal, Scrinzi &
 Yakovlev, *Phys. Rev. A* **113**, L021101, 2026).
 
 GASFIR computes sub-cycle ionization rates and total ionization probabilities for a
@@ -60,6 +60,7 @@ numerical improvement over v1.x.
    :maxdepth: 2
    :caption: Theory
 
+   theory/model
    theory/keldysh
    theory/coulomb
 

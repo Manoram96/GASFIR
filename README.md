@@ -1,6 +1,6 @@
 # GASFIR (v2.0)
 
-**Generalized Analytical Strong-Field Ionization Rate** — JAX-native differentiable
+**General Approximator for Strong Field Ionization Rates** — JAX-native differentiable
 strong-field ionization rates in gases and solids (Agarwal, Scrinzi & Yakovlev,
 *Phys. Rev. A* **113**, L021101, 2026).
 
