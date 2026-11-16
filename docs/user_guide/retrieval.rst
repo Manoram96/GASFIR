@@ -87,6 +87,27 @@ scipy's ``sqrt(eps)`` measures **73x worse**, because the residual carries up to
 1.4e-6 relative error from fast-math rather than being accurate to machine
 epsilon.
 
+Bounds, and how strictly they hold
+----------------------------------
+
+A hard bound asserts a value is *impossible*, which is rarely what is meant.
+``Parameter.taper`` makes strictness a dial: ``0`` is a hard wall, a width ``w``
+makes going ``w`` past the edge cost 1 in :math:`\chi^2`, and ``inf`` ignores the
+bound entirely.
+
+.. code-block:: python
+
+   from gasfir.retrieval import apply_bound_taper
+
+   # 5% of each box width past the edge costs 1 in chi2 -- but keep the physical
+   # limits hard, whatever the rest does.
+   params = apply_bound_taper(params, 0.05, only=["log10_a0", "a2"])
+
+Keep hard: ``a1 > 0`` (a ``0/0``), ``a4 >= -1.5`` (the decay/growth boundary),
+and ``a3``'s floor (``exp()`` overflow).  Softening ``a3`` sent 56% of CMA-ES
+evaluations non-finite, because the search went straight to ``a3 ~ -8.7`` with
+``a1 ~ 50``.
+
 .. _calibration:
 
 Memory, and calibrating it

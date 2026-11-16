@@ -4,13 +4,27 @@ Parameters
 What each one does
 ------------------
 
-The kernel is
+The rate is the one-sided kernel integral
+:math:`\Gamma(t) = 2\operatorname{Re}\int_0^\infty f(t,T)\,e^{\phi(t,T)}\,\mathrm{d}T`
+with the pre-exponential and phase
 
 .. math::
 
-   f(t,T) = (i\pi)^{3/2}\, a_0\, \mathrm{term0}^{3/2+a_4}\,
-            \exp\!\big[\phi(t,T)\big],
-   \qquad \mathrm{term0} = \frac{i}{T + i a_1}
+   f(t,T) &= (i\pi)^{3/2}\, a_0\, \Theta^{3/2+a_4}
+             \sum_{jk} E_j(t{+}T)\, M_{jk}\, E_k(t{-}T),
+   \qquad \Theta = \frac{i}{T + i a_1},
+   \\[4pt]
+   \phi(t,T) &= i\,T\Big(2E_g + \overline{A^2} - \bar A^2\Big)
+       + \tfrac{i}{2}\,\alpha\,\Delta\!\!\int\!\! E^2
+       - a_1\Big(a_2\,\xi_1 + a_3\,\xi_2\,\frac{T}{T + i a_1}\Big)
+       - \tfrac{3i\pi}{4},
+
+where :math:`\xi_1 = |\mathbf{u}|^2/4` (drift of the freed electron across the
+excursion, :math:`\mathbf{u} = \mathbf{A}(t{+}T) - \mathbf{A}(t{-}T)`) and
+:math:`\xi_2 = |\mathbf{v}|^2/4` (non-adiabatic deviation of the boundary
+values from the window average).  The full statement of the model, including
+the polarization matrix :math:`M_{jk}` and the mass-weighted field moments, is
+in :doc:`../theory/model`.
 
 =========  ====================================================================
 ``E_g``    Ionization potential or bandgap, atomic units.  Typically fixed for
@@ -18,24 +32,26 @@ The kernel is
            for solids.
 ``a0``     Overall normalisation (stored **per atom** in
            :mod:`~gasfir.parameter_sets`).  A pure multiplicative amplitude.
-``a1``     Tunnelling-time constant.  Sets the width of the ``term0`` peak at
-           ``T = 0``, which is why it interacts with ``dT`` (see
+``a1``     Tunnelling-time constant.  Sets the width of the :math:`\Theta` peak
+           at ``T = 0``, which is why it interacts with ``dT`` (see
            :doc:`pulses`).  Must be strictly positive: ``a1 = 0`` makes
-           ``term0`` a ``0/0`` at ``T = 0``, which *is* on the grid.
-``a2``     Weight of the first real damping term.
-``a3``     Weight of the second.  Strongly negative values turn damping into
-           growth and overflow ``exp()``; the edge moves with ``a1``, because
-           what overflows is the ``a1 a3`` product.
-``a4``     An extra power of ``term0``, i.e. a Coulomb-like correction.  Below
-           ``a4 = -1.5`` the pre-exponential *grows* with ``T`` instead of
-           decaying, leaving only phase damping to hold the integral together.
-``a5``     Multiplier of the ``vv`` term in the numerator.  Almost always 1.
-``a6``     Multiplier of the ``uu`` term.  Almost always 1.
+           :math:`\Theta` a ``0/0`` at ``T = 0``, which *is* on the grid.
+``a2``     Weight of the drift damping :math:`\xi_1` in the phase.
+``a3``     Weight of the non-adiabatic damping :math:`\xi_2`, which vanishes at
+           the field crest and acts between crests.  Strongly negative values
+           turn damping into growth and overflow ``exp()``; the edge moves
+           with ``a1``, because what overflows is the ``a1 a3`` product.
+``a4``     An extra power of :math:`\Theta`, i.e. a Coulomb-like correction.
+           Below ``a4 = -1.5`` the pre-exponential *grows* with ``T`` instead
+           of decaying, leaving only phase damping to hold the integral
+           together.
 =========  ====================================================================
 
 ``m_eff`` (effective mass) and ``alpha_pol`` (static polarisability, driving the
 Stark shift) are also on :class:`~gasfir.KernelParams` rather than outside it,
-so that ``jax.grad`` can reach them.
+so that ``jax.grad`` can reach them.  The numerator weights ``a5`` and ``a6``
+(on the :math:`vv` and :math:`uu` terms of :math:`M_{jk}`) default to 1, are
+held there by every published set, and can simply be omitted.
 
 Published values and crystal normalization
 ------------------------------------------
@@ -86,68 +102,5 @@ first, then NIST symbols/names, then simulation dataset keys).
 .. important::
 
    ``H_TDSE``, ``H_TDSE_diabatic``, and ``H_diabatic`` resolve to the **same
-   medium**.  ``H_SFA`` was fitted to SFA data and gives 95% RMS error against
-   TDSE targets, so picking the wrong row does not merely degrade a fit -- it
-   invalidates the comparison.
-
-   Note also that ``a1`` is 3.5 in all three hydrogen rows and 4.4 for argon.
-   That is the signature of a *held constant*, not a fitted value: the published
-   atomic sets fit ``a0``, ``a2`` and ``a3`` with ``a1`` and ``a4`` fixed.
-
-Why fitting a1 and a4 changes everything
-----------------------------------------
-
-Freeing ``a1`` and ``a4`` gives a better fit -- 13.5% RMS against 21.1% with
-``a1, a4`` held fixed on the hydrogen TDSE set -- but the two extra directions are
-precisely the degenerate ones:
-
-=========================  ==============
-pair                       correlation
-=========================  ==============
-:math:`\log_{10}a_0`, a4    **+0.98**
-a1, a2                      **-0.97**
-:math:`\log_{10}a_0`, a1     +0.85
-=========================  ==============
-
-The first is structural: the prefactor is :math:`a_0\,\mathrm{term0}^{1.5+a_4}`,
-so :math:`\log a_0` and :math:`a_4` trade along a straight line.  With ``a4``
-free there is nothing to pin the amplitude, and a sampler run without an upper
-bound took ``a0`` to :math:`1.8\times10^4` -- five decades above the published
-6.5 -- at no cost in :math:`\chi^2`.
-
-What the data actually determines is the combination
-
-.. math::
-
-   0.483\,\log_{10} a_0 - 0.876\,a_4 = 0.802 \pm 0.048
-
-to 6%, and almost nothing about either alone.  A single number for ``a0`` is only
-meaningful with ``a4`` attached.
-
-.. tip::
-
-   Breaking that degeneracy needs data spanning a wider range of ``term0``
-   magnitude -- more than one intensity or duration.  Fitting a wavelength scan at
-   fixed intensity and fixed pulse length cannot separate them, however many
-   points it has.
-
-Bounds, and how strictly they hold
-----------------------------------
-
-A hard bound asserts a value is *impossible*, which is rarely what is meant.
-``Parameter.taper`` makes strictness a dial: ``0`` is a hard wall, a width ``w``
-makes going ``w`` past the edge cost 1 in :math:`\chi^2`, and ``inf`` ignores the
-bound entirely.
-
-.. code-block:: python
-
-   from gasfir.retrieval import apply_bound_taper
-
-   # 5% of each box width past the edge costs 1 in chi2 -- but keep the physical
-   # limits hard, whatever the rest does.
-   params = apply_bound_taper(params, 0.05, only=["log10_a0", "a2"])
-
-Keep hard: ``a1 > 0`` (a ``0/0``), ``a4 >= -1.5`` (the decay/growth boundary),
-and ``a3``'s floor (``exp()`` overflow).  Softening ``a3`` sent 56% of CMA-ES
-evaluations non-finite, because the search went straight to ``a3 ~ -8.7`` with
-``a1 ~ 50``.
+   medium**.  ``H_SFA`` represents the diabatic SFA model of hydrogen without
+   Coulomb corrections; it gives 95% RMS error against TDSE targets.

@@ -115,14 +115,17 @@ parameter        meaning
 ``a3``           Weight of the non-adiabatic damping :math:`\xi_2`; invisible
                  at the field crest, decisive between crests.
 ``a4``           Extra power of :math:`\Theta` (the Coulomb slot).
-``a5``, ``a6``   Weights of the :math:`vv` and :math:`uu` numerator terms.
 ``E_g``          Ionization potential / band gap (a.u.).
 ``m_eff``        Isotropic effective mass (or a full inverse-mass tensor).
 ``alpha_pol``    Stark polarisability (or a full tensor).
 ===============  ============================================================
 
-All ten live in :class:`~gasfir.kernel.KernelParams` and are differentiable;
-fitted values for gases and solids are in :mod:`gasfir.parameter_sets`.
+All of these live in :class:`~gasfir.kernel.KernelParams` and are
+differentiable; fitted values for gases and solids are in
+:mod:`gasfir.parameter_sets`.  The numerator weights ``a5`` and ``a6`` (on the
+:math:`vv` and :math:`uu` terms of :math:`M_{jk}`) also exist on
+:class:`~gasfir.kernel.KernelParams` but default to 1, are held there by every
+published set, and can simply be omitted.
 
 Limits and reductions
 ---------------------
