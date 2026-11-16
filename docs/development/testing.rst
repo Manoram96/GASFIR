@@ -42,7 +42,7 @@ module that actually changes.
 CI enforces a floor of 70 %, deliberately below the current figure: it is a
 ratchet against regression, not a target.
 
-For context, legacy's own suite is at 26%, with ``retrieval.py`` (847
+For context, v1's own suite is at 26%, with ``retrieval.py`` (847
 statements), ``kernels_circ.py`` and ``josn_handler.py`` entirely untested.  The
 gaps above are ours to justify, not a deficit against it.
 
@@ -86,8 +86,8 @@ Two things the suite deliberately does not do
 ---------------------------------------------
 
 **No golden reference data.**  It existed, did its job -- the port was verified
-against legacy across five pulse configurations and five parameter sets -- and was
-retired with its 229 MB.  It was reconfirmed independently afterwards: legacy's own
+against v1 across five pulse configurations and five parameter sets -- and was
+retired with its 229 MB.  It was reconfirmed independently afterwards: v1's own
 numba code on the hydrogen set agrees with this port to 3-4 significant figures in
 :math:`\chi^2` across a 4x grid-resolution difference.
 

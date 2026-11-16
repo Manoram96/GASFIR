@@ -1,6 +1,6 @@
 """Three-phase parameter retrieval, JAX-native.
 
-Mirrors the structure of legacy ``gasfir.retrieval`` -- global search, local
+Mirrors the structure of v1 ``gasfir.retrieval`` -- global search, local
 polish, uncertainty quantification -- with the same ``RetrievalConfig`` /
 ``RetrievalResult`` shape, but none of ``lmfit``, ``emcee``,
 ``scipy.optimize`` or ``cma``.
@@ -38,7 +38,7 @@ consequences shape this module:
 
 On penalties
 ------------
-Legacy wrapped the residual to replace NaN with a large finite value.  That is
+v1 wrapped the residual to replace NaN with a large finite value.  That is
 not reproduced.  The local solver stays inside the box by *projection*, not by
 penalty, so no discontinuity ever reaches a derivative; the sampler uses a hard
 ``-inf`` outside the box, which is correct for a Metropolis accept/reject step
@@ -74,7 +74,7 @@ from .normalization import (
 SOFT_BOUND_WIDTHS = 3.0
 
 #: Plateau rule: stop when the best chi2 improves by less than this fraction
-#: over :func:`default_plateau_window` generations.  Legacy (``retrieval.py:818-859``)
+#: over :func:`default_plateau_window` generations.  v1 (``retrieval.py:818-859``)
 #: used 0.5 % over ``max(20, budget // 100)``; that stopped a Si TBmBJ run at
 #: red-chi2 39 with 67 % of its budget unused, while it was still improving
 #: 1-2 % every few generations (0.41 % over the last 30).  Stricter on both
@@ -284,7 +284,7 @@ class RetrievalConfig:
     cma_maxfevals: int = 3000
     #: CMA-ES seed.  **Must be non-zero.**  ``cma`` documents "``None`` and ``0``
     #: equate to ``time``", so a seed of 0 silently makes the run irreproducible
-    #: -- the opposite of what setting a seed is for.  Legacy set no seed at all,
+    #: -- the opposite of what setting a seed is for.  v1 set no seed at all,
     #: which is why its runs cannot be reproduced and why the parity harness needs
     #: a ``pin_cma_seed`` shim.  Passing 0 here warns.
     cma_seed: int = 42
@@ -292,14 +292,14 @@ class RetrievalConfig:
     #: :attr:`cma_plateau_window` generations.  ``<= 0`` disables the rule and
     #: lets the search spend its whole budget.
     #:
-    #: Default 0.1 %, stricter than legacy's 0.5 % (see :data:`PLATEAU_THR`).
+    #: Default 0.1 %, stricter than v1's 0.5 % (see :data:`PLATEAU_THR`).
     #: A short window is the trap: progress is legitimately slow while the
     #: covariance is still learning the valley, and that is exactly the
     #: signature a loose rule reads as convergence.
     cma_plateau_thr: float = PLATEAU_THR
     #: Plateau window in generations.  ``None`` uses
     #: ``max(50, budget // 50)`` -- 60 for a 3000-evaluation budget, against
-    #: legacy's ``max(20, budget // 100)`` = 30.
+    #: v1's ``max(20, budget // 100)`` = 30.
     cma_plateau_window: Optional[int] = None
     #: Extra CMA-ES runs from fresh starting points, best kept.
     #:
@@ -387,7 +387,7 @@ class RetrievalConfig:
     cma_progress_every: Optional[int] = None
     #: Optional evosax strategy *class*.  When given, phase 1 uses it and
     #: evaluates the whole population under one ``vmap``.  Left ``None`` the
-    #: built-in driver runs, which is verified bit-identical to legacy CMA-ES
+    #: built-in driver runs, which is verified bit-identical to v1 CMA-ES
     #: (``benchmarks/check_cma_parity.py``).  Population vectorisation only
     #: pays on an accelerator; the pulse axis already saturates a CPU.
     evosax_strategy: Optional[object] = field(default=None, repr=False)
@@ -400,7 +400,7 @@ class RetrievalConfig:
     lm_max_iter: int = 120
     lm_lambda0: float = 1e-3
     #: Relative cost improvement below which the polish stops.  1e-8 matches
-    #: ``scipy.optimize.least_squares``'s ``ftol`` default, which is what legacy
+    #: ``scipy.optimize.least_squares``'s ``ftol`` default, which is what v1
     #: used.  It was 1e-10, and that is indefensible here: reduced chi2 is O(1e3)
     #: because model error dominates by three orders of magnitude, so relative
     #: improvements below 1e-8 are floating-point noise, not fit quality.  The
@@ -416,7 +416,7 @@ class RetrievalConfig:
     #:                     ``(1 + n_free)`` x the primal working set.
     #: ``"fd"``          -- 2-point finite differences: ``n_free`` plain
     #:                     residual evaluations, *no* tangents, so the pulse
-    #:                     chunk stays at full width.  What legacy used.
+    #:                     chunk stays at full width.  What v1 used.
     #: ``"columnwise"``  -- one ``jvp`` per parameter: identical FLOP count,
     #:                     peak ``2`` x the primal, ``n_free`` sequential passes.
     #: ``"auto"``        -- ask :func:`gasfir.resources.jacobian_mode`,
@@ -561,9 +561,9 @@ class RetrievalConfig:
     #: *conditional* uncertainty given those already rounded, re-fitting the
     #: rest after each so they follow the ridge -- see :func:`snap_jointly`.
     #: ``"independent"`` rounds each inside its own marginal 1-sigma interval,
-    #: which is what legacy did before 1.1.0 and what this package did before
+    #: which is what v1 did before 1.1.0 and what this package did before
     #: the dial existed.  On correlated parameters that walks off the joint
-    #: optimum: legacy measured chi2 12.2 -> 278 on SiO2_TBmBJ, and ``a0``/``a4``
+    #: optimum: v1 measured chi2 12.2 -> 278 on SiO2_TBmBJ, and ``a0``/``a4``
     #: here are correlated at 0.98, which is a sharper ridge than that.
     #: ``"none"`` reports the tidy values without ever substituting them.
     snap_mode: str = "joint"
@@ -574,7 +574,7 @@ class RetrievalConfig:
     #: ``k * sigma_conditional`` with ``k = sqrt(budget / n_free)``, so a
     #: smaller budget means a narrower interval and therefore more significant
     #: figures kept.  The default 0.25 spends at most half a sigma on tidiness;
-    #: legacy's equivalent default is 1.0, which permits rounding right up to
+    #: v1's equivalent default is 1.0, which permits rounding right up to
     #: the 1-sigma boundary and is more aggressive than is usually wanted.
     snap_dchi2_budget: float = 0.25
     #: The simulation cell of a solid's data, which ``Y`` was converted to per
@@ -593,7 +593,7 @@ class RetrievalConfig:
 
 @dataclass
 class RetrievalResult:
-    """Outcome of a retrieval run.  Same fields as legacy, minus lmfit."""
+    """Outcome of a retrieval run.  Same fields as v1, minus lmfit."""
 
     params: Parameters
     var_names: List[str]
@@ -691,7 +691,7 @@ def _normalise_maps(params: Parameters):
     """Physical <-> unit-box maps.
 
     CMA-ES starts isotropic, so bounds differing by orders of magnitude would
-    leave the wide directions unexplored.  Legacy normalises for the same
+    leave the wide directions unexplored.  v1 normalises for the same
     reason (``retrieval.py:725``).
     """
     lo, hi = params.search_bounds()
@@ -790,7 +790,7 @@ def _global_search_once(
     opts["verbose"] = -9
     opts["verb_log"] = 0
     opts["seed"] = config.cma_seed
-    # Legacy disables every early-stopping heuristic so the run reaches the
+    # v1 disables every early-stopping heuristic so the run reaches the
     # requested budget; convergence is judged from the trace instead.
     opts["popsize"] = max(
         4, int(round((4 + 3 * np.log(len(free))) * config.cma_popsize_factor))
@@ -810,12 +810,12 @@ def _global_search_once(
     es = cma.CMAEvolutionStrategy(
         to_u(params.to_vector()).tolist(), config.cma_sigma0, opts
     )
-    # Explicit ask/tell, matching legacy ``retrieval.py:877-880`` exactly.
+    # Explicit ask/tell, matching v1 ``retrieval.py:877-880`` exactly.
     # ``es.optimize()`` is NOT equivalent: it goes through ``ask_and_eval``,
     # which resamples infeasible or non-finite candidates, so the trajectory
-    # diverges from legacy's and the evaluation count stops matching what the
+    # diverges from v1's and the evaluation count stops matching what the
     # objective actually saw.  Measured: same seed and budget gave chi2 2.15e4
-    # here against legacy's 9.57e3 until this was made a plain loop.
+    # here against v1's 9.57e3 until this was made a plain loop.
     plateau_win = int(config.cma_plateau_window or default_plateau_window(budget))
     every = int(config.cma_progress_every or max(1, budget // 50))
     n_data = int(np.asarray(f(params.to_vector())).size)
@@ -1115,7 +1115,7 @@ def make_jacobian(residual_fn: Callable, params: Parameters, config: RetrievalCo
     f = _free_residual(residual_fn, params, penalise=True)
     res = jax.jit(f)
     if mode == "fd":
-        # n_free plain residual evaluations, which is what legacy did (lmfit ->
+        # n_free plain residual evaluations, which is what v1 did (lmfit ->
         # scipy least_squares with no `jac`, hence 2-point differences).  Costs
         # n_free units against columnwise forward mode's 2*n_free, and -- the
         # bigger effect -- needs no tangent memory, so nothing halves the pulse
@@ -1419,7 +1419,7 @@ def _stretch_step(log_prob_batch, x, lp, key, a, lo, hi):
         inside = jnp.all((y >= lo) & (y <= hi), axis=-1)
         # Out-of-box proposals are rejected outright.  That is a hard cut, but
         # it is a Metropolis accept/reject on a prior, never differentiated --
-        # unlike the legacy NaN penalty this replaces, which sat inside the
+        # unlike the v1 NaN penalty this replaces, which sat inside the
         # objective a derivative had to pass through.
         lp_y = jnp.where(inside, log_prob_batch(y), -jnp.inf)
 
@@ -1750,9 +1750,9 @@ def validation_metrics(
 ) -> Dict[str, float]:
     """Out-of-sample statistics on a held-out set.
 
-    Same keys as legacy ``compute_validation_metrics`` so the reporting code
+    Same keys as v1 ``compute_validation_metrics`` so the reporting code
     downstream is unchanged: ``N``, ``chisqr``, ``redchi``, ``rmse``.  Note
-    legacy divides by ``N`` rather than by the degrees of freedom -- correct
+    v1 divides by ``N`` rather than by the degrees of freedom -- correct
     here, since no parameter was fitted to these points.
 
     Args:
@@ -1760,7 +1760,7 @@ def validation_metrics(
             held-out set.
         params: Best-fit parameters.
         sigma: The per-point sigma used inside ``residual_fn``; needed to undo
-            the weighting for ``rmse``, which legacy reports in data units.
+            the weighting for ``rmse``, which v1 reports in data units.
     """
     r = np.asarray(residual_fn(params.values_dict))
     chisqr = float(r @ r)
@@ -1783,13 +1783,13 @@ def cleanest_value(
 ) -> float:
     """The tidiest number inside ``value +- stderr``.
 
-    Port of legacy ``get_cleanest_value``.  This is what justifies the
+    Port of v1 ``get_cleanest_value``.  This is what justifies the
     hard-coded constants in the stored parameter sets: ``a1 = 4.4``,
     ``a5 = a6 = 1``, ``a4 = 0`` were not measured to those digits, they are the
     simplest values the error bars could not exclude.  Re-deriving them is
     therefore a *test* of those constants, not a replacement for them.
 
-    Priority, unchanged from legacy:
+    Priority, unchanged from v1:
 
     1. ``initial`` if the interval contains it -- keeps a previously published
        constant rather than churning it for a fit-noise-level change.
@@ -1910,8 +1910,8 @@ def snap_jointly(
        locally Gaussian, so halve ``k`` and retry; if that never passes, give
        the unrounded values back rather than a tidy wrong answer.
 
-    Ported from legacy ``snap_parameters_jointly`` (GASFIR 1.1.0), with a
-    ``dchi2_budget`` default of 0.25 against legacy's 1.0 -- see
+    Ported from v1 ``snap_parameters_jointly`` (GASFIR 1.1.0), with a
+    ``dchi2_budget`` default of 0.25 against v1's 1.0 -- see
     :attr:`RetrievalConfig.snap_dchi2_budget` for why.
 
     Args:
@@ -2305,7 +2305,7 @@ def setup_parameters(
 ) -> Parameters:
     """Bounded :class:`Parameters` from a stored parameter dict.
 
-    Port of legacy ``setup_parameters``, including its special cases, because
+    Port of v1 ``setup_parameters``, including its special cases, because
     this is the normal entry point: you start from a published set and let the
     fit move it.  Bounds are ``value +- relative_bound * |value|`` unless
     overridden.
@@ -2323,7 +2323,7 @@ def setup_parameters(
       floored positive, rather than a multiplicative range.
 
     Args:
-        params_dict: Stored values, e.g. from the legacy parameter store.
+        params_dict: Stored values, e.g. from the v1 parameter store.
         relative_bound: Half-width as a multiple of ``|value|``.
         fixed_params: Names held fixed.  Defaults to ``("E_g", "m_eff")`` for
             atomic media -- ``E_g`` is a measured ionization potential, not a
@@ -2335,7 +2335,7 @@ def setup_parameters(
             locked out.
         cell: The simulation cell of the data.  Required for crystals.
         a0_units: Unit of ``params_dict['a0']``.  The canonical store is
-            ``"per_atom"``; pass ``"per_cell"`` to hand in a legacy value,
+            ``"per_atom"``; pass ``"per_cell"`` to hand in a v1 value,
             which is converted per atom on the way in.
         gap_window_ev: Half-width of the ``E_g`` window in eV; ``None`` keeps
             the relative bound.
@@ -2343,15 +2343,15 @@ def setup_parameters(
 
     Raises:
         CellRequiredError: ``is_crystal`` without a ``cell``.
-        ValueError: A legacy ``a0_per_au3`` / ``lattice_constant_au`` entry.
+        ValueError: A v1 ``a0_per_au3`` / ``lattice_constant_au`` entry.
             Convert it once to a per-atom ``a0``, as the parameter store does.
     """
-    legacy = {"a0_per_au3", "lattice_constant_au"} & set(params_dict)
-    if legacy:
+    v1_keys = {"a0_per_au3", "lattice_constant_au"} & set(params_dict)
+    if v1_keys:
         raise ValueError(
-            f"{sorted(legacy)}: legacy per-volume input is not accepted.  a0 is "
+            f"{sorted(v1_keys)}: v1 per-volume input is not accepted.  a0 is "
             f"per atom -- convert once with convert_units(a0_per_au3, cell, "
-            f"'per_bohr3', 'per_atom'), using the lattice constant legacy used."
+            f"'per_bohr3', 'per_atom'), using the lattice constant v1 used."
         )
     param_bounds = dict(param_bounds or {})
     cell = _resolve_cell(is_crystal, cell)
@@ -2398,7 +2398,7 @@ def setup_parameters(
 
         if name == "a4":
             if float(params_dict[name]) == 0.0:
-                # Legacy holds a4 at a stored zero rather than searching it.
+                # v1 holds a4 at a stored zero rather than searching it.
                 out.add(name, params_dict[name], vary=False)
             else:
                 lo = max(-1.0 if is_crystal else -5.0, val - off)
@@ -2503,7 +2503,7 @@ def compare_to_stored(
 ) -> Dict[str, dict]:
     """Is each stored value consistent with the fit, within ``sigma`` sigma?
 
-    Port of legacy ``compare_to_stored``.  Answers the question the stored
+    Port of v1 ``compare_to_stored``.  Answers the question the stored
     constants exist to settle: does a new fit actually disagree with the
     published number, or is it the same value with a wider error bar?
     """
@@ -2837,7 +2837,7 @@ def post_process_mcmc(
 ) -> "RetrievalResult":
     """Re-analyse a stored chain without resampling.
 
-    Port of legacy ``post_process_mcmc``.  Sampling is the expensive step, so
+    Port of v1 ``post_process_mcmc``.  Sampling is the expensive step, so
     every decision that only touches *interpretation* -- how much to discard as
     burn-in, whether to hold a parameter fixed, whether to snap to tidy values
     -- should be revisable from the saved chain rather than by running again.
@@ -3586,7 +3586,7 @@ def generate_latex_report(
     The corner plot alone answers most of what a reader wants -- where the
     optimum is, how wide each parameter is, and which pairs are degenerate --
     but only alongside the numbers and the held-out performance.  This puts the
-    three together, which is the form the legacy pipeline delivered and the form
+    three together, which is the form the v1 pipeline delivered and the form
     a reader can actually act on.
 
     Args:

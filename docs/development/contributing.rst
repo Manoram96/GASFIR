@@ -58,7 +58,7 @@ measured -- ``lm_fd_step = 1e-6`` because a sweep put the error minimum there,
 ``BAKE_INDEX_MAX_ELEMENTS`` because index baking stops paying above it.  Put the
 number in the docstring.  A constant with no stated basis cannot be revisited.
 
-**Prefer a property to a reference.**  The equivalence suite against legacy was
+**Prefer a property to a reference.**  The equivalence suite against v1 was
 retired once it had done its job: frozen data can only say "the same as before",
 never "correct", and it goes stale the moment a convention deliberately changes.
 Closed forms, known limits and invariants do not.

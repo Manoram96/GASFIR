@@ -27,7 +27,7 @@ def integrate_oscillating(
 ) -> jnp.ndarray:
     r"""Evaluate :math:`\int dx\, f(x)\, e^{i\phi(x)}` for oscillatory integrands.
 
-    Port of legacy ``utils.integrate_oscillating_function_jit``.  Over each
+    Port of v1 ``utils.integrate_oscillating_function_jit``.  Over each
     interval the integrand is approximated by a linear ``f`` and a linear
     ``phi``, which is integrated exactly; when the phase step is tiny the exact
     form loses precision to cancellation, so a Taylor form is used instead.
@@ -35,9 +35,9 @@ def integrate_oscillating(
     Args:
         X: Sorted abscissae, shape ``(n,)``.
         f: Integrand amplitude, shape ``(n,)`` or ``(n, m)``.
-        phi: Complex phase, same shape as ``f``.  The legacy convention is that
+        phi: Complex phase, same shape as ``f``.  The v1 convention is that
             the *stored* phase is ``-1j`` times the phase used in the formula;
-            that factor is applied here, exactly as legacy does.
+            that factor is applied here, exactly as v1 does.
         phase_step_threshold: Below this ``|Re dphi|`` the Taylor branch is used.
 
     Returns:
@@ -64,7 +64,7 @@ def integrate_oscillating(
     dx = (X[1:] - X[:-1])[:, None]
 
     f1, f2 = f[:-1], f[1:]
-    # legacy applies the -1j scaling to the stored phase, and pairs
+    # v1 applies the -1j scaling to the stored phase, and pairs
     # phi1 <- index k+1, phi2 <- index k
     phi1 = -1j * phi[1:]
     phi2 = -1j * phi[:-1]
@@ -88,11 +88,11 @@ def integrate_oscillating(
     exact = (1.0 / (safe_dphi * safe_dphi)) * (
         e1_ * (df - 1j * f2 * safe_dphi) - (df - 1j * f1 * safe_dphi) * e2_
     )
-    # Coefficient is 1/12, NOT legacy's 0.125.  Expanding the exact branch
+    # Coefficient is 1/12, NOT v1's 0.125.  Expanding the exact branch
     # about dphi = 0 gives
     #     exp(i phi_mid) * [ (f1+f2)/2  +  i dphi df / 12  -  (f1+f2) dphi^2/48 + ...]
     # so 1/8 leaves an O(dphi) residual -- the Taylor branch is only
-    # first-order accurate in legacy, and at the 1e-3 crossover it is ~260x
+    # first-order accurate in v1, and at the 1e-3 crossover it is ~260x
     # worse than it should be.  See DIVERGENCES.md.
     taylor = (0.5 * (f1 + f2) + (1.0 / 12.0) * 1j * dphi * df) * jnp.exp(
         0.5j * (phi1 + phi2)

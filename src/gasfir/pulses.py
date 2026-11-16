@@ -12,7 +12,7 @@ A pulse is defined by **one** function: the vector potential ``A(t)``, returning
 
 The quadratic quantities are genuine *integrals* of nonlinear functions of the
 field; autodiff cannot produce them, so quadrature is unavoidable.  Using it
-also means the pole-ridden closed forms of legacy ``cosN_envelope_analytical``
+also means the pole-ridden closed forms of v1 ``cosN_envelope_analytical``
 are not needed at all -- they survive only as a test oracle.
 
 The integrals are stored as **tensors**, not pre-contracted scalars.  That is
@@ -313,7 +313,7 @@ class CosNPulse(_PulseDiagnosticsMixin):
     elliptical (2-D)     ``[a, 0]``                  ``[0, a*eps]``
     ===================  ==========================  ==========================
 
-    With ``n_pol == 1`` this reduces exactly to legacy ``gasfir.pulse.CosNPulse``.
+    With ``n_pol == 1`` this reduces exactly to v1 ``gasfir.pulse.CosNPulse``.
 
     Args:
         A0: Sine-quadrature amplitude of the *vector potential*, shape ``(n_pol,)``.
@@ -894,7 +894,7 @@ class SumOfPulses(_PulseDiagnosticsMixin):
 class DataPulse(_PulseDiagnosticsMixin):
     r"""A pulse given as sampled numerical data rather than a closed form.
 
-    Port of legacy ``gasfir.pulse.DataPulse``, with one deliberate change: the
+    Port of v1 ``gasfir.pulse.DataPulse``, with one deliberate change: the
     interpolant is **cubic Hermite**, not a linear one.  ``E`` is obtained as
     ``-dA/dt`` by ``jacfwd`` (the design contract at the top of this module),
     and the derivative of a linear interpolant is piecewise *constant* -- it
@@ -1057,7 +1057,7 @@ def _cumulative_detrended(y: jnp.ndarray, t: jnp.ndarray) -> jnp.ndarray:
 
     Why this matters: ``int A_i A_j dt`` has a positive-definite diagonal, so it
     grows monotonically and a plain cumulative sum accumulates round-off in one
-    direction.  Measured against the legacy analytic ``cos8`` integrals, that
+    direction.  Measured against the v1 analytic ``cos8`` integrals, that
     floors the accuracy of ``int A^2`` at ~70 ulps of its own maximum no matter
     how far the quadrature is refined -- the limit is round-off, not truncation.
 
@@ -1078,10 +1078,10 @@ def _cumulative_detrended(y: jnp.ndarray, t: jnp.ndarray) -> jnp.ndarray:
 DEFAULT_REFINE = 4
 """Default quadrature refinement.
 
-Measured against the legacy analytic ``cos8`` integrals: ``refine=1`` gives
+Measured against the v1 analytic ``cos8`` integrals: ``refine=1`` gives
 ~2e-9 relative on ``int A dt``, ``refine=4`` ~1e-12, at a cost that is linear in
 ``refine`` and paid once per pulse.  4 puts the quadrature error far below the
-~1e-8 floor set by legacy's fast-math reassociation, so it is never the
+~1e-8 floor set by v1's fast-math reassociation, so it is never the
 limiting term.
 """
 
@@ -1213,7 +1213,7 @@ def contract_medium(fields: PulseFields, inv_mass, alpha=None) -> ContractedFiel
         inv_mass: Inverse effective-mass tensor ``(n_pol, n_pol)`` (or ``(3, 3)``).
             For an isotropic medium this is ``I / m_eff``.
         alpha: Stark polarisability tensor ``(n_pol, n_pol)`` (or ``(3, 3)``),
-            already divided by ``m_eff`` to match the legacy
+            already divided by ``m_eff`` to match the v1
             ``alphaPol * E2diff / 2 / m_eff``. Defaults to zero tensor if ``None``.
 
     Returns:
@@ -1247,7 +1247,7 @@ def contract_medium(fields: PulseFields, inv_mass, alpha=None) -> ContractedFiel
 def isotropic_tensors(n_pol: int, m_eff=1.0, alpha_pol=0.0):
     """Build ``(inv_mass, alpha)`` for an isotropic medium.
 
-    Reproduces the legacy scalar behaviour: ``inv_mass = I/m_eff`` and
+    Reproduces the v1 scalar behaviour: ``inv_mass = I/m_eff`` and
     ``alpha = alpha_pol * I / m_eff``.
     """
     eye = jnp.eye(n_pol, dtype=jnp.float64)
@@ -1383,7 +1383,7 @@ def resolve_polarization(
 
 
 def _tau_from_fwhm(fwhm_au, N: int):
-    """Envelope half-width from the intensity FWHM, matching legacy."""
+    """Envelope half-width from the intensity FWHM, matching v1."""
     return jnp.pi * fwhm_au / (4.0 * jnp.arccos(2.0 ** (-1.0 / (2 * N))))
 
 

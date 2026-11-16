@@ -688,7 +688,7 @@ def jacobian_mode(
 # ---------------------------------------------------------------------------
 
 #: The flag set enabled by :func:`enable_fast_math`, chosen from a measured
-#: sweep (see PERFORMANCE.md).  Equivalent to what legacy's numba kernel already
+#: sweep (see PERFORMANCE.md).  Equivalent to what v1's numba kernel already
 #: compiles with (``reassoc``, ``arcp``, ``nsz``), which is why the port was
 #: 1.39x slower per element without it.
 #:

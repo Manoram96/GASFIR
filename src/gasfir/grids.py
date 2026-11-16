@@ -6,7 +6,7 @@ quantity we want to differentiate (notably the pulse duration).  Decoupling the
 grid from the pulse is what makes ``d/d(FWHM)`` possible at all -- see
 PORTING_PLAN.md section 2.2.
 
-The index convention reproduces legacy ``gasfir.kernels.Kernel_jit`` exactly so
+The index convention reproduces v1 ``gasfir.kernels.Kernel_jit`` exactly so
 that golden-file comparisons are meaningful:
 
     tAr[k]  = (k - N) * dT              dense field grid, k = 0 .. 2N
@@ -66,11 +66,11 @@ class Grid:
 
     @property
     def a1_injection(self) -> float:
-        """Half-width of the dense field grid, in a.u. (legacy name kept).
+        """Half-width of the dense field grid, in a.u. (v1 name kept).
 
-        Legacy mode truncates to an integer and adds 1 (``kernels.py:918``);
-        that is reproduced exactly because ``test_grid_matches_legacy``
-        compares ``t_dense``/``t_grid``/``T_grid`` against golden files.  The
+        v1 mode truncates to an integer and adds 1 (``kernels.py:918``), and
+        that choice is reproduced exactly so ``t_dense``/``t_grid``/``T_grid``
+        match the v1 grids bit for bit.  The
         truncation carries no numerical weight -- it trims a sub-dt sliver
         where the envelope is already zero -- so ``exact_window=True`` uses the
         real pulse half-width instead, which is what a general (non
@@ -315,13 +315,13 @@ def dT_for_pulses(
     only hard constraint on ``dT`` -- so it can be handed straight to
     :class:`Grid`.
 
-    This is what legacy structurally cannot do: its ``dT_val = min(cap,
+    This is what v1 structurally cannot do: its ``dT_val = min(cap,
     dT_val)`` only ever *decreases* through the pulse loop, so one batch gets
     the finest value any pulse needs.  Per-bucket ``dT`` was measured at 40%
     less work for *better* accuracy on a 200-1200 nm scan.
 
     Note:
-        Pair this with ``exact_window=True``.  In the legacy integer-snapped
+        Pair this with ``exact_window=True``.  In the v1 integer-snapped
         mode only ``dT = dt/m`` with *even* ``m`` is safe: odd ``m`` leaves the
         integer-truncated ``t_min`` on a half-lattice point, ``nmin`` rounds,
         and every gathered field lands up to ``dT/2`` from where ``t_grid`` says

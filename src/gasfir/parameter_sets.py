@@ -6,12 +6,12 @@ comparable to each other, and it is why each solid carries a
 :class:`~gasfir.normalization.Cell`: without one, ``a0`` cannot be turned
 back into the per-cell or per-cm^3 figure an experiment or a plot wants.
 
-Legacy stored ``a0_per_au3`` plus ``lattice_constant_au`` and reconstructed
+v1 stored ``a0_per_au3`` plus ``lattice_constant_au`` and reconstructed
 ``a0 = a0_per_au3 * lattice_constant_au**3``, which is per cell.  That form is
 not used here: it cannot express a non-cubic cell -- the SALMON alpha-quartz
 cell is 9.285 x 16.082 x 10.214 bohr -- and its meaning was not consistent
 across entries (SiO2 set ``lattice_constant_au = 1`` because the Ulmic data was
-already a density; Si and Diamond used a real lattice constant).  Each legacy
+already a density; Si and Diamond used a real lattice constant).  Each v1
 value was converted **once** to the per-atom number stored below, and the
 comment beside it records the conversion, so it can be checked rather than
 trusted.  The cells are the ones the TBmBJ simulations ran at.
@@ -33,7 +33,7 @@ __all__ = [
     "list_parameters",
 ]
 
-# The SALMON alpha-quartz cell, from legacy SiO2_TBmBJ/run_retrieval.py:
+# The SALMON alpha-quartz cell, from v1 SiO2_TBmBJ/run_retrieval.py:
 # 9.28489985 x 16.08192007 x 10.21426262 bohr, 18 atoms.  Cross-checked against
 # the 9-atom hexagonal primitive (a = 4.913 A, c = 5.405 A, gamma = 120 deg),
 # which gives the same Wigner-Seitz volume to 1e-3.
@@ -207,11 +207,11 @@ PARAMETER_SETS: Dict[str, ParameterSet] = {
         a2=6.0,
         a4=-2.7418,
     ),
-    # --- solids: a0 converted from legacy's per-bohr^3 to per atom -------
+    # --- solids: a0 converted from v1's per-bohr^3 to per atom -------
     "SiO2_Ulmic": ParameterSet(
         values=dict(
             E_g=0.347,
-            # legacy a0_per_au3 0.0194 x Omega_WS 84.73 bohr^3/atom (SALMON cell)
+            # v1 a0_per_au3 0.0194 x Omega_WS 84.73 bohr^3/atom (SALMON cell)
             a0=1.6438090518,
             a1=1.5,
             a2=0.8,
@@ -220,7 +220,7 @@ PARAMETER_SETS: Dict[str, ParameterSet] = {
         ),
         cell=_SIO2_CELL,
         note=(
-            "alpha-quartz, Ulmic data. Legacy stored a0_per_au3 = 0.0194 with "
+            "alpha-quartz, Ulmic data. v1 stored a0_per_au3 = 0.0194 with "
             "lattice_constant_au = 1, i.e. already a density, because that "
             "data had n_e converted before fitting. Converted here with the "
             "SALMON cell's Wigner-Seitz volume, which assumes the two "
@@ -230,7 +230,7 @@ PARAMETER_SETS: Dict[str, ParameterSet] = {
     "SiO2_TBmBJ": ParameterSet(
         values=dict(
             E_g=0.366,
-            # 60 per 18-atom cell / 18.  Not from legacy's a0_per_au3 0.03934,
+            # 60 per 18-atom cell / 18.  Not from v1's a0_per_au3 0.03934,
             # which is that 60 divided by V and rounded.
             a0=3.3333333333,
             a1=1.015,
@@ -242,11 +242,11 @@ PARAMETER_SETS: Dict[str, ParameterSet] = {
         note=(
             "alpha-quartz, SALMON TBmBJ TDDFT, n_e per 18-atom cell "
             "(a0 = 60 per cell). Acos8 1-cycle pulses, 0.7-1.7 V/A, "
-            "420-1400 nm; legacy reports red-chi2 0.47 at 5% errors."
+            "420-1400 nm; v1 reports red-chi2 0.47 at 5% errors."
         ),
     ),
     "Diamond_TBmBJ": ParameterSet(
-        # legacy a0_per_au3 0.35 x 6.74^3 bohr^3 (its lattice constant) = 107.16
+        # v1 a0_per_au3 0.35 x 6.74^3 bohr^3 (its lattice constant) = 107.16
         # per 8-atom cell, / 8
         values=dict(
             E_g=0.235,
@@ -258,13 +258,13 @@ PARAMETER_SETS: Dict[str, ParameterSet] = {
         ),
         cell=_DIAMOND_CELL,
         note=(
-            "diamond, TBmBJ. Legacy a0_per_au3 = 0.35 at lattice constant "
+            "diamond, TBmBJ. v1 a0_per_au3 = 0.35 at lattice constant "
             "6.74 bohr = 107.16 per cell; per bohr^3 it is 0.353 in the "
             "SALMON 6.72 bohr cell."
         ),
     ),
     "Si_TBmBJ": ParameterSet(
-        # legacy a0_per_au3 25.4 x 10.21^3 bohr^3 (its lattice constant) =
+        # v1 a0_per_au3 25.4 x 10.21^3 bohr^3 (its lattice constant) =
         # 27034 per 8-atom cell, / 8
         values=dict(
             E_g=0.108,
@@ -276,10 +276,10 @@ PARAMETER_SETS: Dict[str, ParameterSet] = {
         ),
         cell=_SI_CELL,
         note=(
-            "UNVERIFIED. Legacy a0_per_au3 = 25.4 gives 3380 per atom, against "
+            "UNVERIFIED. v1 a0_per_au3 = 25.4 gives 3380 per atom, against "
             "1.6-13.4 for the other solids and 0.82-16.4 for every atom -- "
             "three orders out under every normalization, so not a unit slip. "
-            "Legacy's own Si_TBmBJ_retrieval_result.json also disagrees with "
+            "v1's own Si_TBmBJ_retrieval_result.json also disagrees with "
             "the stored value: a0 = 15353.94 per cell is 14.4 per bohr^3, not "
             "25.4. Either Si's Y means something different from the other "
             "sets, or this entry needs refitting."

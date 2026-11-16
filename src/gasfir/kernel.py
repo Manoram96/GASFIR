@@ -19,7 +19,7 @@ with, writing :math:`u = A(t{+}T) - A(t{-}T)` and
 
 Setting ``n_pol = 1`` collapses this to
 ``2*term0 - a6*u^2 - a5*term0^2*T^2*v^2``, which is *exactly* the bracket in
-legacy ``gasfir.kernels.Kernel_f_term``.  The linear and circular kernels are
+v1 ``gasfir.kernels.Kernel_f_term``.  The linear and circular kernels are
 one model at two ranks, not two models.
 
 The final term is antisymmetric and therefore identically zero when ``i == j``:
@@ -27,7 +27,7 @@ it carries the helicity, and costs 1-D nothing because it is *structurally*
 absent, not numerically small.
 
 .. note::
-   The antisymmetric coefficient is taken from legacy ``kernels_circ.py``,
+   The antisymmetric coefficient is taken from v1 ``kernels_circ.py``,
    where the ``ZX``/``XZ`` terms carry no ``a5``/``a6`` factors even though the
    diagonal terms do.  Whether ``a5``/``a6`` should also weight the
    antisymmetric part is an open physics question; it only matters for
@@ -131,10 +131,10 @@ def gasfir_M(term0, u, v, T, params: KernelParams):
 def _helicity_weight(params: KernelParams):
     r"""Weight on the antisymmetric term: :math:`\sqrt{a_5 a_6}`.
 
-    Legacy ``kernels_circ.py`` puts ``a5``/``a6`` on the diagonal ``ZZ``/``XX``
+    v1 ``kernels_circ.py`` puts ``a5``/``a6`` on the diagonal ``ZZ``/``XX``
     terms but hardcodes 1 on the off-diagonal ``ZX``/``XZ``.  That is
     inconsistent, and the factored form says what the coefficient has to be.
-    Legacy builds the cross term as
+    v1 builds the cross term as
 
     .. math::  -(u_i - c v_i)(u_j + c v_j),\qquad c = i\,\mathrm{term0}\,T
 
@@ -264,7 +264,7 @@ def kernel_matrices(fields, grid, params: KernelParams):
 
     a1 = params.a1
     # term0 = i/(T + i a1) = (a1 + iT)/(T^2 + a1^2) -- finite at T = 0, so no
-    # branch is needed here (legacy's explicit T == 0 case is the same value).
+    # branch is needed here (v1's explicit T == 0 case is the same value).
     inv_den = 1.0 / (T * T + a1 * a1)
     term0 = (a1 * inv_den) + 1j * (T * inv_den)
 
@@ -280,7 +280,7 @@ def kernel_matrices(fields, grid, params: KernelParams):
     # --- double-where around the 1/(2T) singularity at T = 0 ---------------
     # At T -> 0 the true limits are Abar -> A(t) and v -> 0; both the Abar and
     # A2bar terms enter the phase multiplied by T, so forcing them to zero at
-    # T == 0 (as legacy does) gives the identical result while keeping the
+    # T == 0 (as v1 does) gives the identical result while keeping the
     # derivative finite.
     safe_2T = jnp.where(is_zero, 1.0, 2.0 * T)
     zero_v = is_zero[..., None]

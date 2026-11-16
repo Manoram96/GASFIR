@@ -50,7 +50,7 @@ sampling        400 steps    correlations, and a slightly better optimum still
 CMA-ES stalling is not a misconfiguration.  With the plateau rule disabled and
 three times the budget it returns *identical* :math:`\chi^2` to seven digits --
 512 consecutive evaluations with no improvement.  Every plateau window from 20 to
-80 generations lands on the same value.  So the legacy stopping rule is right, and
+80 generations lands on the same value.  So the v1 stopping rule is right, and
 the least-squares step is doing the real work rather than polishing.
 
 .. _fd-vs-ad:

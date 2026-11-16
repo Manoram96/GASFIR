@@ -1,17 +1,17 @@
 """Building pulses from stored measurement/simulation tables.
 
-This is the JAX counterpart of legacy ``gasfir.pulse.ret_pulse_from_pandas_table``
+This is the JAX counterpart of v1 ``gasfir.pulse.ret_pulse_from_pandas_table``
 and doubles as the template for wiring your own data in.
 
 A table needs the columns ``wavel`` (nm), ``intens`` (W/cm^2), ``cep`` (rad),
 ``Y`` (target), and a duration -- either ``FWHM_OC`` (optical cycles) or
 ``fwhmau`` (atomic units).
 
-One structural difference from legacy matters: ``vmap`` needs every pulse in a
+One structural difference from v1 matters: ``vmap`` needs every pulse in a
 batch to live on the **same grid**, so :func:`build_dataset` widens a single
 :class:`~gasfir.grids.Grid` to cover the longest pulse and evaluates all of
-them on it.  Legacy instead picked ``dt``/``dT`` per pulse from its wavelength
-(``kernels.py:910``) -- note that legacy's choice is also *order-dependent*,
+them on it.  v1 instead picked ``dt``/``dT`` per pulse from its wavelength
+(``kernels.py:910``) -- note that v1's choice is also *order-dependent*,
 because ``dt_val`` is reassigned with ``min(...)`` inside the loop and so ratchets
 downward as short-wavelength pulses are encountered.
 """
@@ -129,7 +129,7 @@ def build_dataset(
             *better* accuracy than a uniform ``dT`` on a 200-1200 nm scan, since
             a uniform value has to satisfy the shortest wavelength present.
             Pass a float to pin it -- required for golden-file comparisons,
-            which need legacy's integer-snapped grid.
+            which need v1's integer-snapped grid.
         n_pol: Polarization components.
         relative_sigma: Uncertainty as a fraction of each target value.
         refine: Quadrature refinement for the field integrals.
@@ -223,7 +223,7 @@ def sample_rows(table, n: int, seed: int = 42, query: str | None = None):
     Args:
         table: Source DataFrame.
         n: Number of rows; the whole (filtered) table if it is smaller.
-        seed: RNG seed, so legacy and JAX benchmarks see identical pulses.
+        seed: RNG seed, so v1 and JAX benchmarks see identical pulses.
         query: Optional pandas query applied before sampling.
     """
     sub = table.query(query) if query else table

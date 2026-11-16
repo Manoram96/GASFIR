@@ -45,7 +45,7 @@ Doing it by hand
                                      max_grid_elements=ds.grid.n_T * ds.grid.n_t),
                      phases="global,local,mcmc")
 
-Note ``a1`` and ``a4`` held fixed above.  That is legacy's choice, and it is the
+Note ``a1`` and ``a4`` held fixed above.  That is v1's choice, and it is the
 well-conditioned problem: freeing them gives a better fit but introduces the
 :math:`\log a_0`-:math:`a_4` degeneracy at correlation 0.98, after which ``a0``
 alone means nothing (see :doc:`../user_guide/parameters`).

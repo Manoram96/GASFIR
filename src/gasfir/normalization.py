@@ -89,7 +89,7 @@ GAP_WINDOW_EV = 3.0
 #:
 #: Everything published sits in 0.82--16.4 (see the table above); a decade
 #: below that and nearly two above.  The upper end was 100 until a Si TBmBJ
-#: cold start pinned a0 at it (red-chi2 40), while the legacy Si sets, at
+#: cold start pinned a0 at it (red-chi2 40), while the v1 Si sets, at
 #: 1919 and 3379 per atom, fit the same 101 points at red-chi2 15 and 7.
 A0_PER_ATOM_BOUNDS: Tuple[float, float] = (0.1, 1e3)
 

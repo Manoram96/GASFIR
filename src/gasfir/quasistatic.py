@@ -1,6 +1,6 @@
 r"""Quasi-static limit by saddle-point, plus ADK / Tong--Lin.
 
-Legacy hard-codes the quasi-static rate: it substitutes the static-field values
+v1 hard-codes the quasi-static rate: it substitutes the static-field values
 of every kernel quantity into ``Kernel_phase_term``/``Kernel_f_term``, then
 plugs in a saddle time and a Gaussian width that were solved for **by hand**
 (``kernels.py:625-652``).  Change the kernel and that formula is silently wrong.
@@ -30,7 +30,7 @@ The analytic static-field solution is retained as the Newton starting point
 .. math::
     T_s = i\Big[-a_1a_2 m + \sqrt{a_1^2a_2^2m^2 + \alpha + 2E_g m/E^2}\Big]
 
-which reproduces legacy exactly at ``m_eff = 1``.  (For ``m_eff != 1`` legacy's
+which reproduces v1 exactly at ``m_eff = 1``.  (For ``m_eff != 1`` v1's
 hard-coded expression places ``m_eff`` differently from its own kernel phase
 term; this module follows the kernel.  See DIVERGENCES.md.)
 """
@@ -65,13 +65,13 @@ class Moments(NamedTuple):
         u, v: the raw vectors, for the pre-exponential
 
     Note:
-        ``dintE2`` follows the convention of legacy's own quasi-static function
+        ``dintE2`` follows the convention of v1's own quasi-static function
         (``kernels.py:634``, ``E2diff = 2 field^2 T_saddle``) and of
         ``kernels_circ.py:229``, i.e. the *unnormalised* difference.  This is
         also the only choice that scales correctly: the Stark term enters the
         phase as ``alphaPol * dintE2 / 2`` with no explicit factor of ``T``,
         whereas the neighbouring ``A2bar`` term is a mean that *is* multiplied
-        by ``T``.  Legacy ``kernels.py:339`` divides by ``2T`` and so gives the
+        by ``T``.  v1 ``kernels.py:339`` divides by ``2T`` and so gives the
         Stark term the wrong scaling in ``T``; that is latent there because
         ``alphaPol = 0`` in every stored parameter set.
     """
@@ -476,7 +476,7 @@ def _f_lm(l: int, m: int) -> float:
 def adk_rate(field, Ip, Z: float = 1.0, l: int = 0, m: int | None = None):
     """Standard ADK tunnelling rate with the asymptotic coefficient.
 
-    Port of legacy ``kernels.adk_rate``.  ``l`` and ``m`` are static (they pick
+    Port of v1 ``kernels.adk_rate``.  ``l`` and ``m`` are static (they pick
     factorials), everything else is differentiable.
 
     Args:
@@ -524,7 +524,7 @@ def tong_lin_rate(
 
     Args:
         alpha: Empirical constant.  ``None`` looks it up from ``Ip`` via
-            :data:`TONG_LIN_ALPHA`, matching legacy.
+            :data:`TONG_LIN_ALPHA`, matching v1.
 
     Raises:
         KeyError: If ``alpha`` is not given and ``Ip`` is not tabulated.
