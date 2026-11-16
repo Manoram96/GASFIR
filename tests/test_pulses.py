@@ -167,6 +167,55 @@ def test_tiptoe_signal_tracks_weak_probe_and_vanishes_for_zero_probe():
     np.testing.assert_allclose(sig, 0.0, atol=1e-14)
 
 
+def test_pump_probe_precompute_chunking_matches_single_vmap():
+    """Chunked delay precompute must be bit-compatible with the one-shot vmap.
+
+    The delay axis of ``PumpProbe.precompute`` is chunked against the memory
+    budget by default (an unchunked multi-thousand-delay scan was observed to
+    OOM-kill the whole machine); the chunking must not change the numbers.
+    """
+    params = get_parameters("H_TDSE_diabatic").to_kernel_params()
+    pump = create_pulse(800.0, 1e14, 0.0, 1.0)
+    probe = create_pulse(800.0, 1e10, 0.0, 1.0)
+    scanner = TIPTOE(pump, probe)
+
+    delays = np.linspace(-40.0, 40.0, 7)
+    grid = Grid(t_min=-120.0, t_max=120.0, dt=4.0, dT=0.5, exact_window=True)
+
+    one_shot = scanner.precompute(delays, grid=grid, refine=1, chunk_size=None)
+    chunked = scanner.precompute(delays, grid=grid, refine=1, chunk_size=3)
+    # jit(vmap) and lax.map fuse differently, so the last bit may move;
+    # anything beyond that is a real chunking error.
+    for a, b in zip(
+        jax.tree_util.tree_leaves(one_shot.fields_batch),
+        jax.tree_util.tree_leaves(chunked.fields_batch),
+    ):
+        np.testing.assert_allclose(np.asarray(a), np.asarray(b), rtol=1e-9, atol=1e-15)
+
+    sig_one = np.asarray(scanner.signal(params, batch=one_shot))
+    sig_chunk = np.asarray(scanner.signal(params, batch=chunked))
+    np.testing.assert_allclose(sig_chunk, sig_one, rtol=1e-9, atol=1e-15)
+
+
+def test_plan_delay_chunk_respects_budget_and_bounds():
+    from gasfir.resources import SystemProfile, plan_delay_chunk
+
+    profile = SystemProfile(
+        platform="cpu",
+        n_devices=1,
+        n_processes=1,
+        cores=8,
+        memory_bytes=2_000_000_000,
+        source="test",
+    )
+    chunk = plan_delay_chunk(37953, 4, 1, 3399, profile=profile)
+    assert 1 <= chunk <= 3399
+    # 2 GB over ~44 MB per delay: must chunk far below the full scan.
+    assert chunk < 100
+    # A tiny scan is never split below its own length's needs.
+    assert plan_delay_chunk(100, 1, 1, 5, profile=profile) == 5
+
+
 def test_nps_orthogonal_drift_current_and_custom_inverse_mass():
     params = get_parameters("SiO2_Ulmic").to_kernel_params()
     pump = create_pulse(800.0, 1e14, 0.0, 1.0)

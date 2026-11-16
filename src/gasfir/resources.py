@@ -41,6 +41,7 @@ machine should be correctable without a code change.
     GASFIR_BYTES_PER_ELEMENT   working bytes per kernel element
     GASFIR_PULSE_CHUNK         force the pulse chunk
     GASFIR_OUTER_CHUNK         force the outer chunk
+    GASFIR_DELAY_CHUNK         force the delay chunk of a pump-probe precompute
 """
 
 from __future__ import annotations
@@ -420,6 +421,56 @@ def plan_kernel(
         slots=slots,
         note=note,
     )
+
+
+#: Working-set multiplier of the field precompute, per refined grid sample and
+#: polarization-squared component: the A/E evaluations, the ``A_i A_j`` /
+#: ``E_i E_j`` outer products, their cumulative integrals, and XLA's live
+#: temporaries during the scans.  Deliberately conservative -- the cost of a
+#: chunk that is 2x too small is a second dispatch; the cost of one 2x too
+#: large is the OOM killer taking the machine down mid-run (observed).
+PRECOMPUTE_OVERHEAD = 6.0
+
+
+def plan_delay_chunk(
+    n_dense: int,
+    refine: int,
+    n_pol: int,
+    n_delays: int,
+    profile: Optional[SystemProfile] = None,
+) -> int:
+    """Delay-batch width for a vectorised pump--probe field precompute.
+
+    :func:`plan_kernel` budgets the ``(n_T, n_t)`` kernel evaluation, but a
+    pump--probe ``precompute`` is dominated by a different working set: each
+    delay carries the *refined dense-grid* field pipeline (``n_dense * refine``
+    samples of ``A``, ``E``, their tensor products and cumulative integrals).
+    Vectorising thousands of delays through that pipeline in one call is what
+    exhausts process memory, so the delay axis must be chunked against the
+    same budget the kernel planner uses.
+
+    Args:
+        n_dense: Dense-grid samples of the shared :class:`~gasfir.grids.Grid`.
+        refine: Oversampling factor of the precompute integrator.
+        n_pol: Polarization dimension of the combined field.
+        n_delays: Length of the delay array.
+        profile: Override the detected machine.
+
+    Returns:
+        Delays per :func:`jax.lax.map` batch, at least 1, at most ``n_delays``.
+        ``GASFIR_DELAY_CHUNK`` forces the value.
+    """
+    forced = _env_int("GASFIR_DELAY_CHUNK")
+    if forced:
+        return max(1, min(int(forced), max(1, n_delays)))
+
+    p = profile or detect()
+    n_refined = max(1, int(n_dense) * max(1, int(refine)))
+    # float64 arrays on the refined axis: A and E (n_pol each), the two tensor
+    # products and their running integrals (n_pol^2 each).
+    per_delay = n_refined * (2 * n_pol + 4 * n_pol * n_pol) * 8 * PRECOMPUTE_OVERHEAD
+    chunk = int(p.memory_bytes // max(1.0, per_delay))
+    return max(1, min(chunk, max(1, n_delays)))
 
 
 # ---------------------------------------------------------------------------

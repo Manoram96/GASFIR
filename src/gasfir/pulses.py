@@ -940,18 +940,24 @@ class DataPulse(_PulseDiagnosticsMixin):
         else:
             A = jnp.atleast_2d(jnp.asarray(A, dtype=jnp.float64).T).T
 
-        peak_a = float(jnp.max(jnp.abs(A)))
-        if peak_a > 0.0:
+        # Data-quality warning only -- skipped under jit/grad tracing, where the
+        # samples are abstract and cannot be inspected.  The samples are a
+        # differentiable leaf by design (fitting a retrieved waveform, or
+        # d(rate)/dE(t) sensitivities), so construction must stay traceable.
+        try:
+            peak_a = float(jnp.max(jnp.abs(A)))
             end_max = float(
                 jnp.maximum(jnp.max(jnp.abs(A[0])), jnp.max(jnp.abs(A[-1])))
             )
-            if end_max > 0.05 * peak_a:
-                warnings.warn(
-                    f"DataPulse: vector potential does not vanish at window boundaries "
-                    f"(max(|A[0]|, |A[-1]|) = {end_max:.3e}, {end_max / peak_a:.1%} of peak).",
-                    UserWarning,
-                    stacklevel=2,
-                )
+        except jax.errors.ConcretizationTypeError:
+            peak_a, end_max = 0.0, 0.0
+        if peak_a > 0.0 and end_max > 0.05 * peak_a:
+            warnings.warn(
+                f"DataPulse: vector potential does not vanish at window boundaries "
+                f"(max(|A[0]|, |A[-1]|) = {end_max:.3e}, {end_max / peak_a:.1%} of peak).",
+                UserWarning,
+                stacklevel=2,
+            )
 
         self.A_samples = A
         self.t_start = float(t[0])
@@ -1798,12 +1804,28 @@ class PumpProbe:
         refine: int = DEFAULT_REFINE,
         window_scale: float = 2.0,
         oversample: int = 4,
+        chunk_size: int | str | None = "auto",
     ) -> PumpProbeBatch:
         """Precompute the pump and all delayed pump+probe fields on a shared grid.
 
         Because :class:`SumOfPulses` treats ``delays`` as a differentiable
-        pytree leaf, ``jax.vmap`` compiles the Layer-1 precompute once and
-        evaluates the entire delay array in a single vectorised XLA call.
+        pytree leaf, the Layer-1 precompute compiles once and is evaluated
+        across the delay array in vectorised batches.
+
+        The delay axis is **chunked against the machine's memory budget** by
+        default: each delay carries the full refined dense-grid field pipeline,
+        and vectorising a long delay scan (a fine ``oversample`` over a wide
+        overlap window easily reaches thousands of delays) through that
+        pipeline in a single call exhausts process memory -- observed as the
+        OS killing the machine, not a Python ``MemoryError``.  See
+        :func:`gasfir.resources.plan_delay_chunk`.
+
+        Args:
+            chunk_size: Delays evaluated per vectorised batch.  ``"auto"``
+                (default) sizes the chunk from the memory budget
+                (``GASFIR_MEM_BUDGET`` / ``GASFIR_DELAY_CHUNK`` override);
+                an ``int`` forces it; ``None`` evaluates all delays in one
+                call (the pre-2.0 behaviour -- unsafe for long scans).
         """
         if delays is None:
             delays_arr = self.return_delay_array(
@@ -1846,9 +1868,20 @@ class PumpProbe:
             )
             return _precompute_fields(combined, grid=grid, refine=int(refine))
 
-        fields_batch = jax.jit(jax.vmap(_one_delay))(
-            jnp.asarray(delays_arr, dtype=jnp.float64)
-        )
+        if chunk_size == "auto":
+            from .resources import plan_delay_chunk
+
+            chunk = plan_delay_chunk(
+                grid.n_dense, int(refine), grid.n_pol, len(delays_arr)
+            )
+        else:
+            chunk = None if chunk_size is None else max(1, int(chunk_size))
+
+        delays_dev = jnp.asarray(delays_arr, dtype=jnp.float64)
+        if chunk is None or chunk >= len(delays_arr):
+            fields_batch = jax.jit(jax.vmap(_one_delay))(delays_dev)
+        else:
+            fields_batch = jax.lax.map(_one_delay, delays_dev, batch_size=chunk)
         return PumpProbeBatch(
             delays=delays_arr,
             grid=grid,
