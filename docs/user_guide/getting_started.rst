@@ -27,18 +27,29 @@ equivalently :func:`~gasfir.ionization_rate` and
    pulse  = create_pulse(800.0, 1e14, 0.0, 2.0)   # nm, W/cm^2, CEP (rad), FWHM (cycles)
    params = get_parameters("H_diabatic")
 
-:func:`~gasfir.get_parameters` returns the published, fitted medium -- printing
-it shows exactly what you are about to use, and
+Called with no argument, :func:`~gasfir.get_parameters` lists the available
+materials; with a name it returns that published, fitted set, and
 :meth:`~gasfir.parameter_sets.ParameterSet.to_kernel_params` is the explicit
 conversion to the kernel's parameter pytree (done for you when you pass the
 set, or just its name, to any rate function):
 
 .. code-block:: pycon
 
-   >>> get_parameters("H_diabatic")
-   ParameterSet(values={'E_g': 0.5, 'a0': 6.5146, 'a1': 3.5, 'a2': 3.413,
-                        'a3': 3.1902, 'a4': -0.5},
-                cell=None, note='hydrogen, diabatic TDSE', verified=True)
+   >>> get_parameters()
+   {'Ar_SAE': 'argon, single-active-electron',
+    'Cs_QS': 'caesium, quasi-static',
+    'Diamond_TBmBJ': 'diamond, TBmBJ. ...',
+    'Fr_QS': 'francium, quasi-static',
+    'H_QS': 'hydrogen, quasi-static',
+    'H_SFA': 'hydrogen, SFA',
+    'H_diabatic': 'hydrogen, diabatic TDSE',
+    'He_Hacc5': 'helium, haCC(5)',
+    'K_QS': 'potassium, quasi-static',
+    'Ne_Hacc4_QS': 'neon, haCC(4), quasi-static',
+    'Rb_QS': 'rubidium, quasi-static',
+    'SiO2_TBmBJ': 'alpha-quartz, SALMON TBmBJ TDDFT, ...',
+    'SiO2_Ulmic': 'alpha-quartz, Ulmic data. ...',
+    'Si_TBmBJ': 'UNVERIFIED. ...'}
    >>> get_parameters("H_diabatic").to_kernel_params()
    KernelParams(a0=6.5146, a1=3.5, a2=3.413, E_g=0.5, a3=3.1902, a4=-0.5,
                 a5=1.0, a6=1.0, m_eff=1.0, alpha_pol=0.0)
@@ -46,7 +57,7 @@ set, or just its name, to any rate function):
    # 1. Sub-cycle ionization rate Gamma(t) along the pulse (1-D arrays in a.u.):
    t, rate = rate_from_pulse(pulse, params, return_time=True)
    # t.shape == (593,), spanning [-592.0, 592.0] a.u. ([-14.32, 14.32] fs)
-   # rate.max() == 3.432422e-04 a.u. at the central field crest (t = 0)
+   # rate.max() == 3.432422e-04 a.u. at the central field maximum (t = 0)
 
    # Compare the sub-cycle ionization bursts directly with the laser field:
    t_fs = AtomicUnits.au_to_fs(t)
@@ -82,7 +93,7 @@ the pulse object -- and overlay the rate on the driving field:
    :alt: Electric field and sub-cycle ionization rate of a 2-cycle 800 nm pulse in hydrogen, with the total ionization probability printed
    :align: center
 
-The ionization bursts sit at the field crests and narrow as the instantaneous
+The ionization bursts sit at the field maxima and narrow as the instantaneous
 field weakens -- the sub-cycle structure that a cycle-averaged rate throws away.
 
 Because the entire calculation runs inside JAX, both the sub-cycle rate and the
@@ -119,19 +130,20 @@ one ionization moment -- to the field at every sample time, finite everywhere
        fields = prepare(DataPulse(t_s, E=E_samples), grid)
        return ionization_probability(fields, grid, params)
 
-   def rate_at_crest(E_samples):
+   def rate_at_maximum(E_samples):
        fields = prepare(DataPulse(t_s, E=E_samples), grid)
        return ionization_rate(fields, grid, params)[len(grid.t_grid) // 2]
 
    dP_dE = jax.grad(probability_of)(E_s)          # one reverse pass each,
-   dG_dE = jax.grad(rate_at_crest)(E_s)           # ~2 s on a laptop CPU
+   dG_dE = jax.grad(rate_at_maximum)(E_s)           # ~2 s on a laptop CPU
 
 .. image:: ../_static/gs_drate_dfield.png
-   :alt: Sensitivity of the total ionization probability and of the crest rate to the electric field at every sample time
+   :alt: Sensitivity of the total ionization probability and of the rate at the field maximum to the electric field at every sample time
    :align: center
 
-The probability is sensitive to the field around the crests, with
-sign-alternating lobes on the neighbouring half-cycles; the *crest rate* only
+The probability is sensitive to the field around the field maxima, with
+sign-alternating lobes on the neighbouring half-cycles; the rate at the
+field maximum only
 responds to the field within the short tunnelling window around its own
 ionization moment.  (The raw per-sample gradient carries a sample-scale comb
 from the quadrature and interpolation stencils; the figure shows the physical,
@@ -196,7 +208,7 @@ delay-dependent differential ionization yield in one vectorised call:
   the orthogonal residual drift current :math:`J_{\mathrm{probe}}(\tau)`.)
 
 That tracking is the whole point of TIPTOE -- plotted against the probe field
-at the pump crest, :math:`E_{\mathrm{probe}}(-\tau)`, the two curves lie on top
+at the pump maximum, :math:`E_{\mathrm{probe}}(-\tau)`, the two curves lie on top
 of each other:
 
 .. code-block:: python
@@ -401,13 +413,22 @@ You **never** need to configure or pass internal dimension arguments (like ``n_p
    t, rate = p_ellip.ionization_rate("H_diabatic", return_time=True)
 
 At equal peak *intensity*, the three polarization states drive very different
-sub-cycle dynamics -- the linear pulse ionizes in sharp bursts at the crests,
+sub-cycle dynamics -- the linear pulse ionizes in sharp bursts at the field maxima,
 the circular pulse at a steady envelope-following rate (and, carrying the same
 intensity in two components, a larger total probability):
 
 .. image:: ../_static/gs_polarization.png
    :alt: Field traces of linear, elliptical and circular 800 nm pulses, and the sub-cycle ionization rates and total probabilities they produce in hydrogen
    :align: center
+
+.. warning::
+
+   For circular polarization GASFIR gets the *phenomenology* right -- the rate
+   tracks the pulse envelope rather than the sub-cycle oscillation -- but the
+   predicted total probability should not be trusted quantitatively between
+   roughly 300 and 900 nm: the circular benchmarks disagree with reference
+   data there because of Coulomb corrections that GASFIR's SFA-inspired
+   formulation does not carry (see :doc:`../theory/coulomb`).
 
 When combining multiple pulses with :class:`~gasfir.SumOfPulses`, collinear pulses
 remain 1-D, while cross-polarized pulses automatically promote to 2-D or 3-D.
