@@ -59,6 +59,22 @@ def test_quasistatic_rate_is_monotonic_and_zero_at_zero_field():
     assert np.all(np.diff(rates[1:]) > 0.0)
 
 
+def test_quasistatic_rate_is_finite_in_large_batches():
+    """Regression test for a fused-codegen NaN (fixed by ``_cabs``).
+
+    ``jnp.abs`` on complex128 lowers to a scaled sqrt that XLA's fused CPU
+    code evaluates as 0/0 when a Newton step in :func:`solve_saddle` hits
+    exact convergence (``delta == 0``).  The failure was batch-size dependent:
+    scalar calls were always finite while batches of >~50 fields returned
+    scattered NaNs (18/400 for H_QS, up to 81/400 for Si_TBmBJ).
+    """
+    fields = jnp.linspace(0.005, 0.2, 400)
+    for name in ("H_QS", "Ar_SAE", "SiO2_Ulmic"):
+        params = get_parameters(name).to_kernel_params()
+        rates = np.asarray(quasistatic_rate(fields, params))
+        assert np.all(np.isfinite(rates)), f"{name}: NaN in batched quasistatic_rate"
+
+
 def test_monochromatic_rate_converges_to_quasistatic_at_low_frequency():
     params = get_parameters("H_TDSE_diabatic").to_kernel_params()
     E0 = 0.06

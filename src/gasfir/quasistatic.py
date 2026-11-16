@@ -200,7 +200,7 @@ def _sinc(x):
     The double-``where`` keeps the discarded branch's derivative finite, which
     a plain ``jnp.where`` would not.
     """
-    small = jnp.abs(x) < 1e-4
+    small = _cabs(x) < 1e-4
     safe = jnp.where(small, jnp.ones_like(x), x)
     x2 = x * x
     return jnp.where(small, 1.0 - x2 / 6.0 * (1.0 - x2 / 20.0), jnp.sin(safe) / safe)
@@ -208,7 +208,7 @@ def _sinc(x):
 
 def _one_minus_sinc(x):
     """``1 - sin(x)/x`` without catastrophic cancellation near ``x = 0``."""
-    small = jnp.abs(x) < 1e-3
+    small = _cabs(x) < 1e-3
     safe = jnp.where(small, jnp.ones_like(x), x)
     x2 = x * x
     taylor = (x2 / 6.0) * (1.0 - (x2 / 20.0) * (1.0 - x2 / 42.0))
@@ -217,7 +217,7 @@ def _one_minus_sinc(x):
 
 def _cos_minus_sinc(x):
     """``cos(x) - sin(x)/x`` without catastrophic cancellation near ``x = 0``."""
-    small = jnp.abs(x) < 1e-3
+    small = _cabs(x) < 1e-3
     safe = jnp.where(small, jnp.ones_like(x), x)
     x2 = x * x
     taylor = -(x2 / 3.0) * (1.0 - (x2 / 10.0) * (1.0 - x2 / 28.0))
@@ -258,6 +258,17 @@ def f_from_moments(mom: Moments, T, params: KernelParams):
 # ---------------------------------------------------------------------------
 # Saddle point
 # ---------------------------------------------------------------------------
+
+
+def _cabs(z):
+    """``|z|`` for complex ``z`` via ``hypot``, safe at ``z = 0`` under fusion.
+
+    ``jnp.abs`` on complex128 lowers to a scaled ``m*sqrt((re/m)^2 + (im/m)^2)``
+    which XLA's fused CPU codegen evaluates as ``0/0`` at ``z == 0`` -- observed
+    as batch-size-dependent NaNs in :func:`solve_saddle` whenever a Newton step
+    hits exact convergence (``delta == 0``).  ``hypot`` handles the origin.
+    """
+    return jnp.hypot(jnp.real(z), jnp.imag(z))
 
 
 def analytic_static_saddle(E, params: KernelParams, m_eff=1.0, alpha_pol=0.0):
@@ -317,8 +328,8 @@ def solve_saddle(
 
     def step(T, _):
         delta = -dphi(T) / d2phi(T)
-        cap = trust * jnp.abs(T)
-        delta = delta * jnp.minimum(1.0, cap / (jnp.abs(delta) + 1e-300))
+        cap = trust * _cabs(T)
+        delta = delta * jnp.minimum(1.0, cap / (_cabs(delta) + 1e-300))
         T_new = T + delta
         if upper_half_plane:
             T_new = jnp.real(T_new) + 1j * jnp.maximum(
@@ -339,7 +350,7 @@ def saddle_residual(phi: Callable, T_s):
     looking ``T_s`` whose ``Re phi`` is far too small, which turns into a
     spuriously *enormous* rate -- a much worse failure than an obvious NaN.
     """
-    return jnp.abs(jax.grad(phi, holomorphic=True)(T_s))
+    return _cabs(jax.grad(phi, holomorphic=True)(T_s))
 
 
 def saddle_point_rate(moments_fn: Callable, params: KernelParams, T0):
