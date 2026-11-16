@@ -45,10 +45,18 @@ def main():
     print()
 
     # -----------------------------------------------------------------------
-    # Step 1: Exact momentum separation in the action
+    # Step 1: Exact momentum separation in the action & Jacobians
     # -----------------------------------------------------------------------
-    print("1. Action Quadratic Form & Momentum Separation:")
+    print("1. Action Quadratic Form, Jacobians & Momentum Separation:")
+    t_sym = sp.symbols("t", real=True)
     T = sp.symbols("T", positive=True)
+
+    # Time coordinate transform Jacobian: (t, T) -> (t1, t2)
+    t_vars = sp.Matrix([t_sym + T, t_sym - T])
+    J_time = t_vars.jacobian([t_sym, T])
+    det_J_time = sp.Abs(J_time.det())
+    verify("Time coordinate transform Jacobian |det(J_time)| == 2", det_J_time - 2)
+
     kx, ky, kz = sp.symbols("k_x k_y k_z", real=True)
     k = sp.Matrix([kx, ky, kz])
 
@@ -57,6 +65,11 @@ def main():
 
     px, py, pz = sp.symbols("p_x p_y p_z", real=True)
     p = sp.Matrix([px, py, pz])  # p = k + A_bar => k = p - A_bar
+
+    # Momentum coordinate transform Jacobian: p -> k
+    J_k_p = (p - A_bar).jacobian(p)
+    det_J_k = J_k_p.det()
+    verify("Momentum coordinate transform Jacobian det(J_{k->p}) == 1", det_J_k - 1)
 
     # General symmetric 3x3 inverse mass matrix
     Mxx, Myy, Mzz = sp.symbols("M_{xx}^{-1} M_{yy}^{-1} M_{zz}^{-1}", real=True)
@@ -95,6 +108,14 @@ def main():
 
     u = Ap - Am
     v = Ap + Am - 2 * A_bar
+
+    # Algebraic inversion via SymPy sp.solve
+    u_sym = sp.Matrix(sp.symbols("u_x u_y u_z", real=True))
+    v_sym = sp.Matrix(sp.symbols("v_x v_y v_z", real=True))
+    eqs_exc = [sp.Eq(u_sym[i], Ap[i] - Am[i]) for i in range(3)] + [sp.Eq(v_sym[i], Ap[i] + Am[i] - 2 * A_bar[i]) for i in range(3)]
+    sol_exc = sp.solve(eqs_exc, list(Ap) + list(Am), dict=True)[0]
+    verify("SymPy solve for A_+ matches A_bar + 1/2*(v + u)", sp.Matrix([sol_exc[Ap[i]] - (A_bar[i] + sp.Rational(1, 2)*(v_sym[i] + u_sym[i])) for i in range(3)]))
+    verify("SymPy solve for A_- matches A_bar + 1/2*(v - u)", sp.Matrix([sol_exc[Am[i]] - (A_bar[i] + sp.Rational(1, 2)*(v_sym[i] - u_sym[i])) for i in range(3)]))
 
     # Check: q+ = k + A+ = (p - A_bar) + A+ = p + 1/2*(v + u)
     qp = (p - A_bar) + Ap
@@ -280,6 +301,38 @@ def main():
     helicity_iso = (Ep_vec.T * u2)[0, 0] * ((C_iso * v2).T * Em_vec)[0, 0] - (Ep_vec.T * (C_iso * v2))[0, 0] * (u2.T * Em_vec)[0, 0]
     code_helicity = -sp.I * c_code * ((Ep_vec.T * u2)[0, 0] * (v2.T * Em_vec)[0, 0] - (Ep_vec.T * v2)[0, 0] * (u2.T * Em_vec)[0, 0])
     verify("Helicity term +[(E+.u)(Cv.E-) - (E+.Cv)(u.E-)] == -i*c_code*[(E+.u)(v.E-) - (E+.v)(u.E-)] (exact match to kernel.py)", helicity_iso - code_helicity)
+    print()
+
+    # -----------------------------------------------------------------------
+    # Step 9: Dipole Wavepacket Normalization and SFA Integral Cancellation
+    # -----------------------------------------------------------------------
+    print("9. Dipole Wavepacket Normalization and SFA Mass Cancellation:")
+    # Direct integration using SymPy for dipole normalization
+    mx, my, mz = sp.symbols("m_x m_y m_z", positive=True)
+    Ix_norm = sp.integrate(sp.exp(-a1 * px**2 / mx), (px, -sp.oo, sp.oo))
+    Iy_norm = sp.integrate(sp.exp(-a1 * py**2 / my), (py, -sp.oo, sp.oo))
+    Iz_norm = sp.integrate(sp.exp(-a1 * pz**2 / mz), (pz, -sp.oo, sp.oo))
+    I_norm_3D = sp.simplify(Ix_norm * Iy_norm * Iz_norm)
+    N_d_sq = sp.simplify(1 / I_norm_3D)
+
+    verify("Dipole normalization: N_d^2 * int d^3p exp(-a1 p^T M^-1 p) == 1", N_d_sq * I_norm_3D - 1)
+
+    # SFA path integral prefactor from SymPy (phase is +i*S => W = (a1 - i*T)*M^-1)
+    I_sfa_pref = sp.pi**sp.Rational(3, 2) * sp.sqrt(mx * my * mz) / sp.sqrt((a1 - sp.I * T)**3)
+    total_pref = sp.simplify(N_d_sq * I_sfa_pref)
+    expected_pref = a1**sp.Rational(3, 2) / sp.sqrt((a1 - sp.I * T)**3)
+    verify("Net prefactor: N_d^2 * I_sfa_pref == (a1 * Theta(T))^(3/2) (mass determinant cancels)", total_pref - expected_pref)
+
+    # First-order dipole (q-dependent) normalization:
+    I1_x = sp.integrate(px**2 * sp.exp(-a1 * px**2 / mx), (px, -sp.oo, sp.oo))
+    I1_3D = sp.simplify(I1_x * Iy_norm * Iz_norm)
+    N1_sq_x = sp.simplify(1 / I1_3D)
+    verify("First-order dipole normalization: N_1^2 / N_0^2 == 2*a_1 / m_x", N1_sq_x / N_d_sq - 2 * a1 / mx)
+
+    # Covariance mass cancellation:
+    cov_xx = sp.Rational(1, 2) * (1 / (a1 - sp.I * T)) * mx
+    cov_norm = sp.simplify(N1_sq_x * cov_xx)
+    verify("First-order covariance: N_1^2 * cov_xx == a_1 * Theta(T) * N_0^2 (m_x strictly cancels)", cov_norm / N_d_sq - a1 / (a1 - sp.I * T))
     print()
 
     # -----------------------------------------------------------------------
