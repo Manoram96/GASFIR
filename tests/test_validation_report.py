@@ -60,14 +60,59 @@ def test_residual_metrics_values():
     assert m["redchi"] == pytest.approx(12.5)
     abs_err = np.array([1.5, -2.0])
     assert m["rmse"] == pytest.approx(np.sqrt(np.mean(abs_err**2)))
-    rel = abs_err / target  # [1.5, -1.0]
-    assert m["median_abs_rel"] == pytest.approx(np.median(np.abs(rel)))
-    assert m["max_abs_rel"] == pytest.approx(np.max(np.abs(rel)))
-    assert m["bias_rel"] == pytest.approx(np.mean(rel))
+    rel_pct = 100.0 * abs_err / target  # [150, -100] -- every rel metric is %
+    assert m["median_abs_rel"] == pytest.approx(np.median(np.abs(rel_pct)))
+    assert m["max_abs_rel"] == pytest.approx(np.max(np.abs(rel_pct)))
+    assert m["bias_rel"] == pytest.approx(np.mean(rel_pct))
     # and the values those work out to, so a change in either is visible
-    assert m["median_abs_rel"] == pytest.approx(1.25)
-    assert m["max_abs_rel"] == pytest.approx(1.5)
-    assert m["bias_rel"] == pytest.approx(0.25)
+    assert m["median_abs_rel"] == pytest.approx(125.0)
+    assert m["max_abs_rel"] == pytest.approx(150.0)
+    assert m["bias_rel"] == pytest.approx(25.0)
+    assert m["rms_rel_pct"] == pytest.approx(np.sqrt(np.mean(rel_pct**2)))
+    # worst-k% tails: with N=2, ceil(0.2*N) = ceil(0.1*N) = 1 -> the single
+    # worst pulse, |rel| = 150%.
+    assert m["rms_rel_pct_worst20"] == pytest.approx(150.0)
+    assert m["rms_rel_pct_worst10"] == pytest.approx(150.0)
+
+
+def test_worst_tail_rms_takes_the_right_fraction():
+    n = 100
+    rel = np.linspace(1.0, 100.0, n)  # |rel error| of 1%..100%, sigma = target
+    target = np.ones(n)
+    sigma = np.ones(n)
+    r = rel / 100.0 * target / sigma  # so 100*abs_err/target == rel
+    m = residual_metrics(r, sigma, target)
+    assert m["rms_rel_pct_worst10"] == pytest.approx(np.sqrt(np.mean(rel[-10:] ** 2)))
+    assert m["rms_rel_pct_worst20"] == pytest.approx(np.sqrt(np.mean(rel[-20:] ** 2)))
+    assert m["rms_rel_pct_worst10"] > m["rms_rel_pct_worst20"] > m["rms_rel_pct"]
+
+
+def test_anova_detects_a_bias_difference():
+    from gasfir.retrieval import anova_oneway, format_anova
+
+    rng = np.random.default_rng(0)
+    n = 200
+    target = np.ones(2 * n)
+    sigma = np.ones(2 * n)
+    # group A unbiased, group B biased by +0.5 (50%): ANOVA must flag it.
+    r = np.concatenate([rng.normal(0.0, 0.1, n), rng.normal(0.5, 0.1, n)])
+    groups = [
+        ("A", np.arange(2 * n) < n),
+        ("B", np.arange(2 * n) >= n),
+    ]
+    res = anova_oneway(groups, r, sigma, target)
+    assert res is not None and res["p"] < 1e-6
+    assert res["df_between"] == 1 and res["df_within"] == 2 * n - 2
+    text = format_anova(res, "group")
+    assert "F(1," in text and "p =" in text
+
+    # identical groups: no detectable difference
+    r0 = rng.normal(0.0, 0.1, 2 * n)
+    res0 = anova_oneway(groups, r0, sigma, target)
+    assert res0["p"] > 1e-3
+
+    # degenerate input: one usable group -> None
+    assert anova_oneway(groups[:1], r, sigma, target) is None
 
 
 def test_residual_metrics_empty_is_none():

@@ -138,6 +138,15 @@ def test_every_set_has_a_positive_gap():
         assert ps.values["E_g"] > 0, name
 
 
+def test_get_parameters_without_a_name_lists_the_materials():
+    """v1 behaviour: no argument returns the available materials."""
+    catalogue = get_parameters()
+    assert isinstance(catalogue, dict)
+    assert "H_diabatic" in catalogue and "SiO2_Ulmic" in catalogue
+    assert catalogue["H_diabatic"] == "hydrogen, diabatic TDSE"
+    assert list(catalogue) == sorted(catalogue)
+
+
 def test_get_parameters_names_the_alternatives_on_a_typo():
     with pytest.raises(KeyError, match="no parameter set"):
         get_parameters("SiO2_TBmBj")

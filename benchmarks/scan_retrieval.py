@@ -58,8 +58,10 @@ from gasfir.retrieval import (  # noqa: E402
     METRIC_SPECS,
     Parameters,
     RetrievalConfig,
+    anova_oneway,
     apply_bound_taper,
     cross_tabulate,
+    format_anova,
     format_validation_report,
     generate_corner_plot,
     generate_latex_report,
@@ -607,6 +609,14 @@ def main() -> None:
         help="randomly subsample the held-out set to N pulses",
     )
     ap.add_argument("--validate-only", dest="validate_only", action="store_true")
+    ap.add_argument(
+        "--validate-published",
+        dest="validate_published",
+        default=None,
+        metavar="SET",
+        help="evaluate a published parameter set (gasfir.parameter_sets name, "
+        "e.g. H_diabatic) on the held-out table; search phases are skipped",
+    )
     #: How strictly bounds are obeyed.  0 = hard walls (default).  A fraction f
     #: makes f x the box width past an edge cost 1 in chi2; inf drops the bounds.
     #: HARD_BOUNDS below are exempt -- they are physical, not guesses.
@@ -757,6 +767,25 @@ def main() -> None:
             f"  --validate-only: parameters from {prior.name} "
             f"(chi2 {stored['chi2']:.6e}), search phases skipped"
         )
+    if args.validate_published:
+        from gasfir.parameter_sets import get_parameters as _published
+
+        pub = dict(_published(args.validate_published).values)
+        e_g_pub = pub.pop("E_g", None)
+        if e_g_pub is not None and abs(e_g_pub - spec["E_g"]) > 1e-9:
+            raise SystemExit(
+                f"--validate-published: {args.validate_published} has "
+                f"E_g = {e_g_pub}, but the {args.medium} table was generated "
+                f"at E_g = {spec['E_g']}; scoring across that mismatch would "
+                f"be meaningless."
+            )
+        start_vals = dict(start_vals, **to_fit(pub))
+        args.phases = ""
+        print(
+            f"  --validate-published: parameters from "
+            f"parameter_sets[{args.validate_published!r}] = {pub}, "
+            f"search phases skipped"
+        )
     for k, v in start_vals.items():
         lo, hi = FB[k]
         params.add(k, v, vary=True, min=lo, max=hi)
@@ -897,7 +926,15 @@ def main() -> None:
     # would otherwise take the fitted parameters with it.  Every writer is
     # therefore isolated, and the failure is reported rather than raised.
     written, failed = 0, []
-    for m in ("N", "rms_rel_pct", "redchi", "median_abs_rel", "bias_rel"):
+    for m in (
+        "N",
+        "rms_rel_pct",
+        "rms_rel_pct_worst20",
+        "rms_rel_pct_worst10",
+        "redchi",
+        "median_abs_rel",
+        "bias_rel",
+    ):
         for kind, write in (
             (
                 "tex",
@@ -921,10 +958,10 @@ def main() -> None:
     for f in failed:
         print(f"    !! {f}")
 
-    print("\n  marginal strata (other axes)")
+    print("\n  marginal strata (other axes); every error column in percent")
     hdr = (
-        f"    {'stratum':<30s}{'N':>6s}{'RMS err %':>11s}{'redchi':>11s}"
-        f"{'med|rel|':>10s}{'p90|rel|':>10s}{'bias_rel':>10s}"
+        f"    {'stratum':<30s}{'N':>6s}{'RMS %':>8s}{'worst20%':>10s}"
+        f"{'worst10%':>10s}{'med %':>8s}{'p90 %':>8s}{'bias %':>8s}"
     )
     print(hdr)
     print("    " + "-" * (len(hdr) - 4))
@@ -938,10 +975,42 @@ def main() -> None:
             continue
         vstrata[name] = m
         print(
-            f"    {name:<30s}{m['N']:>6d}{m['rms_rel_pct']:>11.1f}"
-            f"{m['redchi']:>11.2f}{m['median_abs_rel']:>10.3f}"
-            f"{m['p90_abs_rel']:>10.3f}{m['bias_rel']:>+10.3f}"
+            f"    {name:<30s}{m['N']:>6d}{m['rms_rel_pct']:>8.1f}"
+            f"{m['rms_rel_pct_worst20']:>10.1f}{m['rms_rel_pct_worst10']:>10.1f}"
+            f"{m['median_abs_rel']:>8.1f}"
+            f"{m['p90_abs_rel']:>8.1f}{m['bias_rel']:>+8.1f}"
         )
+
+    # Does the systematic error depend on the axis at all?  One-way ANOVA of
+    # the signed relative error over each partition; a small p says the bias
+    # differs across that axis beyond the within-stratum scatter.
+    g_v = keldysh_of(rows_v, spec["E_g"])
+    oc_v = rows_v.FWHM_OC.to_numpy(dtype=float)
+    wl_v = rows_v.wavel.to_numpy(dtype=float)
+    npho_v = photon_order(rows_v, spec["E_g"])
+    print()
+    for axis, groups in (
+        ("duration", [(f"{c:.0f}-cycle", oc_v == c) for c in sorted(set(oc_v))]),
+        ("Keldysh gamma", gamma_bands(g_v)),
+        (
+            "photon order",
+            [
+                ("1-2 photons", (npho_v >= 1.0) & (npho_v < 2.0)),
+                ("2-4 photons", (npho_v >= 2.0) & (npho_v < 4.0)),
+                ("> 4 photons", npho_v >= 4.0),
+            ],
+        ),
+        (
+            "wavelength",
+            [
+                ("< 400 nm", wl_v < 400.0),
+                ("400-800 nm", (wl_v >= 400.0) & (wl_v < 800.0)),
+                (">= 800 nm", wl_v >= 800.0),
+            ],
+        ),
+    ):
+        print(format_anova(anova_oneway(groups, r_v, sig_v, tgt_v), axis))
+        print()
 
     all_ = vstrata["ALL held out"]
     print(

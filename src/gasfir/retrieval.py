@@ -125,6 +125,8 @@ __all__ = [
     "generate_corner_plot",
     "generate_trace_plot",
     "residual_metrics",
+    "anova_oneway",
+    "format_anova",
     "CrossTable",
     "cross_tabulate",
     "format_cross_table",
@@ -3108,16 +3110,20 @@ def generate_latex_summary(
 
 #: Metrics offered by :func:`residual_metrics`, with a display format and
 #: whether larger is worse.  ``None`` format means "choose adaptively".
+#: Every relative-error metric is reported in **percent** -- one unit for every
+#: table, so a reader never has to check whether a cell is a fraction.
 METRIC_SPECS: Dict[str, Tuple[str, Optional[str]]] = {
     "N": ("count", "d"),
     "chisqr": (r"chi2", None),
     "redchi": (r"reduced chi2", None),
     "rms_rel_pct": ("RMS relative error (%)", ".1f"),
+    "rms_rel_pct_worst20": ("RMS rel. error, worst 20% of pulses (%)", ".1f"),
+    "rms_rel_pct_worst10": ("RMS rel. error, worst 10% of pulses (%)", ".1f"),
     "rmse": ("RMSE", ".3e"),
-    "median_abs_rel": ("median |rel. error|", ".3f"),
-    "p90_abs_rel": ("p90 |rel. error|", ".3f"),
-    "max_abs_rel": ("max |rel. error|", ".3f"),
-    "bias_rel": ("mean signed rel. error", "+.3f"),
+    "median_abs_rel": ("median |rel. error| (%)", ".1f"),
+    "p90_abs_rel": ("p90 |rel. error| (%)", ".1f"),
+    "max_abs_rel": ("max |rel. error| (%)", ".1f"),
+    "bias_rel": ("mean signed rel. error (%)", "+.1f"),
 }
 
 
@@ -3147,20 +3153,113 @@ def residual_metrics(
         N=n, chisqr=chi2, redchi=chi2 / n, rmse=float(np.sqrt(np.mean(abs_err**2)))
     )
     if target is not None:
-        rel = abs_err / np.asarray(target)
+        rel_pct = 100.0 * abs_err / np.asarray(target)
         # The interpretable twin of reduced chi2.  When sigma is a fixed
         # fraction of the target -- as it is here, 1% -- the residual *is* the
         # relative error in units of that fraction, so this is exactly
         # sqrt(redchi) in percent.  Computed from rel directly so it stays
-        # correct for any other sigma convention.
+        # correct for any other sigma convention.  Every relative metric is in
+        # percent (see METRIC_SPECS).
+        worst = np.sort(np.abs(rel_pct))  # ascending; the tail is the worst
         out.update(
-            rms_rel_pct=float(100.0 * np.sqrt(np.mean(rel**2))),
-            median_abs_rel=float(np.median(np.abs(rel))),
-            p90_abs_rel=float(np.percentile(np.abs(rel), 90)),
-            max_abs_rel=float(np.max(np.abs(rel))),
-            bias_rel=float(np.mean(rel)),
+            rms_rel_pct=float(np.sqrt(np.mean(rel_pct**2))),
+            # RMS over the worst 20% / 10% of pulses in this slice: the tail a
+            # single RMS averages away, and the first number to look at when
+            # deciding whether a stratum is usable.
+            rms_rel_pct_worst20=float(
+                np.sqrt(np.mean(worst[-max(1, int(np.ceil(0.2 * n))) :] ** 2))
+            ),
+            rms_rel_pct_worst10=float(
+                np.sqrt(np.mean(worst[-max(1, int(np.ceil(0.1 * n))) :] ** 2))
+            ),
+            median_abs_rel=float(np.median(np.abs(rel_pct))),
+            p90_abs_rel=float(np.percentile(np.abs(rel_pct), 90)),
+            max_abs_rel=float(np.max(np.abs(rel_pct))),
+            bias_rel=float(np.mean(rel_pct)),
         )
     return out
+
+
+def anova_oneway(
+    row_groups: Sequence[Tuple[str, np.ndarray]],
+    r: np.ndarray,
+    sigma: np.ndarray,
+    target: np.ndarray,
+) -> Optional[Dict]:
+    """One-way ANOVA of the signed relative error across strata.
+
+    Answers one question: *does the systematic error depend on this axis?*
+    The groups partition the pulses (overlapping strata are a different tool);
+    the response is the signed relative error in percent.  A small p-value says
+    the between-stratum differences in mean error are larger than the
+    within-stratum scatter explains -- i.e. the model fails *differently* along
+    this axis, which no single pooled RMS can show.
+
+    The usual ANOVA caveats apply and matter here: the test compares *means*,
+    so it is a statement about bias, not about spread, and the within-group
+    variances are visibly unequal across strata (the F-test is only
+    approximate under that heteroscedasticity).  Treat p as a ranking of which
+    axes matter, not as a precise significance level.
+
+    Args:
+        row_groups: ``[(name, boolean mask), ...]`` -- should partition the
+            pulses; groups with fewer than 2 members are dropped.
+        r: ``(model - target)/sigma``.
+        sigma: Same convention as :func:`residual_metrics`.
+        target: Targets, for the relative error.
+
+    Returns:
+        ``dict`` with ``ss_between``, ``ss_within``, ``df_between``,
+        ``df_within``, ``F``, ``p``, and per-group ``(name, N, mean)`` rows --
+        or ``None`` when fewer than two usable groups remain.
+    """
+    rel = 100.0 * np.asarray(r) * np.asarray(sigma) / np.asarray(target)
+    parts = []
+    for name, mask in row_groups:
+        x = rel[np.asarray(mask)]
+        x = x[np.isfinite(x)]
+        if x.size >= 2:
+            parts.append((name, x))
+    if len(parts) < 2:
+        return None
+
+    all_x = np.concatenate([x for _, x in parts])
+    grand = float(np.mean(all_x))
+    ss_between = float(sum(x.size * (np.mean(x) - grand) ** 2 for _, x in parts))
+    ss_within = float(sum(np.sum((x - np.mean(x)) ** 2) for _, x in parts))
+    df_b = len(parts) - 1
+    df_w = int(all_x.size - len(parts))
+    F = (ss_between / df_b) / max(ss_within / df_w, 1e-300)
+    try:
+        from scipy.stats import f as f_dist
+
+        p = float(f_dist.sf(F, df_b, df_w))
+    except ImportError:  # pragma: no cover - scipy ships with the fit extras
+        p = float("nan")
+    return dict(
+        ss_between=ss_between,
+        ss_within=ss_within,
+        df_between=df_b,
+        df_within=df_w,
+        F=float(F),
+        p=p,
+        groups=[(name, int(x.size), float(np.mean(x))) for name, x in parts],
+    )
+
+
+def format_anova(result: Optional[Dict], axis: str) -> str:
+    """Render :func:`anova_oneway` as a compact aligned text block."""
+    if result is None:
+        return f"  ANOVA by {axis}: fewer than two usable strata"
+    lines = [f"  ANOVA of signed relative error (%) by {axis}"]
+    for name, n, mean in result["groups"]:
+        lines.append(f"    {name:<22s} N={n:<5d} mean {mean:+7.1f} %")
+    lines.append(
+        f"    F({result['df_between']}, {result['df_within']}) = "
+        f"{result['F']:.1f},  p = {result['p']:.2e}"
+        + ("   <-- bias depends on this axis" if result["p"] < 0.01 else "")
+    )
+    return "\n".join(lines)
 
 
 @dataclass
