@@ -4,7 +4,7 @@ All notable changes to this project are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this project uses
 [semantic versioning](https://semver.org/).
 
-## [2.0.0] - 2026-10-30
+## [2.0.0] - 2026-11-16
 
 GASFIR v2.0 is a complete JAX-native architecture succeeding GASFIR v1.0.2,
 making the strong-field ionization kernel, pulse representations, and
@@ -61,6 +61,18 @@ CPUs and GPUs.
   detection** for SLURM clusters.
 - **Spectral `dT` selection**: excursion step chosen from the p90 cumulative
   power spectrum, reducing work by 40% at better accuracy.
+- **Anisotropic media end to end**: full `(3, 3)` inverse-mass and Stark
+  polarizability tensors through `contract_medium` (batched), automatic
+  projection of a diagonal crystal mass tensor onto off-diagonal terms for
+  tilted orthogonal pulses, automatic polarization-dimension inference,
+  elliptical pulse helpers, and NPS orthogonal-polarization / probe-polarization
+  benchmarks.  The anisotropic kernel derivation is written out in
+  `derivations/anisotropic_gasfir_derivation.tex` and machine-verified step by
+  step by `derivations/verify_anisotropic_derivation.py` (SymPy).
+- **Theory documentation**: `docs/theory/model.rst` states the full v2 model
+  (rate integral, field quantities, phase, pre-exponential, parameter table)
+  with a measured validity discussion of the quasi-static and cycle-averaged
+  saddle-point reductions.
 
 ### Changed
 
@@ -88,4 +100,9 @@ CPUs and GPUs.
   forward step lands in a non-finite region.
 - **`save_result` / `load_result`** now round-trip `Parameter.taper`, `snap`,
   `snap_joint`, and `chisqr_snapped`.
+- **Batched saddle-point rates returned scattered NaNs** under fused XLA CPU
+  codegen: `jnp.abs` on complex128 evaluates as 0/0 at the origin once fused,
+  which poisoned `solve_saddle` whenever a Newton step hit exact convergence.
+  All complex magnitudes now go through `hypot`; batched `quasistatic_rate` is
+  all-finite across every stored parameter set (regression-tested).
 - **`run_local_polish`** resets `_TANGENT_WIDTH` to `0` on exit.
