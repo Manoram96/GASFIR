@@ -226,6 +226,46 @@ def test_gasfir_f_is_differentiable_in_the_parameters():
     assert np.isfinite(d) and d != 0.0
 
 
+# --- cycle average against the grid kernel ----------------------------------
+
+
+def test_cycle_averaged_rate_matches_the_grid_kernel():
+    """End-to-end: the saddle-point cycle average against the exact kernel.
+
+    The grid kernel on a long flat-top pulse is the production path and makes
+    no saddle-point approximation; averaging its sub-cycle rate over the
+    central cycle is the same observable that ``cycle_averaged_rate``
+    approximates.  At 800 nm / 1e14 W/cm^2 (gamma ~ 1.07) the two agree to
+    ~1%; the 5% tolerance leaves room for the asymptotics without letting a
+    real error (a factor, a wrong moment, a lost tail) through.
+
+    This is the test that was missing when the batched-NaN bug shipped: no
+    other test compared the saddle-point modules against the grid kernel.
+    """
+    from gasfir.observables import ionization_rate
+    from gasfir.parameter_sets import get_parameters
+    from gasfir.pulses import FlatTopPulse
+
+    params = get_parameters("H_QS").to_kernel_params()
+    omega = float(AU.wavelength_nm_to_omega_au(800.0))
+    period = 2.0 * np.pi / omega
+    E0 = float(AU.intensity_Wcm2_to_field_au(1e14))
+
+    pulse = FlatTopPulse(
+        E0 / omega, 0.0, omega, rise_fall_time=3 * period, flat_time=4 * period
+    )
+    t, rate = ionization_rate(pulse, "H_QS", return_time=True, dt=2.0, dT=0.25)
+    t, rate = np.asarray(t), np.asarray(rate)
+    mask = (t >= -period / 2) & (t <= period / 2)
+    grid_avg = np.trapezoid(rate[mask], t[mask]) / (t[mask][-1] - t[mask][0])
+
+    from gasfir.keldysh import cycle_averaged_rate_with_bound
+
+    mean, bound = cycle_averaged_rate_with_bound(E0, omega, params)
+    assert float(bound) < 1e-3  # the discarded tail must be negligible here
+    assert float(mean) == pytest.approx(grid_avg, rel=0.05)
+
+
 # --- ADK / SFA helpers -----------------------------------------------------
 
 
