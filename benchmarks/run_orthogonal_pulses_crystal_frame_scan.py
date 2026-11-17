@@ -1,18 +1,22 @@
 import os
+
 os.environ["MPLCONFIGDIR"] = "/tmp/matplotlib"
 import time
-import numpy as np
+
 import matplotlib
+import numpy as np
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 from gasfir import (
-    create_pulse,
     SumOfPulses,
-    prepare_batch,
-    ionization_probability_batch,
+    create_pulse,
     get_parameters,
+    ionization_probability_batch,
+    prepare_batch,
 )
+
 
 def main():
     t_start = time.perf_counter()
@@ -43,12 +47,16 @@ def main():
         pump = create_pulse(800.0, 2.5e13, 0.0, 2.0, polarization=e1)
         probe = create_pulse(800.0, 2.5e12, 0.0, 2.0, polarization=e2)
 
-        pulses = [pump, probe] + [SumOfPulses([pump, probe], delays=[0.0, tau]) for tau in delays_au]
+        pulses = [pump, probe] + [
+            SumOfPulses([pump, probe], delays=[0.0, tau]) for tau in delays_au
+        ]
 
         t0 = time.perf_counter()
         # prepare_batch receives the (3, 3) crystal tensor and automatically projects
         # it into the 2D joint polarization frame of the pulses
-        fields_batch, grid = prepare_batch(pulses, inv_mass=m_crystal_inv, dt=2.0, dT=0.0625, refine=1)
+        fields_batch, grid = prepare_batch(
+            pulses, inv_mass=m_crystal_inv, dt=2.0, dT=0.0625, refine=1
+        )
         t_prep = time.perf_counter() - t0
 
         # The effective mass tensor for the sum of pulses (index 2 in batch)
@@ -68,7 +76,11 @@ def main():
         print()
 
     # Plot results
-    plt.style.use("seaborn-v0_8-whitegrid" if "seaborn-v0_8-whitegrid" in plt.style.available else "default")
+    plt.style.use(
+        "seaborn-v0_8-whitegrid"
+        if "seaborn-v0_8-whitegrid" in plt.style.available
+        else "default"
+    )
     fig, ax = plt.subplots(figsize=(9, 5.5), dpi=150)
 
     colors = {0: "#1f77b4", 15: "#ff7f0e", 30: "#2ca02c", 45: "#d62728"}
@@ -82,7 +94,11 @@ def main():
 
     ax.set_xlabel(r"Pump-Probe Delay $\tau$ (fs)", fontsize=11)
     ax.set_ylabel(r"$\Delta P(\tau) \times 10^5$", fontsize=11)
-    ax.set_title(r"Emergence of Off-Diagonal Mass Tensor from Orthogonal Pulses Tilted in Anisotropic Crystal", fontsize=11, fontweight="bold")
+    ax.set_title(
+        r"Emergence of Off-Diagonal Mass Tensor from Orthogonal Pulses Tilted in Anisotropic Crystal",
+        fontsize=11,
+        fontweight="bold",
+    )
     ax.grid(True, alpha=0.3, ls=":")
     ax.legend(frameon=True, facecolor="white", edgecolor="#cccccc", fontsize=10)
     plt.tight_layout()
@@ -92,6 +108,7 @@ def main():
     fig.savefig(out_path, dpi=200)
     print(f"Saved plot to {out_path}")
     print(f"Total time elapsed: {time.perf_counter() - t_start:.2f} s")
+
 
 if __name__ == "__main__":
     main()

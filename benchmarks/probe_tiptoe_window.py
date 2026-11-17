@@ -58,7 +58,8 @@ VARIANTS = [
 
 
 def run_variant(args) -> dict:
-    import gasfir  # noqa: F401  (sets the XLA flags before jax initialises)
+    # gasfir sets the XLA flags, so it must be imported before jax.
+    import gasfir  # noqa: F401  # isort: skip
     import jax
     import jax.numpy as jnp
 

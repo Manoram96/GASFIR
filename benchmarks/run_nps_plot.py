@@ -1,19 +1,23 @@
 import os
+
 os.environ["MPLCONFIGDIR"] = "/tmp/matplotlib"
 import time
-import numpy as np
+
 import matplotlib
+import numpy as np
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 from gasfir import (
-    create_pulse,
     SumOfPulses,
-    prepare_batch,
     contract_medium,
-    ionization_probability_batch,
+    create_pulse,
     get_parameters,
+    ionization_probability_batch,
+    prepare_batch,
 )
+
 
 def main():
     t_start = time.perf_counter()
@@ -27,7 +31,9 @@ def main():
     delays_au = delays_fs * 41.341374575751
 
     # Entire batch in one pass: pump alone, probe alone, followed by sum of pulses at each delay
-    pulses = [pump, probe] + [SumOfPulses([pump, probe], delays=[0.0, tau]) for tau in delays_au]
+    pulses = [pump, probe] + [
+        SumOfPulses([pump, probe], delays=[0.0, tau]) for tau in delays_au
+    ]
 
     print(f"1. Precomputing fields for {len(pulses)} pulses in batch...")
     t0 = time.perf_counter()
@@ -62,7 +68,9 @@ def main():
     p_aniso_A.block_until_ready()
     p_aniso_B.block_until_ready()
     t_eval = time.perf_counter() - t0
-    print(f"   Evaluated 3 x {len(pulses)} = {3*len(pulses)} pulses in {t_eval:.2f} s ({t_eval/(3*len(pulses))*1e3:.1f} ms/pulse)")
+    print(
+        f"   Evaluated 3 x {len(pulses)} = {3*len(pulses)} pulses in {t_eval:.2f} s ({t_eval/(3*len(pulses))*1e3:.1f} ms/pulse)"
+    )
 
     # 4. Extract Signals
     p_pump_iso = float(p_iso[0])
@@ -76,15 +84,45 @@ def main():
 
     # 5. Plot Results
     print("4. Plotting results...")
-    plt.style.use("seaborn-v0_8-whitegrid" if "seaborn-v0_8-whitegrid" in plt.style.available else "default")
+    plt.style.use(
+        "seaborn-v0_8-whitegrid"
+        if "seaborn-v0_8-whitegrid" in plt.style.available
+        else "default"
+    )
     fig, ax = plt.subplots(figsize=(8.5, 5.0), dpi=150)
-    ax.plot(delays_fs, delta_p_iso, label=r"Isotropic ($m_{xx}^{-1}=2.0, m_{yy}^{-1}=2.0$ a.u.)", color="#1f77b4", lw=2)
-    ax.plot(delays_fs, delta_p_A, label=r"Anisotropic A ($m_{xx}^{-1}=2.0, m_{yy}^{-1}=0.67$ a.u.)", color="#2ca02c", lw=2)
-    ax.plot(delays_fs, delta_p_B, label=r"Anisotropic B ($m_{xx}^{-1}=0.67, m_{yy}^{-1}=2.0$ a.u.)", color="#d62728", lw=2, ls="--")
+    ax.plot(
+        delays_fs,
+        delta_p_iso,
+        label=r"Isotropic ($m_{xx}^{-1}=2.0, m_{yy}^{-1}=2.0$ a.u.)",
+        color="#1f77b4",
+        lw=2,
+    )
+    ax.plot(
+        delays_fs,
+        delta_p_A,
+        label=r"Anisotropic A ($m_{xx}^{-1}=2.0, m_{yy}^{-1}=0.67$ a.u.)",
+        color="#2ca02c",
+        lw=2,
+    )
+    ax.plot(
+        delays_fs,
+        delta_p_B,
+        label=r"Anisotropic B ($m_{xx}^{-1}=0.67, m_{yy}^{-1}=2.0$ a.u.)",
+        color="#d62728",
+        lw=2,
+        ls="--",
+    )
 
     ax.set_xlabel(r"Pump-Probe Delay $\tau$ (fs)", fontsize=11)
-    ax.set_ylabel(r"$\Delta P(\tau) = P_{\mathrm{pump+probe}}(\tau) - P_{\mathrm{pump}}$", fontsize=11)
-    ax.set_title(r"Orthogonal Polarization Transient Ionization (NPS-like) in $\mathrm{SiO}_2$", fontsize=12, fontweight="bold")
+    ax.set_ylabel(
+        r"$\Delta P(\tau) = P_{\mathrm{pump+probe}}(\tau) - P_{\mathrm{pump}}$",
+        fontsize=11,
+    )
+    ax.set_title(
+        r"Orthogonal Polarization Transient Ionization (NPS-like) in $\mathrm{SiO}_2$",
+        fontsize=12,
+        fontweight="bold",
+    )
     ax.grid(True, alpha=0.3, ls=":")
     ax.legend(frameon=True, facecolor="white", edgecolor="#cccccc", fontsize=10)
     plt.tight_layout()
@@ -94,6 +132,7 @@ def main():
     fig.savefig(out_path, dpi=200)
     print(f"   Successfully saved plot to {out_path}")
     print(f"Total time elapsed: {time.perf_counter() - t_start:.2f} s")
+
 
 if __name__ == "__main__":
     main()

@@ -26,7 +26,7 @@ from __future__ import annotations
 import functools
 import warnings
 from dataclasses import dataclass
-from typing import Optional, Sequence
+from typing import Any, Literal, Optional, Sequence, overload
 
 import jax
 import jax.numpy as jnp
@@ -1362,6 +1362,34 @@ def _direction_to_unit_3d(uvw, cell=None) -> np.ndarray:
     return vec / norm
 
 
+# The overloads tell the type checker how many values come back: two by
+# default, three with return_basis=True.
+@overload
+def resolve_polarization(
+    polarization=...,
+    *,
+    ellipticity=...,
+    angle_deg: float = ...,
+    minor_axis=...,
+    cell=...,
+    n_pol: int | None = ...,
+    return_basis: Literal[False] = ...,
+) -> tuple[jnp.ndarray, jnp.ndarray]: ...
+
+
+@overload
+def resolve_polarization(
+    polarization=...,
+    *,
+    ellipticity=...,
+    angle_deg: float = ...,
+    minor_axis=...,
+    cell=...,
+    n_pol: int | None = ...,
+    return_basis: Literal[True],
+) -> tuple[jnp.ndarray, jnp.ndarray, np.ndarray]: ...
+
+
 def resolve_polarization(
     polarization=None,
     *,
@@ -1697,7 +1725,7 @@ def _ensure_kernel_params(params):
         return params.to_kernel_params()
     if isinstance(params, dict):
         allowed = set(KernelParams._fields)
-        kw = {}
+        kw: dict[str, Any] = {}
         for k, v in params.items():
             if k in allowed:
                 arr = jnp.asarray(v, dtype=jnp.float64)
@@ -2032,6 +2060,7 @@ class PumpProbe:
             )
             return _precompute_fields(combined, grid=grid, refine=int(refine))
 
+        chunk: int | None
         if chunk_size == "auto":
             from .resources import plan_delay_chunk
 

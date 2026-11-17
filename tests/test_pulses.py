@@ -597,7 +597,6 @@ def test_matrix_m_eff_and_alpha_in_kernel_params_and_parameter_set():
         ionization_probability_batch,
     )
     from gasfir.parameter_sets import ParameterSet
-
     from gasfir.pulses import project_tensor, pulse_basis
 
     m_eff_3x3 = np.diag([0.25, 0.50, 0.80])

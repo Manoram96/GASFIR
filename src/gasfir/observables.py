@@ -18,6 +18,7 @@ parameters change.
 from __future__ import annotations
 
 import functools
+from typing import Any
 
 import jax
 import jax.numpy as jnp
@@ -241,7 +242,7 @@ def _resolve_params(params) -> KernelParams:
 
         return get_parameters(params).to_kernel_params()
     if isinstance(params, dict):
-        kw = {}
+        kw: dict[str, Any] = {}
         for k, v in params.items():
             if k in KernelParams._fields:
                 arr = jnp.asarray(v, dtype=jnp.float64)
