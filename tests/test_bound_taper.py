@@ -95,7 +95,10 @@ def test_search_bounds_widen_by_three_tapers():
 def test_search_bounds_unchanged_for_a_hard_bound():
     p = Parameters()
     p.add("a", 0.0, vary=True, min=0.0, max=10.0)
-    assert p.search_bounds() == pytest.approx(p.bounds())
+    # Compare the arrays one at a time: pytest.approx does not accept a tuple
+    # of arrays (newer pytest raises TypeError on nested data structures).
+    for got, want in zip(p.search_bounds(), p.bounds()):
+        np.testing.assert_allclose(got, want)
 
 
 def test_infinite_taper_removes_the_bound():
