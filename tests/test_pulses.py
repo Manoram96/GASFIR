@@ -703,3 +703,31 @@ def test_ponderomotive_energy_is_the_cycle_average_for_any_ellipticity():
     assert e30.ponderomotive_energy() == pytest.approx(
         e0.ponderomotive_energy(), rel=2e-3
     )
+
+
+def test_pump_probe_signals_accept_a_medium_name():
+    """``tiptoe.signal("H_diabatic", delays)`` as the README and user guide show.
+
+    The pump--probe methods had their own parameter converter without the
+    medium-name branch, so every documented pump--probe example raised
+    TypeError.  A name must give the same signal as the parameter set.
+    """
+    from gasfir import NPS, TIPTOE
+    from gasfir.pulses import _ensure_kernel_params
+
+    assert _ensure_kernel_params("H_diabatic") == (
+        get_parameters("H_diabatic").to_kernel_params()
+    )
+
+    pump = create_pulse(400.0, 1e14, 0.0, 1.0)
+    probe = create_pulse(400.0, 1e10, 0.0, 1.0)
+    delays = np.array([-20.0, 20.0])
+    tiptoe = TIPTOE(pump, probe)
+    by_name = tiptoe.signal("H_diabatic", delays)
+    by_set = tiptoe.signal(get_parameters("H_diabatic"), delays)
+    np.testing.assert_array_equal(np.asarray(by_name), np.asarray(by_set))
+
+    nps = NPS(pump, probe)
+    by_name = nps.signal("SiO2_Ulmic", delays, gate_only=True)
+    by_set = nps.signal(get_parameters("SiO2_Ulmic"), delays, gate_only=True)
+    np.testing.assert_array_equal(np.asarray(by_name), np.asarray(by_set))

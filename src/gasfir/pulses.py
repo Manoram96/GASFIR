@@ -26,7 +26,7 @@ from __future__ import annotations
 import functools
 import warnings
 from dataclasses import dataclass
-from typing import Any, Literal, Optional, Sequence, overload
+from typing import Literal, Optional, Sequence, overload
 
 import jax
 import jax.numpy as jnp
@@ -1716,30 +1716,16 @@ def _resolve_eg_au(E_g=None, params=None) -> float:
 
 
 def _ensure_kernel_params(params):
-    """Coerce a ParameterSet, KernelParams, or dict into a KernelParams."""
-    from .kernel import KernelParams
+    """Coerce ``KernelParams``, ``ParameterSet``, ``dict`` or a medium name ``str``.
 
-    if isinstance(params, KernelParams):
-        return params
-    if hasattr(params, "to_kernel_params"):
-        return params.to_kernel_params()
-    if isinstance(params, dict):
-        allowed = set(KernelParams._fields)
-        kw: dict[str, Any] = {}
-        for k, v in params.items():
-            if k in allowed:
-                arr = jnp.asarray(v, dtype=jnp.float64)
-                kw[k] = (
-                    float(v) if arr.ndim == 0 and not isinstance(v, jax.Array) else arr
-                )
-        if "inv_mass" in params and "m_eff" not in params:
-            kw["m_eff"] = jnp.linalg.inv(
-                jnp.asarray(params["inv_mass"], dtype=jnp.float64)
-            )
-        return KernelParams(**kw)
-    raise TypeError(
-        f"Expected KernelParams, ParameterSet, or dict; got {type(params)!r}"
-    )
+    The pump--probe methods share :func:`gasfir.observables._resolve_params`
+    rather than keeping their own copy.  An earlier copy here lacked the
+    medium-name branch, so ``tiptoe.signal("H_diabatic", delays)`` -- the call
+    the README and user guide show -- raised ``TypeError``.
+    """
+    from .observables import _resolve_params
+
+    return _resolve_params(params)
 
 
 #: Extra time, in a.u., added on each side of the pump's interval to form the
@@ -2143,8 +2129,9 @@ class PumpProbe:
         array of shape ``(n_delays, n_pol)`` in atomic units.
 
         Args:
-            params: :class:`~gasfir.kernel.KernelParams` or
-                :class:`~gasfir.parameter_sets.ParameterSet`.
+            params: :class:`~gasfir.kernel.KernelParams`,
+                :class:`~gasfir.parameter_sets.ParameterSet`, a ``dict``, or a
+                stored medium name such as ``"SiO2_Ulmic"``.
             delays: Delay array in a.u. (ignored if ``batch`` is supplied).
             batch: Precomputed :class:`PumpProbeBatch`.
             inv_mass: Optional ``(n_pol, n_pol)`` inverse effective-mass tensor
