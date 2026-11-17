@@ -156,24 +156,16 @@ IONIZATION_POTENTIALS_EV: dict[str, float] = {
 #: Alias retained for v1 compatibility.
 IONIZATION_POTENTIALS_eV = IONIZATION_POTENTIALS_EV
 
-#: Dataset target ionization potentials / bandgaps in eV, extending the NIST
-#: table with the simulation-specific species used in stored TDSE/haCC tables.
+#: Dataset target ionization potentials / bandgaps in eV: the NIST table plus
+#: the simulation-specific species used in stored TDSE/haCC tables.  Element
+#: symbols take the NIST value (real hydrogen is 13.5984 eV, not 0.5 Ha; use a
+#: parameter-set name such as ``"H_diabatic"`` for the TDSE value).
 IP_EV: dict[str, float] = {
     **IONIZATION_POTENTIALS_EV,
-    "H": 13.6057,
-    "He": 24.587,
     "He_Hacc5": 24.59,
-    "Ne": 21.564,
-    "Kr": 14.0,
-    "Xe": 12.13,
-    "Ar": 15.7596,
     "H2_Hacc5": 15.439,
     "CO_Hacc5": 14.3,
     "N2_Hacc5": 14.531,
-    "Rb": 4.1771,
-    "Cs": 3.8939,
-    "Fr": 4.0727,
-    "K": 4.3407,
     "SiO2": 8.96,
 }
 
