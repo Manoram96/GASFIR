@@ -112,8 +112,8 @@ def keldysh_f(gamma):
     exact = (1.0 + 1.0 / (2.0 * safe**2)) * jnp.arcsinh(safe) - jnp.sqrt(
         1.0 + safe**2
     ) / (2.0 * safe)
-    # f = 2g/3 - 2g^3/15 + 3g^5/70 - ...
-    series = (2.0 / 3.0) * gamma * (1.0 - gamma**2 / 5.0 + 3.0 * gamma**4 / 70.0)
+    # f = 2g/3 - g^3/15 + 3g^5/140 - ... = (2g/3)(1 - g^2/10 + 9g^4/280 - ...)
+    series = (2.0 / 3.0) * gamma * (1.0 - gamma**2 / 10.0 + 9.0 * gamma**4 / 280.0)
     return jnp.where(small, series, exact)
 
 
@@ -284,16 +284,21 @@ def tong_lin_alpha_equivalent(params: KernelParams):
 def adk_matching_a4(Ip, Z: float = 1.0, m: int = 0):
     r"""The ``a4`` that would give GASFIR ADK's Coulomb field-scaling.
 
-    GASFIR's peak-field prefactor scales as :math:`E_0^{7/2+a_4}`; ADK's Coulomb
-    factor as :math:`E_0^{-(2n^*-|m|-1)}`.  Equating,
-    :math:`a_4 = |m| - 2n^* - 5/2`.
+    GASFIR's rate at the field maximum scales as :math:`E_0^{3+a_4}` in the
+    tunnelling limit: :math:`E_0^{7/2+a_4}` from the pre-exponential
+    (:math:`\Theta^{3/2+a_4}` with :math:`\Theta_s \propto E_0`, times
+    :math:`E_+E_- \propto E_0^2`) and :math:`E_0^{-1/2}` from the saddle width
+    :math:`\sqrt{2\pi/(-\phi'')}` with :math:`\phi'' \propto E_0`.  ADK's
+    Coulomb factor scales as :math:`E_0^{-(2n^*-|m|-1)}`.  Equating,
+    :math:`a_4 = |m| - 2n^* - 2`, which :func:`prefactor_field_power`
+    confirms numerically.
 
     Note this matches the *power only*.  PPT replaces :math:`F` by
     :math:`F\sqrt{1+\gamma^2}`, which GASFIR's ``a4`` term cannot reproduce, so
     the two still diverge at finite :math:`\gamma`.
     """
     n_star = Z / jnp.sqrt(2.0 * Ip)
-    return abs(m) - 2.0 * n_star - 2.5
+    return abs(m) - 2.0 * n_star - 2.0
 
 
 def sfa_params(E_g, a0=1.0, a1=1e-9, a4=0.0):

@@ -27,8 +27,8 @@ pulses and pump–probe delays, and runs unchanged on CPUs and GPUs:
 - **Precomputed pump–probe, TIPTOE, and NPS setups.** `PumpProbe`, `TIPTOE`, and
   `NPS` precompute the shared grid and field integrals across an entire delay scan
   with bandgap-aware Nyquist delay sampling (`return_delay_array`), evaluating
-  differential ionization yields or orthogonal residual drift currents in one
-  vectorized pass.
+  differential ionization yields or orthogonal residual drift currents in
+  vectorized, memory-budgeted batches.
 - **2.87× faster than GASFIR v1.x on CPU** per 51-pulse evaluation (556 ms vs.
   1593 ms), and **444× faster on an NVIDIA A100 GPU** than a single CPU core on
   100-pulse batches (904 pulses/s).

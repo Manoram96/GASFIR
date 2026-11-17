@@ -158,8 +158,8 @@ so the field and its integrals stay differentiable.
 
 For delay scans, :class:`~gasfir.PumpProbe` (along with the convenience subclasses
 :class:`~gasfir.TIPTOE` and :class:`~gasfir.NPS`) precomputes the shared
-:class:`~gasfir.Grid` and ``ContractedFields`` batch across all delays in a single
-vectorised ``jax.vmap`` pass, and selects the delay step using Nyquist sampling for
+:class:`~gasfir.Grid` and ``ContractedFields`` batch across all delays in
+vectorised, memory-budgeted batches, and selects the delay step using Nyquist sampling for
 the highest frequency scale among the pump carrier, probe carrier, and the
 material's bandgap / ionization potential :math:`E_g`:
 

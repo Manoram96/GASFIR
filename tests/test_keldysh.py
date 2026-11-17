@@ -97,15 +97,35 @@ def test_f_is_continuous_across_the_series_switch():
 
     Comparing f on either side is not enough on its own: gamma differs by 2h, and
     df/dgamma -> 2/3 there, so f legitimately differs by 2h*2/3 whether or not
-    there is a seam.  Subtracting that leaves the discontinuity itself, measured
-    at 6.7e-11 -- i.e. rounding, not a step.
+    there is a seam.  Subtracting that leaves the discontinuity itself.
+
+    Regression note: this seam once measured 6.7e-11 and was recorded as
+    rounding.  It was not -- it was exactly (2 gamma/3)(gamma^2/10) at
+    gamma = 1e-3, the signature of wrong series coefficients (gamma^2/5 where
+    the Keldysh expansion has gamma^2/10).  With the correct series the seam
+    is at the 1e-13 level, and the tolerance now excludes the old bug.
     """
     h = 1e-9
     lo = float(keldysh_f(1e-3 - h))
     hi = float(keldysh_f(1e-3 + h))
     expected_slope_effect = 2.0 * h * (2.0 / 3.0)
     seam = abs((hi - lo) - expected_slope_effect)
-    assert seam < 1e-9, f"branch switch is discontinuous by {seam:.2e}"
+    assert seam < 1e-11, f"branch switch is discontinuous by {seam:.2e}"
+
+
+def test_small_gamma_series_matches_the_exact_branch():
+    """The series must agree with the exact expression where both are healthy.
+
+    At gamma = 0.01-0.05 the exact branch still has ~10 good digits, so it
+    checks the series coefficients themselves (the gamma^2 term contributes
+    1e-5 relative at gamma = 0.01 -- far above the comparison noise).
+    """
+    for g in (0.01, 0.02, 0.05):
+        exact = float(
+            (1.0 + 1.0 / (2.0 * g**2)) * np.arcsinh(g) - np.sqrt(1.0 + g**2) / (2.0 * g)
+        )
+        series = float((2.0 / 3.0) * g * (1.0 - g**2 / 10.0 + 9.0 * g**4 / 280.0))
+        assert series == pytest.approx(exact, rel=1e-8), g
 
 
 def test_f_is_differentiable_including_at_small_gamma():

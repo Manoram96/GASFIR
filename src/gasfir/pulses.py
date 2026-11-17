@@ -66,7 +66,9 @@ def _freeze_basis(basis) -> Optional[tuple]:
     if arr.ndim == 1:
         arr = arr[:, None]
     if arr.ndim != 2 or arr.shape[0] != 3 or not (1 <= arr.shape[1] <= 3):
-        raise ValueError(f"basis must have shape (3, k) with k in 1..3; got {arr.shape}")
+        raise ValueError(
+            f"basis must have shape (3, k) with k in 1..3; got {arr.shape}"
+        )
     gram = arr.T @ arr
     if not np.allclose(gram, np.eye(arr.shape[1]), atol=1e-10):
         raise ValueError("basis columns must be orthonormal")
@@ -1674,9 +1676,7 @@ def _ensure_kernel_params(params):
             if k in allowed:
                 arr = jnp.asarray(v, dtype=jnp.float64)
                 kw[k] = (
-                    float(v)
-                    if arr.ndim == 0 and not isinstance(v, jax.Array)
-                    else arr
+                    float(v) if arr.ndim == 0 and not isinstance(v, jax.Array) else arr
                 )
         if "inv_mass" in params and "m_eff" not in params:
             kw["m_eff"] = jnp.linalg.inv(
@@ -1714,9 +1714,9 @@ class PumpProbe:
 
     Combines a fixed ``pump`` pulse with a time-delayed ``probe`` pulse,
     supports both ``"collinear"`` (same polarization) and ``"orthogonal"``
-    (perpendicular 2-D polarization) geometries, precomputes the entire delay
-    scan onto a shared :class:`~gasfir.grids.Grid` in one vectorised pass, and
-    evaluates:
+    (perpendicular 2-D polarization) geometries, precomputes the delay scan
+    onto a shared :class:`~gasfir.grids.Grid` in vectorised, memory-budgeted
+    batches (see :meth:`precompute`), and evaluates:
 
     * **Total ionization probability** :math:`P(\tau)` across all delays.
     * **TIPTOE signal** (``mode="tiptoe"``, collinear):

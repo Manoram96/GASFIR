@@ -28,7 +28,7 @@ tensors.
 :class:`~gasfir.pulses.TIPTOE`, and :class:`~gasfir.pulses.NPS` precompute the shared grid and
 field integrals across an entire delay scan with bandgap-aware Nyquist delay
 sampling, evaluating differential ionization yields or orthogonal drift currents
-in one vectorized pass.
+in vectorized, memory-budgeted batches.
 
 **Parameter retrieval and validation.** The three-phase retrieval pipeline
 (CMA-ES global search, Levenberg--Marquardt local polish, and Goodman--Weare
