@@ -595,6 +595,10 @@ class RetrievalResult:
     lnprob: Optional[np.ndarray] = None
     #: ``(n_steps, n_walkers, n_dim)`` -- what generate_trace_plot needs.
     chain: Optional[np.ndarray] = None
+    #: ``(n_steps, n_walkers)`` log-probabilities of ``chain``, so that
+    #: :func:`post_process_mcmc` can still find the best sample after
+    #: re-slicing the burn-in.
+    chain_lnprob: Optional[np.ndarray] = None
     acceptance_fraction: Optional[float] = None
     val_stats: Dict = field(default_factory=dict)
     global_result: object = field(default=None, repr=False)
@@ -1715,6 +1719,10 @@ def run_mcmc(
     else:
         out = params.updated(median)
     out.set_stderr(np.std(flat, axis=0))
+    # The highest-posterior point of the whole chain, burn-in included: a
+    # point estimate is not a sample from the posterior, so burn-in does not
+    # disqualify it.  Rounding starts from here, not from the medians.
+    best = _best_sample(chain, lnp)
     info = dict(
         method="ensemble-mcmc",
         n_walkers=n_walk,
@@ -1738,8 +1746,60 @@ def run_mcmc(
         chain=chain,
         chain_lnprob=lnp,
         covar=np.cov(flat, rowvar=False),
+        best_sample=None if best is None else best[0],
+        best_lnprob=None if best is None else best[1],
     )
     return out, info
+
+
+def _best_sample(
+    samples: Optional[np.ndarray], lnprob: Optional[np.ndarray]
+) -> Optional[Tuple[np.ndarray, float]]:
+    """The sample with the highest log-probability, with that log-probability.
+
+    ``samples`` may be ``(n, d)`` or ``(n_steps, n_walkers, d)``; ``lnprob``
+    has the matching leading shape.  ``None`` when there is nothing to pick
+    from: no log-probabilities, mismatched sizes, or none finite.
+    """
+    if samples is None or lnprob is None:
+        return None
+    s = np.asarray(samples, dtype=float)
+    s = s.reshape(-1, s.shape[-1])
+    lp = np.asarray(lnprob, dtype=float).reshape(-1)
+    if lp.size != s.shape[0] or not np.any(np.isfinite(lp)):
+        return None
+    i = int(np.argmax(np.where(np.isfinite(lp), lp, -np.inf)))
+    return s[i].copy(), float(lp[i])
+
+
+def _snap_start(
+    residual_fn: Callable,
+    params: Parameters,
+    candidates: Sequence[Tuple[str, Optional[np.ndarray]]],
+) -> Tuple[Parameters, str]:
+    """The candidate point with the lowest chi2, as a copy of ``params``.
+
+    After sampling, ``params`` holds the posterior medians.  On a correlated
+    ridge the point made of the marginal medians can lie well off the best fit
+    (v1, SiO2_TBmBJ: chi2 12.2 at the optimum, 278 after rounding the medians),
+    so joint rounding must start from a best point instead.  The candidates are
+    the optimum sampling started from and the chain's highest-posterior sample;
+    they are compared on the unpenalised chi2 that rounding itself uses.  The
+    error bars of ``params`` are kept.
+    """
+    f = _free_residual(residual_fn, params)
+    best_label, best_x, best_chi2 = "posterior median", None, np.inf
+    for label, x in candidates:
+        if x is None:
+            continue
+        x = np.asarray(x, dtype=float)
+        r = np.asarray(f(params.updated(x).to_vector()), dtype=float)
+        c = float(r @ r)
+        if np.isfinite(c) and c < best_chi2:
+            best_label, best_x, best_chi2 = label, x, c
+    if best_x is None:
+        return params, best_label
+    return params.updated(best_x), best_label
 
 
 def validation_metrics(
@@ -1891,7 +1951,11 @@ def snap_jointly(
     region.  Here each parameter is instead rounded inside its *conditional*
     uncertainty given those already rounded, and the rest are moved to follow:
 
-    1. Start from the current (best-fit) values, not the marginal medians.
+    1. Start from ``params`` as given, which should be a best-fit point, not
+       the marginal medians.  After sampling, :func:`retrieve` passes the
+       better (lower chi2) of the optimum sampling started from and the
+       highest-posterior sample; :func:`post_process_mcmc` passes the
+       highest-posterior sample.
     2. Round least-constrained first, by ``sigma / |value|``, unless ``order``
        is given.  The loosest parameter can absorb the most tidying, and doing
        it first leaves the tightly-determined ones the most room to respond.
@@ -2074,6 +2138,8 @@ def format_snap_report(report: Dict[str, Any]) -> str:
         )
     verdict = "accepted" if report["accepted"] else "REJECTED"
     lines.append(f"    total dchi2 = {float(report['dchi2']):.4g}  [{verdict}]")
+    if report.get("start"):
+        lines.append(f"    rounded from: {report['start']}")
     if report.get("reason"):
         lines.append(f"    {report['reason']}")
     return "\n".join(lines)
@@ -2177,9 +2243,11 @@ def retrieve(
         if config.scale_covar and l_info is not None:
             dof = max(n_data - len(params.free_names), 1)
             sigma_scale = float(np.sqrt(l_info["chi2"] / dof))
+        x_opt = params.to_vector()  # the optimum sampling starts from
         params, m_info = run_mcmc(
             residual_fn, params, config, cov, sigma_scale=sigma_scale
         )
+        m_info["x_opt"] = x_opt
         timings["mcmc"] = m_info["seconds"]
         ran.append("mcmc")
         cov = m_info["covar"]
@@ -2204,14 +2272,29 @@ def retrieve(
             for k in params.free_names:  # keep the fitted error bars
                 snapped[k].stderr = params[k].stderr
         elif config.snap_mode == "joint":
+            # After sampling, params holds the posterior medians; round from
+            # the best point instead (see _snap_start).
+            start, start_label = params, "fitted values"
+            if m_info is not None:
+                start, start_label = _snap_start(
+                    residual_fn,
+                    params,
+                    [
+                        ("optimum before sampling", m_info["x_opt"]),
+                        ("best MCMC sample", m_info.get("best_sample")),
+                    ],
+                )
             snapped, snap_joint = snap_jointly(
-                params,
+                start,
                 cov,
                 residual_fn=residual_fn,
                 config=config,
                 reference=config.snap_reference,
                 dchi2_budget=config.snap_dchi2_budget,
             )
+            snap_joint["start"] = start_label
+            if not snap_joint["accepted"]:
+                snapped = params  # nothing rounded: report what was fitted
             if config.verbose:
                 print(format_snap_report(snap_joint), flush=True)
         else:
@@ -2241,6 +2324,7 @@ def retrieve(
         flat_samples=None if m_info is None else m_info["flat_samples"],
         lnprob=None if m_info is None else m_info["lnprob"],
         chain=None if m_info is None else m_info.get("chain"),
+        chain_lnprob=None if m_info is None else m_info.get("chain_lnprob"),
         acceptance_fraction=(None if m_info is None else m_info["acceptance_fraction"]),
         global_result=g_info,
         local_result=l_info,
@@ -2836,7 +2920,8 @@ def post_process_mcmc(
     and snapping to tidy values can be changed from the saved chain without
     sampling again.  Values are set to the posterior median (clipped as by
     :meth:`Parameter.clipped`) and ``stderr`` to the posterior standard
-    deviation before snapping.
+    deviation.  Snapping starts from the highest-posterior sample rather than
+    from the medians, as v1 does since 1.1.0.
 
     Args:
         result: A result carrying ``flat_samples``, or ``chain`` when
@@ -2852,6 +2937,9 @@ def post_process_mcmc(
             those already rounded, and the rounding is kept only if its total
             cost stays within ``2 * snap_dchi2_budget`` (after up to three
             halvings of the interval); otherwise the medians are kept.
+            Rounding starts from the sample with the highest log-probability
+            (``result.lnprob``, or ``result.chain_lnprob`` when the burn-in is
+            re-sliced); without log-probabilities it starts from the medians.
         snap_reference: Published values snapping should prefer.
         snap_dchi2_budget: Total chi2 the rounding may spend; see
             :attr:`RetrievalConfig.snap_dchi2_budget`.
@@ -2876,7 +2964,11 @@ def post_process_mcmc(
         )
         kept = chain_arr[burn:]
         flat = kept.reshape(-1, chain_arr.shape[-1])
-        lnp = None
+        lnp = (
+            None
+            if result.chain_lnprob is None
+            else np.asarray(result.chain_lnprob)[burn:].reshape(-1)
+        )
     else:
         assert result.flat_samples is not None
         flat = np.asarray(result.flat_samples)
@@ -2903,12 +2995,27 @@ def post_process_mcmc(
         # Joint, in gaussian mode: the chain gives a covariance, and this
         # function does not call the model.  Rounding each parameter inside
         # its own marginal interval would walk off a correlated ridge.
-        params, snap_joint = snap_jointly(
-            params,
+        #
+        # Round from the highest-posterior sample, not from the medians: on a
+        # correlated ridge the medians can lie well off the best fit.  Without
+        # log-probabilities there is no best sample, and the medians are used.
+        best = _best_sample(flat, lnp)
+        start = params
+        if best is not None:
+            start = Parameters({k: replace(v) for k, v in params.items()})
+            for k, v in zip(names, best[0]):
+                start[k].value = start[k].clipped(float(v))
+        snapped, snap_joint = snap_jointly(
+            start,
             np.cov(flat, rowvar=False),
             reference=snap_reference,
             dchi2_budget=snap_dchi2_budget,
         )
+        snap_joint["start"] = (
+            "best MCMC sample" if best is not None else "posterior median"
+        )
+        if snap_joint["accepted"]:
+            params = snapped  # otherwise keep the medians
         if verbose:
             print(format_snap_report(snap_joint), flush=True)
 

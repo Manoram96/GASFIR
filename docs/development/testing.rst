@@ -66,6 +66,8 @@ file                               what it pins
                                    including that a crash still leaves a chain.
 ``test_snap_jointly``              rounding fitted values jointly, so the rounded
                                    point stays on a correlated ridge.
+``test_snap_start``                that rounding after sampling starts from the
+                                   best point, not from the posterior medians.
 ``test_validation_report``         metrics, cross-tabulation, both renderers.
 ``test_report_plots``              corner/trace/LaTeX, and a real ``pdflatex`` run.
 ``test_points_plot``               the data-and-fit figure for scans.

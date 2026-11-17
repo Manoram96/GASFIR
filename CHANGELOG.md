@@ -6,7 +6,7 @@ All notable changes to this project are documented here. Format follows
 
 ## [2.0.0] - 2026-11-16
 
-GASFIR v2.0 is a complete JAX-native architecture succeeding GASFIR v1.0.2,
+GASFIR v2.0 is a complete JAX-native architecture succeeding GASFIR v1.1.1,
 making the strong-field ionization kernel, pulse representations, and
 quasi-static / Keldysh models end-to-end differentiable and vectorised across
 CPUs and GPUs.
@@ -61,7 +61,10 @@ CPUs and GPUs.
   with multi-start restarts $\to$ Levenberg–Marquardt local polish (using
   calibrated finite-difference Jacobians by default, with forward-mode AD
   selectable via `lm_jacobian_mode`) $\to$ Goodman–Weare ensemble MCMC
-  sampling.
+  sampling.  It keeps v1.1's sampling fixes: one chain, extended until it is
+  50 autocorrelation times long and resumable from its checkpoint, and
+  optional joint rounding of correlated parameters (`snap_jointly`), started
+  from the best point found rather than from the posterior medians.
 - **Stratified validation & LaTeX reporting (`generate_latex_report`)**:
   cross-tabulation of held-out residuals by duration, Keldysh regime,
   wavelength, and photon order, rendered as aligned text tables, LaTeX

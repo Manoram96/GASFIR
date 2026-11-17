@@ -98,6 +98,15 @@ What it produces, and what each output is for:
   ``mcmc_resume=True`` continues it, and
   :func:`~gasfir.retrieval.post_process_mcmc` re-slices burn-in and thinning
   afterwards without re-sampling.
+* **Rounding to tidy values** (optional, ``snap_values=True``).  Each
+  parameter is rounded inside its uncertainty *given the ones already
+  rounded*, and the rest are re-fitted to follow
+  (:func:`~gasfir.retrieval.snap_jointly`).  Rounding starts from the best
+  point found -- the optimum sampling started from, or the chain's
+  highest-posterior sample, whichever has the lower :math:`\chi^2` -- and not
+  from the posterior medians: on a correlated ridge the medians can lie well
+  off the best fit.  If the rounding costs too much :math:`\chi^2`, nothing
+  is rounded and the medians are reported.
 
 Statistical tests on the *validation* residuals -- per-stratum RMS, worst-10%
 and worst-20% tails, and the one-way ANOVA that asks whether the bias depends
