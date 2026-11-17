@@ -23,8 +23,8 @@ Checklist
    # 3. bump the version and update the changelog
    $EDITOR pyproject.toml CHANGELOG.md
 
-   # 4. tag
-   git tag -a v2.0.0 -m "..." && git push --tags
+   # 4. tag, with X.Y.Z the version from pyproject.toml
+   git tag -a vX.Y.Z -m "..." && git push origin vX.Y.Z
 
 CI takes it from there: a tag matching ``v*.*.*`` builds a wheel and offers a
 manual PyPI publish; pre-release tags go to TestPyPI automatically.

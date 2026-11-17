@@ -44,8 +44,8 @@ Two things worth knowing before you edit it:
   still fail on Read the Docs.
 * ``[dev]`` pulls in ``[inference]`` and ``[plots]`` so that the lazy-import
   branches -- ``cma``, ``h5py``, ``matplotlib``, ``corner`` -- actually execute
-  in CI.  A test that skips is not a test, and the job asserts the imports
-  succeed before running anything.
+  in CI rather than skipping, and the job asserts the imports succeed before
+  running anything.
 
 House style
 -----------
@@ -53,29 +53,29 @@ House style
 **Comments say why, not what.**  The code already says what.  A comment earns its
 place by recording a decision, a measurement, or a trap.
 
-**Record the measurement.**  Several constants here exist because something was
-measured -- ``lm_fd_step = 1e-6`` because a sweep put the error minimum there,
-``BAKE_INDEX_MAX_ELEMENTS`` because index baking stops paying above it.  Put the
-number in the docstring.  A constant with no stated basis cannot be revisited.
+**Record the basis of a constant.**  Several constants here exist because
+something was measured -- ``lm_fd_step = 1e-6`` because a sweep put the error
+minimum there, ``BAKE_INDEX_MAX_ELEMENTS`` because precomputing the gather
+indices stops paying above it.  Say why in the docstring and name the benchmark
+script that measures it, so the number can be re-measured rather than trusted.
+A constant with no stated basis cannot be revisited.
 
-**Prefer a property to a reference.**  The equivalence suite against v1 was
-retired once it had done its job: frozen data can only say "the same as before",
-never "correct", and it goes stale the moment a convention deliberately changes.
-Closed forms, known limits and invariants do not.
+**Prefer a property to a reference.**  Frozen output can only say "the same as
+before", never "correct", and it goes stale the moment a convention deliberately
+changes.  Closed forms, known limits and invariants do not.
 
-**Do not optimise without measuring.**  Two changes that looked certain -- a
-sparse T-grid and a ``t``-blocking refactor -- were bit-exact, cut the element
-count, and produced *zero* speedup, because cost tracks the *valid* elements and
-the masked ones were already free. Measure in-process with before/after
-baselines; cross-process wall clock on a drifting machine is unusable.
+**Do not optimise without measuring.**  Cutting the number of kernel elements
+does not by itself make anything faster: cost follows the *valid* elements, and
+masked ones are already nearly free.  Measure in one process with before and
+after baselines; wall-clock times compared across separate runs drift too much
+to trust.
 
 Adding a test
 -------------
 
 Fast and property-based by preference.  Analytic residuals run in milliseconds,
-need no reference data, and can be run beside a live fit without competing for the
-machine -- which matters, because a long run here is hours and anything else on
-the box can OOM it.
+need no reference data, and use little enough memory to run alongside a long
+fit without putting it at risk.
 
 Mark anything slower:
 

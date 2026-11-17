@@ -6,12 +6,11 @@ A wavelength scan
 
 .. code-block:: python
 
-   import numpy as np
-   from gasfir import Grid, KernelParams, create_pulse, ionization_probability
+   from gasfir import Grid, create_pulse, ionization_probability
    from gasfir.observables import prepare
+   from gasfir.parameter_sets import get_parameters
 
-   H = KernelParams(E_g=0.5, a0=6.5145636716865285, a1=3.5,
-                    a2=3.412961064100051, a3=3.1901975961759295, a4=-0.5)
+   H = get_parameters("H_diabatic").kernel_params
 
    for wl in (400.0, 800.0, 1200.0):
        pulse = create_pulse(wl, 1e14, 0.0, 2.0)
@@ -19,6 +18,12 @@ A wavelength scan
        grid = Grid(t_min=lo, t_max=hi, dt=2.0, dT=0.25)
        P = ionization_probability(prepare(pulse, grid), grid, H)
        print(f"{wl:6.0f} nm  P = {float(P):.4e}")
+
+.. code-block:: text
+
+      400 nm  P = 1.9451e-02
+      800 nm  P = 1.0646e-02
+     1200 nm  P = 1.1586e-02
 
 Each wavelength gets its own grid here.  For a fit, batch them instead -- see
 below -- because one shared grid and one compiled executable is far cheaper than
@@ -54,11 +59,16 @@ buckets for exactly this reason.
 Gradients with respect to the pulse
 -----------------------------------
 
+The grid is built once, outside the function being differentiated, and must
+cover the whole pulse; the pulse's ``time_interval()`` gives that span.
+
 .. code-block:: python
 
    import jax
 
-   grid = Grid(t_min=-200.0, t_max=200.0, dt=2.0, dT=0.25)
+   pulse = create_pulse(800.0, 1e14, 0.0, 2.0)
+   lo, hi = pulse.time_interval()
+   grid = Grid(t_min=lo, t_max=hi, dt=2.0, dT=0.25)
 
    def P(intensity, cep):
        pulse = create_pulse(800.0, intensity, cep, 2.0)
@@ -66,8 +76,9 @@ Gradients with respect to the pulse
 
    dP_dI, dP_dcep = jax.grad(P, argnums=(0, 1))(1e14, 0.0)
 
-At 800 nm, 1e14, 2-cycle: ``dP/dI = 5.17e-16`` per W/cm².  ``dP/dcep`` vanishes at
-CEP 0 by symmetry for an even number of cycles, which is a useful check that the
+At 800 nm, 1e14 W/cm², 2 cycles: ``dP/dI = 5.169e-16`` per W/cm².  ``dP/dcep``
+comes out at about 1e-16, which is zero to rounding: the probability is even in
+the CEP, so its derivative vanishes at CEP 0.  That is a useful check that the
 derivative is real rather than noise.
 
 Checking convergence in dT
@@ -78,11 +89,21 @@ number that is a property of the discretisation:
 
 .. code-block:: python
 
+   pulse = create_pulse(800.0, 1e14, 0.0, 2.0)
+   lo, hi = pulse.time_interval()
+
    for dT in (0.25, 0.125, 0.0625):
        grid = Grid(t_min=lo, t_max=hi, dt=2.0, dT=dT)
        P = ionization_probability(prepare(pulse, grid), grid, H)
        print(f"dT = {dT:<8g} P = {float(P):.8e}")
 
-On the fitted hydrogen optimum, refining from 0.125 to 0.03125 -- 146M to 585M
-kernel elements -- moves :math:`\chi^2` by 8.5e-5.  If your number moves more than
-that, it is not converged.
+.. code-block:: text
+
+   dT = 0.25     P = 1.06459982e-02
+   dT = 0.125    P = 1.06532943e-02
+   dT = 0.0625   P = 1.06551193e-02
+
+Each halving of ``dT`` changes ``P`` by about a quarter as much as the one
+before, so ``dT = 0.25`` is good to about one part in a thousand here.  If the
+change between your last two steps is larger than the precision you mean to
+quote, the result is not converged.

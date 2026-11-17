@@ -1,29 +1,26 @@
 API reference
 =============
 
-Generated from the docstrings in the source, so it cannot drift from the code.
-Several modules document *measured* quantities -- memory cost per kernel element,
-finite-difference error floors, per-phase timings -- and those numbers live beside
-the code that produced them for exactly that reason.
+Generated from the docstrings in the source.
 
 The package is layered.  Reading in this order matches how a calculation flows:
 
-``units``
+:doc:`units`
    Atomic-unit and SI conversions.  Every input crosses this.
 
-``atomic_data``
+:doc:`atomic_data`
    NIST periodic-table ionization potentials, static polarizabilities, and target
    lookup coherent with ``parameter_sets``.
 
-``normalization``
+:doc:`normalization`
    Crystal unit cells (:class:`~gasfir.normalization.Cell`) and per-atom /
    per-cell / per-volume conversions for ``a0``.
 
-``parameter_sets``
+:doc:`parameter_sets`
    Published parameter sets for atoms and solids, with per-atom ``a0`` and direct
    conversion to :class:`~gasfir.kernel.KernelParams`.
 
-``pulses``
+:doc:`pulses`
    Pulse envelopes (:class:`~gasfir.pulses.CosNPulse`,
    :class:`~gasfir.pulses.FlatTopPulse`,
    :class:`~gasfir.pulses.FlatFrequencyPulse` / :class:`~gasfir.pulses.SincPulse`,
@@ -32,31 +29,31 @@ The package is layered.  Reading in this order matches how a calculation flows:
    :class:`~gasfir.pulses.TIPTOE`, :class:`~gasfir.pulses.NPS`), and the field
    integrals precomputed from them.
 
-``grids``
+:doc:`grids`
    The ``(T, t)`` grid, its index arithmetic, and how ``dT`` is chosen.
 
-``kernel``
+:doc:`kernel`
    The GASFIR integrand itself.
 
-``observables``
+:doc:`observables`
    Kernel to rate to probability, batched over pulses.
 
-``datasets``
+:doc:`datasets`
    A table of pulses to a ready-to-fit ``Dataset``.
 
-``retrieval``
+:doc:`retrieval`
    CMA-ES, least squares, sampling, and the reporting built on them.
 
-``resources``
+:doc:`resources`
    How wide to batch, and on which axis.
 
-``keldysh``
+:doc:`keldysh`
    Keldysh theory and the GASFIR generalisation of it.
 
-``quasistatic``
+:doc:`quasistatic`
    The static and quasi-static limits, and ADK / Tong--Lin.
 
-``quadrature``
+:doc:`quadrature`
    The oscillatory integrator and differentiable Simpson rules.
 
 .. toctree::

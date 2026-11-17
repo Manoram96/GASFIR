@@ -9,12 +9,13 @@ The following two optimizations are enabled by default:
 **XLA fast-math** -- 1.51x.  Equivalent to the fast-math flags used by Numba in
 GASFIR v1.x.  Disable with ``GASFIR_NO_FAST_MATH=1``.
 
-**Spectral dT** -- 40% less work at *better* accuracy, because a uniform ``dT``
+**Spectral dT** -- 40% less work at slightly *better* accuracy on the 51-pulse
+hydrogen set (``benchmarks/RESULTS_argon_step1.md``), because a uniform ``dT``
 has to satisfy the bluest pulse in the set.
 
 Together: **2.87x faster than GASFIR v1.x** per evaluation on CPU, 556 ms against
 1593 ms on the 51-pulse hydrogen set (and 444x faster on an NVIDIA A100 GPU than 1
-CPU core).
+CPU core; ``benchmarks/RESULTS_raven.md``).
 
 Batching
 --------
@@ -56,11 +57,11 @@ Overrides
 
 .. warning::
 
-   Pinning the budget lower does **not** always reduce the footprint.  Measured:
-   at both 3.4 GB and 2.5 GB the LM Jacobian was already at its ``pulse_chunk = 1``
-   floor and peaked at the same 3.2 GB either way.  What the lower budget did
-   change was the *residual* phases, halving their chunk and slowing them down.
-   Read the reported plan rather than assuming.
+   Pinning the budget lower does **not** always reduce the footprint.  Once the
+   least-squares Jacobian is down to one pulse per batch (``pulse_chunk = 1``) it
+   cannot shrink further, so its peak stays the same at any budget below that.
+   What a lower budget still changes is the residual-only phases: their batches
+   get smaller and they run slower.  Read the reported plan rather than assuming.
 
 Compilation caching is off
 --------------------------
@@ -76,18 +77,17 @@ process.  The *persistent* disk cache is opt-in:
 
 .. warning::
 
-   It is off because it was designed for ``/dev/shm`` -- RAM, node-local,
-   self-limiting, gone at reboot -- and measured at 166 MB there.  macOS has no
-   ``/dev/shm``, so it fell through to ``$TMPDIR``, ordinary disk, where none of
-   those properties hold.  It reached **40 GB in 4608 entries**, filled a 228 GB
-   disk, corrupted its own entries on the failed writes, and by leaving no room for
-   swap contributed to a long fit being OOM-killed.
+   It is off because it was designed for ``/dev/shm``: RAM, node-local, cleared
+   at reboot.  macOS has no ``/dev/shm``, so there it falls back to ``$TMPDIR``
+   on ordinary disk, where nothing clears it.  A cache that keeps growing on the
+   disk the system swaps to can fill it, and a full disk leaves no swap for a
+   long fit.
 
    On a cluster with ``/dev/shm`` the original reasoning holds and it is worth
-   enabling.  It is now capped either way.
+   enabling.  It is capped at ``GASFIR_CACHE_MAX_BYTES`` either way.
 
-Cost of leaving it off: one recompile per process, ~7-31 s for an 8-bucket set,
-against runs lasting minutes to hours.
+Cost of leaving it off: one compile per bucket in each new process, which is
+small next to runs lasting minutes to hours.
 
 On a cluster
 ------------
@@ -107,6 +107,6 @@ planner is budgeting from the whole node.
 
    The plan is decided **once** and frozen: ``chunk_size="auto"`` resolves at
    ``jax.jit`` trace time and is baked into ``lax.map(batch_size=...)``, and the
-   Jacobian mode is chosen once per phase.  A run that becomes memory-starved later
-   does not adapt -- it dies.  Calibration makes the one-shot decision correct, not
-   dynamic.
+   Jacobian mode is chosen once per phase.  A run that later runs short of memory
+   does not adapt; it fails with an out-of-memory error.  Calibration makes the
+   one-shot decision correct, not dynamic.

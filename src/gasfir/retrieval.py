@@ -2139,7 +2139,7 @@ def retrieve(
         if l_info is not None and config.output_dir:
             # Save the local optimum before sampling, so a crash during
             # sampling does not lose it.  Restart from this with
-            # ``--start-from`` and ``--phases local,mcmc``.
+            # ``load_result`` and ``phases="local,mcmc"``.
             from pathlib import Path
 
             local_path = Path(config.output_dir) / (
