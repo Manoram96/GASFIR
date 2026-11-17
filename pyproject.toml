@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "gasfir"
-version = "2.0.0"
+version = "2.0.0rc4"
 description = "GASFIR: General Approximator for Strong Field Ionization Rates"
 readme = "README.md"
 requires-python = ">=3.11"
