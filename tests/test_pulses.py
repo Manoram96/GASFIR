@@ -602,3 +602,26 @@ def test_contract_medium_projects_crystal_tensor_into_tilted_frame():
     np.testing.assert_allclose(got.inv_mass, [[7.0 / 3.0]], rtol=1e-12)
     np.testing.assert_allclose(got.intA2_eff, ref.intA2_eff, rtol=1e-12)
     np.testing.assert_allclose(got.intE2_eff, ref.intE2_eff, rtol=1e-12)
+
+
+def test_ponderomotive_energy_is_the_cycle_average_for_any_ellipticity():
+    """Up = <|A|^2>/2: max|A|^2/4 for linear, max|A|^2/2 for circular."""
+    from gasfir.pulses import create_circular_pulse, create_elliptical_pulse
+
+    def max_a2(p):
+        t = jnp.linspace(*p.time_interval(), 4001)
+        A = jax.vmap(p.vector_potential)(t)
+        return float(jnp.max(jnp.sum(A * A, axis=-1)))
+
+    lin = create_pulse(800.0, 1e14, 0.0, 8.0)
+    circ = create_circular_pulse(800.0, 1e14, 0.0, 8.0)
+    assert lin.ponderomotive_energy() == pytest.approx(max_a2(lin) / 4, rel=1e-4)
+    assert circ.ponderomotive_energy() == pytest.approx(max_a2(circ) / 2, rel=2e-3)
+    # rotating the ellipse inside its plane does not change Up
+    e0 = create_elliptical_pulse(800.0, 1e14, 0.0, 8.0, ellipticity=0.5)
+    e30 = create_elliptical_pulse(
+        800.0, 1e14, 0.0, 8.0, ellipticity=0.5, angle_deg=30.0
+    )
+    assert e30.ponderomotive_energy() == pytest.approx(
+        e0.ponderomotive_energy(), rel=2e-3
+    )

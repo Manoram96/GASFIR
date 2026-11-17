@@ -180,12 +180,21 @@ class _PulseDiagnosticsMixin:
         return out
 
     def ponderomotive_energy(self, n_samples: int = 2049) -> float:
-        r"""Cycle-averaged ponderomotive energy :math:`U_p = \max_t |\mathbf{A}(t)|^2 / 4` (a.u.)."""
+        r"""Cycle-averaged ponderomotive energy at the pulse peak (a.u.).
+
+        .. math:: U_p = \tfrac12\langle|\mathbf{A}|^2\rangle
+            = \tfrac14 \sum_i \max_t A_i(t)^2,
+
+        exact for a linear, elliptical or circular carrier in any frame (each
+        component is a sinusoid whose squared amplitude is ``max A_i^2``).
+        For linear polarization this is ``max |A|^2 / 4``; for circular it is
+        ``max |A|^2 / 2``.  For a multi-colour field it is an estimate.
+        """
         lo, hi = self.time_interval()  # type: ignore[attr-defined]
         t = jnp.linspace(float(lo), float(hi), int(n_samples), dtype=jnp.float64)
         A = jax.vmap(self.vector_potential)(t)  # type: ignore[attr-defined]
-        a_sq = jnp.sum(A * A, axis=-1)
-        return float(jnp.max(a_sq) / 4.0)
+        A = A.reshape(A.shape[0], -1)
+        return float(jnp.sum(jnp.max(A * A, axis=0)) / 4.0)
 
     get_ponderomotive_energy = ponderomotive_energy
 
