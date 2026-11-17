@@ -90,7 +90,7 @@ from gasfir import create_pulse, get_parameters, probability_from_pulse
 
 pulse  = create_pulse(800.0, 1e14, 0.0, 2.0)   # nm, W/cm², CEP, cycles FWHM
 params = get_parameters("H_diabatic")
-P      = probability_from_pulse(pulse, params) # 1.064564e-02
+P      = probability_from_pulse(pulse, params) # 1.064600e-02
 ```
 
 Gradients with respect to pulse parameters:
@@ -99,7 +99,7 @@ Gradients with respect to pulse parameters:
 import jax
 
 jax.grad(lambda I: probability_from_pulse(create_pulse(800.0, I, 0.0, 2.0), params))(1e14)
-# 5.168876e-16 per W/cm²
+# 5.169048e-16 per W/cm²
 ```
 
 When the pulse is fixed and evaluated across many medium parameter sets (e.g.

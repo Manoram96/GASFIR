@@ -201,7 +201,7 @@ def test_dT_for_pulses_is_finer_for_shorter_wavelengths():
 
 
 def test_dT_for_pulses_never_exceeds_the_ceiling():
-    """The law grows with wavelength; the kernel's own requirement (a1 >= 0.5) does not."""
+    """The law grows with wavelength; the kernel's own requirement (set by a1) does not."""
     from gasfir.grids import DT_MAX
 
     for wl in (800.0, 1500.0, 3600.0):
@@ -232,3 +232,20 @@ def test_mixed_wavelengths_take_the_shortest():
     mixed = [create_pulse(200.0, 1e14, 0.0, 2.0), create_pulse(1200.0, 1e14, 0.0, 2.0)]
     only_red = [create_pulse(1200.0, 1e14, 0.0, 2.0)]
     assert dT_for_pulses(mixed, dt=2.0) <= dT_for_pulses(only_red, dt=2.0)
+
+
+def test_dT_for_pulses_never_coarser_than_target_or_ceiling():
+    """Snapping to dt/m rounds dT down, never up past the law or DT_MAX."""
+    from gasfir.grids import DT_LAW_A, DT_LAW_B, DT_MAX, DT_SAFETY
+
+    for wl in (300.0, 800.0, 2000.0):
+        pulse = create_pulse(wl, 1e14, 0.0, 2.0)
+        lam = spectral_wavelength_nm(pulse)
+        want = min(DT_SAFETY * DT_LAW_A * lam**DT_LAW_B, DT_MAX)
+        for dt in (2.0, 2.1, 1.3):
+            dT = dT_for_pulses([pulse], dt=dt)
+            assert dT <= want * (1 + 1e-12)
+            assert dT <= DT_MAX * (1 + 1e-12)
+            assert abs(dt / dT - round(dt / dT)) < 1e-9
+            # and it is the coarsest such step
+            assert dt / (round(dt / dT) - 1) > want if round(dt / dT) > 1 else True

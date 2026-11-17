@@ -2,9 +2,10 @@
 
 Three routines:
 
-* :func:`integrate_oscillating` -- the oscillatory-integral rule that is the
-  numerical heart of GASFIR.  Its branch is the single most dangerous spot in
-  the whole port; see the note below.
+* :func:`integrate_oscillating` -- the oscillatory-integral rule used for the
+  ``T`` integral of the kernel.  It switches between an exact and a Taylor
+  form, and the switch has to be written so that gradients stay finite at
+  zero phase step; see the note in its docstring.
 * :func:`cumulative_simpson` / :func:`simpson` -- replacements for the SciPy
   functions, matching their edge conventions.
 """
@@ -25,20 +26,25 @@ def integrate_oscillating(
     phi: jnp.ndarray,
     phase_step_threshold: float = 1e-3,
 ) -> jnp.ndarray:
-    r"""Evaluate :math:`\int dx\, f(x)\, e^{i\phi(x)}` for oscillatory integrands.
+    r"""Evaluate :math:`\int dx\, f(x)\, e^{\phi(x)}` for oscillatory integrands.
 
-    Port of v1 ``utils.integrate_oscillating_function_jit``.  Over each
-    interval the integrand is approximated by a linear ``f`` and a linear
-    ``phi``, which is integrated exactly; when the phase step is tiny the exact
-    form loses precision to cancellation, so a Taylor form is used instead.
+    ``phi`` is the full complex exponent (e.g. ``phase0`` from
+    :func:`~gasfir.kernel.kernel_matrices`), not a real phase.  Port of v1
+    ``utils.integrate_oscillating_function_jit``.  Over each interval the
+    integrand is approximated by a linear ``f`` and a linear exponent, which is
+    integrated exactly; when the phase step is tiny the exact form loses
+    precision to cancellation, so a Taylor form is used instead.
 
     Args:
         X: Sorted abscissae, shape ``(n,)``.
         f: Integrand amplitude, shape ``(n,)`` or ``(n, m)``.
-        phi: Complex phase, same shape as ``f``.  The v1 convention is that
-            the *stored* phase is ``-1j`` times the phase used in the formula;
-            that factor is applied here, exactly as v1 does.
-        phase_step_threshold: Below this ``|Re dphi|`` the Taylor branch is used.
+        phi: Complex exponent, same shape as ``f``.  Internally it is
+            converted to :math:`\theta = -i\phi`, so that
+            :math:`e^{i\theta} = e^{\phi}` and the rule is written in terms of
+            :math:`\theta`, as in v1.
+        phase_step_threshold: The Taylor branch is used on intervals where
+            ``|Re dtheta|`` (equivalently, the step in ``Im phi``) is below
+            this.
 
     Returns:
         Shape ``(m,)`` for 2-D input, scalar for 1-D input.
@@ -64,8 +70,8 @@ def integrate_oscillating(
     dx = (X[1:] - X[:-1])[:, None]
 
     f1, f2 = f[:-1], f[1:]
-    # v1 applies the -1j scaling to the stored phase, and pairs
-    # phi1 <- index k+1, phi2 <- index k
+    # theta = -1j * phi, so exp(1j * theta) = exp(phi).  As in v1, phi1 is the
+    # upper end of each interval (index k+1) and phi2 the lower (index k).
     phi1 = -1j * phi[1:]
     phi2 = -1j * phi[:-1]
 
@@ -88,12 +94,10 @@ def integrate_oscillating(
     exact = (1.0 / (safe_dphi * safe_dphi)) * (
         e1_ * (df - 1j * f2 * safe_dphi) - (df - 1j * f1 * safe_dphi) * e2_
     )
-    # Coefficient is 1/12, NOT v1's 0.125.  Expanding the exact branch
-    # about dphi = 0 gives
+    # Expanding the exact branch about dphi = 0 gives
     #     exp(i phi_mid) * [ (f1+f2)/2  +  i dphi df / 12  -  (f1+f2) dphi^2/48 + ...]
-    # so 1/8 leaves an O(dphi) residual -- the Taylor branch is only
-    # first-order accurate in v1, and at the 1e-3 crossover it is ~260x
-    # worse than it should be.
+    # so the coefficient of the linear term is 1/12.  (v1 uses 1/8, which
+    # leaves an O(dphi) error; at the 1e-3 crossover that is ~260x larger.)
     taylor = (0.5 * (f1 + f2) + (1.0 / 12.0) * 1j * dphi * df) * jnp.exp(
         0.5j * (phi1 + phi2)
     )

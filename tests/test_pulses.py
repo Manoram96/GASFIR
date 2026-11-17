@@ -580,3 +580,25 @@ def test_matrix_m_eff_and_alpha_in_kernel_params_and_parameter_set():
     )
     probs_inv = np.asarray(ionization_probability_batch(fb_auto, gb, kp_from_inv))
     assert np.allclose(probs_inv, probs_ref, rtol=1e-12, atol=0.0)
+
+
+def test_contract_medium_projects_crystal_tensor_into_tilted_frame():
+    """A (3, 3) tensor handed to contract_medium is projected, not sliced."""
+    from gasfir.pulses import contract_medium, project_tensor
+
+    pulse = create_pulse(800.0, 1e14, 0.0, 2.0, polarization=[1, 1, 1])
+    grid = Grid.from_pulse(pulse, dt=2.0, dT=0.5)
+    fields = prepare(pulse, grid)
+    assert fields.n_pol == 1
+    inv_mass = jnp.diag(jnp.array([1.0, 2.0, 4.0]))
+    alpha = jnp.diag(jnp.array([0.5, 0.0, 3.0]))
+    got = contract_medium(fields, inv_mass, alpha)
+    ref = contract_medium(
+        fields,
+        project_tensor(inv_mass, fields.basis),
+        project_tensor(alpha, fields.basis),
+    )
+    # e^T M^-1 e for e = [1, 1, 1]/sqrt(3) is the mean of the diagonal.
+    np.testing.assert_allclose(got.inv_mass, [[7.0 / 3.0]], rtol=1e-12)
+    np.testing.assert_allclose(got.intA2_eff, ref.intA2_eff, rtol=1e-12)
+    np.testing.assert_allclose(got.intE2_eff, ref.intE2_eff, rtol=1e-12)

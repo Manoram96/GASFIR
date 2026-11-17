@@ -58,8 +58,9 @@ set, or just its name, to any rate function):
 
    # 1. Sub-cycle ionization rate Gamma(t) along the pulse (1-D arrays in a.u.):
    t, rate = rate_from_pulse(pulse, params, return_time=True)
-   # t.shape == (593,), spanning [-592.0, 592.0] a.u. ([-14.32, 14.32] fs)
-   # rate.max() == 3.432422e-04 a.u. at the central field maximum (t = 0)
+   # t.shape == (593,), spanning [-593.0, 591.0] a.u. (about +-14.3 fs)
+   # rate.max() == 3.407497e-04 a.u. at t = -1 a.u., the grid point next to
+   # the central field maximum (the dt = 2 grid does not sample t = 0)
 
    # Compare the sub-cycle ionization bursts directly with the laser field:
    t_fs = AtomicUnits.au_to_fs(t)
@@ -108,7 +109,7 @@ parameter (intensity, CEP, FWHM, delay, or :math:`a_0 \ldots a_6`):
 
    dP_dI = jax.grad(
        lambda I: probability_from_pulse(create_pulse(800.0, I, 0.0, 2.0), params)
-   )(1e14)   # 5.168876e-16 per W/cm^2
+   )(1e14)   # 5.169048e-16 per W/cm^2
 
 Differentiation does not stop at named parameters: the **sampled waveform
 itself** is a differentiable input.  Hand the field samples to

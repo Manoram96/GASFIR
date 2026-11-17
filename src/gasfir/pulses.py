@@ -141,7 +141,13 @@ class _PulseDiagnosticsMixin:
         return self.time_interval()  # type: ignore[attr-defined]
 
     def get_w0(self) -> float:
-        """Dominant or carrier angular frequency in atomic units."""
+        """Carrier angular frequency in atomic units.
+
+        Returns ``w0`` for pulses that define a carrier; otherwise the angular
+        frequency at the median (50th percentile) of the cumulative power
+        spectrum.  :class:`FlatFrequencyPulse` returns its cutoff
+        ``bandwidth_au`` and :class:`SumOfPulses` the smallest constituent value.
+        """
         if hasattr(self, "w0"):
             return float(self.w0)
         from .grids import spectral_wavelength_nm
@@ -393,7 +399,9 @@ class FlatTopPulse(_PulseDiagnosticsMixin):
     Supports both the direct JAX tensor form
     ``FlatTopPulse(A0, B0, w0, rise_fall_time, flat_time, cep=0.0, t0=0.0)``
     and the experimental form
-    ``FlatTopPulse(central_wavelength=..., peak_intensity=..., cep=..., rise_fall_time=..., flat_time=...)``.
+    ``FlatTopPulse(central_wavelength=..., peak_intensity=..., cep=..., rise_fall_time=..., flat_time=...)``,
+    whose arguments must be passed by keyword.  ``A0`` is the vector-potential
+    amplitude ``E0 / w0``.
     """
 
     def __init__(
@@ -410,25 +418,12 @@ class FlatTopPulse(_PulseDiagnosticsMixin):
         peak_intensity=None,
         basis=None,
     ):
-        # Support v1 positional call: FlatTopPulse(central_wavelength, peak_intensity, cep, rise_fall_time, flat_time, t0=0.0)
         if central_wavelength is not None and peak_intensity is not None:
             w0_val = AtomicUnits.wavelength_nm_to_omega_au(central_wavelength)
             a0_val = AtomicUnits.intensity_Wcm2_to_field_au(peak_intensity) / w0_val
             A0 = jnp.asarray([a0_val], dtype=jnp.float64)
             B0 = jnp.zeros(1, dtype=jnp.float64)
             w0 = w0_val
-        elif flat_time is None and rise_fall_time is not None and w0 is not None:
-            # Positional 5- or 6-arg call: (central_wavelength, peak_intensity, cep, rise_fall_time, flat_time[, t0])
-            cw, pi, cep_arg, rf_arg, ft_arg = A0, B0, w0, rise_fall_time, cep
-            t0 = t0 if flat_time is None else flat_time
-            w0_val = AtomicUnits.wavelength_nm_to_omega_au(cw)
-            a0_val = AtomicUnits.intensity_Wcm2_to_field_au(pi) / w0_val
-            A0 = jnp.asarray([a0_val], dtype=jnp.float64)
-            B0 = jnp.zeros(1, dtype=jnp.float64)
-            w0 = w0_val
-            cep = cep_arg
-            rise_fall_time = rf_arg
-            flat_time = ft_arg
 
         if A0 is None or w0 is None or rise_fall_time is None or flat_time is None:
             raise ValueError(
@@ -694,17 +689,19 @@ class PolarizedPulse(_PulseDiagnosticsMixin):
     Args:
         pulse: A 1-D pulse (``n_pol=1``).
         polarization: Direction vector of length 1, 2, or 3 (e.g. ``[1, 0, 0]``,
-            ``[0, 1, 0]``, ``[1, 1, 0]``, ``[1, 1, 1]``).  When a 3-element
-            crystallographic direction is given, trailing zero components are
-            automatically stripped so ``[1, 0, 0]`` stays 1-D (``n_pol=1``) and
-            ``[0, 1, 0]`` / ``[1, 1, 0]`` uses ``n_pol=2``, unless ``reduce_dim=False``.
+            ``[1, 1, 0]``, ``[1, 1, 1]``).  A 3-element direction (or any direction
+            when ``cell`` is given) becomes a 1-D frame along that unit vector, so
+            the result has ``n_pol=1`` and ``basis`` holds the direction; pass
+            ``reduce_dim=False`` to keep all three components (``n_pol=3``).  A 1-
+            or 2-element vector is used as-is in the first ``len(polarization)``
+            Cartesian axes (``[0, 1]`` gives ``n_pol=2`` with ``A_x = 0``).
         cell: Optional :class:`~gasfir.normalization.Cell`,
             :class:`~gasfir.parameter_sets.ParameterSet`, or medium name string
             used to transform crystallographic directions ``[u, v, w]`` into the
             orthonormal crystal Cartesian frame.
-        reduce_dim: Strip trailing zero polarization components when ``polarization``
-            has length 3 (default ``True`` when ``cell`` is supplied or when a
-            3-element integer/Miller vector like ``[1, 0, 0]`` is given).
+        reduce_dim: Reduce a 3-element (or ``cell``-mapped) direction to the 1-D
+            frame described above (default ``True``).  Ignored for 1- and
+            2-element vectors.
     """
 
     def __init__(
@@ -1103,10 +1100,26 @@ limiting term.
 
 
 def precompute_fields(pulse, grid: Grid, refine: int = DEFAULT_REFINE) -> PulseFields:
-    """Validate, then dispatch to the jitted implementation.
+    """Evaluate every field quantity a kernel can need, on the dense grid.
 
-    The argument checks stay out here so they raise ordinary Python errors
-    instead of tracer errors, and so they cost nothing inside the trace.
+    ``E`` is ``-dA/dt`` from ``jax.jacfwd`` of the vector potential, exact to
+    machine precision.  The cumulative integrals use mean-detrended cumulative
+    Simpson quadrature, which is ``O(h^4)``.
+
+    Args:
+        pulse: Any object exposing ``vector_potential(t) -> (n_pol,)``.
+        grid: Static grid; ``grid.n_pol`` must match the pulse.
+        refine: Integrate on a grid ``refine`` times finer than ``grid.dT``,
+            then subsample back.  Quadrature error falls as ``refine**-4`` at a
+            cost linear in ``refine``, paid only in this once-per-pulse step,
+            not in the ``(n_T, n_t)`` kernel.  Raise it for short wavelengths
+            or coarse ``dT``.
+
+    Returns:
+        A :class:`PulseFields` pytree sampled on ``grid.t_dense``.
+
+    Raises:
+        ValueError: if ``pulse.n_pol != grid.n_pol`` or ``refine < 1``.
     """
     if pulse.n_pol != grid.n_pol:
         raise ValueError(
@@ -1119,25 +1132,7 @@ def precompute_fields(pulse, grid: Grid, refine: int = DEFAULT_REFINE) -> PulseF
 
 @functools.partial(jax.jit, static_argnames=("grid", "refine"))
 def _precompute_fields(pulse, grid: Grid, refine: int) -> PulseFields:
-    """Evaluate every field quantity a kernel can need, on the dense grid.
-
-    ``E`` comes from ``jacfwd`` of ``A`` -- exact to machine precision, with no
-    hand-derived expression to get wrong.  The integrals come from cumulative
-    Simpson, which is ``O(h^4)``.
-
-    Args:
-        pulse: Any object exposing ``vector_potential(t) -> (n_pol,)``.
-        grid: Static grid; ``grid.n_pol`` must match the pulse.
-        refine: Integrate on a grid ``refine`` times finer than ``grid.dT``,
-            then subsample back.  Quadrature error falls as ``refine**-4``, at
-            a cost linear in ``refine`` -- and only on this once-per-pulse
-            precompute, never in the ``(n_T, n_t)`` hot loop.  Raise it for
-            short wavelengths or coarse ``dT``, where a plain ``refine=1``
-            Simpson step resolves few points per optical cycle.
-
-    Returns:
-        A :class:`PulseFields` pytree, always sampled on ``grid.t_dense``.
-    """
+    """Jitted body of :func:`precompute_fields` (arguments already validated)."""
     t = jnp.asarray(grid.t_dense)
 
     A = jax.vmap(pulse.vector_potential)(t)  # (n_dense, n_pol)
@@ -1221,9 +1216,12 @@ def contract_medium(fields: PulseFields, inv_mass, alpha=None) -> ContractedFiel
     """Fold the effective-mass and polarisability tensors into the dense arrays.
 
     If ``inv_mass`` or ``alpha`` is supplied as a full ``(3, 3)`` crystal tensor
-    while ``fields.n_pol`` is ``1`` (e.g. ``[1, 0, 0]``) or ``2`` (e.g. in the
-    ``(001)`` plane), the active ``(:n_pol, :n_pol)`` block is sliced automatically.
-    Supports both single fields and batched fields with a leading batch dimension.
+    while ``fields.n_pol`` is ``1`` or ``2``, it is projected into the pulse frame
+    as :math:`B^T T B` with ``B = fields.basis`` (see :func:`project_tensor`), so a
+    pulse along e.g. ``[1, 1, 1]`` sees the correct directional mass.  For
+    ``n_pol == 3`` a ``(3, 3)`` tensor is taken as already expressed in the pulse
+    frame.  Supports both single fields and batched fields with a leading batch
+    dimension.
 
     Args:
         fields: Output of :func:`precompute_fields` or :func:`prepare_batch`.
@@ -1242,12 +1240,11 @@ def contract_medium(fields: PulseFields, inv_mass, alpha=None) -> ContractedFiel
         alpha_n = jnp.zeros_like(inv_mass_n)
     else:
         alpha_n = jnp.asarray(alpha, dtype=jnp.float64)
-    if inv_mass_n.shape == (3, 3) and n != 3:
-        inv_mass_n = inv_mass_n[:n, :n]
-    if alpha_n.shape == (3, 3) and n != 3:
-        alpha_n = alpha_n[:n, :n]
-    intA2_eff = jnp.einsum("ij,...kij->...k", inv_mass_n, fields.intAA)
-    intE2_eff = jnp.einsum("ij,...kij->...k", alpha_n, fields.intEE)
+    if n != 3:
+        inv_mass_n = _project_crystal_tensor(inv_mass_n, n, fields.basis)
+        alpha_n = _project_crystal_tensor(alpha_n, n, fields.basis)
+    intA2_eff = jnp.einsum("...ij,...kij->...k", inv_mass_n, fields.intAA)
+    intE2_eff = jnp.einsum("...ij,...kij->...k", alpha_n, fields.intEE)
     batch_dims = fields.intAA.shape[:-3]
     if batch_dims:
         inv_mass_n = jnp.broadcast_to(inv_mass_n, batch_dims + (n, n))
@@ -1259,6 +1256,16 @@ def contract_medium(fields: PulseFields, inv_mass, alpha=None) -> ContractedFiel
         intE2_eff=intE2_eff,
         inv_mass=inv_mass_n,
     )
+
+
+def _project_crystal_tensor(mat: jnp.ndarray, n_pol: int, basis) -> jnp.ndarray:
+    """Project a ``(3, 3)`` tensor with a (possibly batched) ``(..., 3, n_pol)`` basis."""
+    if mat.shape != (3, 3):
+        return mat
+    if basis is None:
+        return mat[:n_pol, :n_pol]
+    B = jnp.asarray(basis, dtype=jnp.float64)
+    return jnp.einsum("...ai,ab,...bj->...ij", B, mat, B)
 
 
 def _project_tensor_for_basis(mat: jnp.ndarray, n_pol: int, basis) -> jnp.ndarray:
@@ -1356,7 +1363,7 @@ def resolve_polarization(
     n_pol: int | None = None,
     return_basis: bool = False,
 ) -> tuple[jnp.ndarray, jnp.ndarray] | tuple[jnp.ndarray, jnp.ndarray, np.ndarray]:
-    """Resolve major and minor unit polarization vectors and basis in the minimal active dimension.
+    """Resolve major and minor polarization vectors and basis in the minimal active dimension.
 
     Linear pulses along any direction ``[u, v, w]`` are represented as 1-D scalar
     fields along their direction vector, compiling to the fastest scalar kernel
@@ -1370,6 +1377,13 @@ def resolve_polarization(
     Cartesian axes; when ``cell`` is given, ``[u, v, w]`` is transformed by the
     crystal's lattice matrix :attr:`~gasfir.normalization.Cell.lattice_matrix`
     into the orthonormal crystal Cartesian frame.
+
+    ``angle_deg`` rotates the default ``x`` major axis in the ``xy`` plane and is
+    used only when ``polarization`` is ``None``.  With an explicit ``n_pol`` the
+    vectors are given in the first ``n_pol`` Cartesian axes: components outside
+    them are dropped without renormalising, so the direction should lie in
+    those axes.  Without ``n_pol`` the returned vectors are unit vectors in the
+    reduced frame and ``basis`` maps them back to 3-D.
 
     Returns:
         Tuple ``(e_major, e_minor)`` of 1-D JAX arrays, or ``(e_major, e_minor, basis)``
@@ -1465,7 +1479,8 @@ def create_pulse(
             When ``None`` (default), linear pulses automatically use ``1`` (scalar
             kernel) along their direction vector, and elliptical pulses use ``2``.
         ellipticity: Minor/major amplitude ratio.  ``0`` = linear, ``1`` = circular.
-        angle_deg: Optional in-plane rotation angle of the major axis in degrees.
+        angle_deg: Rotation of the major axis from ``x`` in the ``xy`` plane, in
+            degrees.  Used only when ``polarization`` is ``None``.
         polarization: Crystallographic or Cartesian major-axis direction
             ``[u, v, w]`` (default ``[1, 0, 0]``).
         minor_axis: Optional second direction ``[u2, v2, w2]`` defining the
@@ -1567,7 +1582,9 @@ def create_elliptical_pulse(
         cep: Carrier-envelope phase (rad).
         fwhm_cycles: Intensity FWHM in optical cycles.
         ellipticity: Ratio of minor to major field amplitude (0 = linear, 1 = circular).
-        angle_deg: Rotation angle of the ellipse major axis in degrees (default 0.0).
+        angle_deg: Rotation of the ellipse major axis from ``x`` in the ``xy``
+            plane, in degrees (default 0.0).  Used only when ``polarization`` is
+            ``None``.
         polarization: Crystallographic or Cartesian major-axis direction ``[u, v, w]``.
         minor_axis: Crystallographic or Cartesian minor-axis direction ``[u2, v2, w2]``.
         cell: Optional crystal Cell or medium name for crystallographic axes.

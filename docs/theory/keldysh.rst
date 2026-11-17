@@ -176,7 +176,7 @@ with the standard adiabatic tunneling (:math:`\gamma \ll 1`) and multiphoton
 Full steepest-descent rate at the field maximum
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Because the kernel is even in :math:`T`, the half-line integral
+Because the kernel is conjugate-symmetric in :math:`T`, the half-line integral
 :math:`2\operatorname{Re}\int_0^\infty f(t, T)e^{\phi(t, T)}\mathrm{d}T = \int_{-\infty}^\infty f(t, T)e^{\phi(t, T)}\mathrm{d}T`
 is evaluated by steepest descent across the full Gaussian peak at :math:`T_s = i s/\omega`:
 
@@ -210,7 +210,7 @@ all factors, the steepest-descent rate at the field maximum is
 .. math::
     \begin{aligned}
     r_\mathrm{GASFIR}(E_0) = \pi^{3/2} a_0\, \Theta_s^{3/2 + a_4}\,
-        &E_0^2\cosh^2 s\, \left(2\Theta_s + 4 a_6 A_0^2\sinh^2 s\right)
+        &E_0^2\cosh^2 s\, \left(2\Theta_s + 4 A_0^2\sinh^2 s\right)
         \\
         &\times \sqrt{\frac{2\pi}{A_0^2\omega\left(\sinh 2s + 2\beta\cosh 2s\right)}}\,
         \exp\!\left[-\frac{2I_p}{\omega}f(\gamma, \beta)\right].

@@ -21,13 +21,16 @@ fit itself never rescales ``a0``.
     \qquad
     \Omega_{\mathrm{WS}} = \frac{V_{\mathrm{cell}}}{N_{\mathrm{atoms}}},
 
-with :math:`\Omega_\mathrm{WS}` the Wigner-Seitz volume per atom.  Both factors
-scale inversely with the supercell, so the product does not.
+with :math:`\Omega_\mathrm{WS}` the Wigner-Seitz volume per atom.
+:math:`a_0^{\mathrm{cell}}` and :math:`N_{\mathrm{atoms}}` both scale in
+proportion to the supercell, so their ratio does not; :math:`\rho_{a_0}` and
+:math:`\Omega_\mathrm{WS}` are each independent of it.
 
 Why per atom rather than per volume or per electron
 ---------------------------------------------------
-Measured over the twelve published parameter sets (eight atoms, four solids),
-excluding ``Si_TBmBJ`` which is discussed below:
+Measured over the fourteen published parameter sets in
+:mod:`gasfir.parameter_sets` (ten atoms, four solids), excluding ``Si_TBmBJ``,
+which is discussed below:
 
 ==========================  =====================  ========
 normalization               range                  spread
@@ -77,9 +80,8 @@ BOHR_PER_ANGSTROM = 1.8897261246257702
 
 #: Half-width of the ``E_g`` search window for a solid, in eV.
 #:
-#: The direct gap at :math:`\Gamma` is known for any material worth fitting --
-#: from the same band structure the TDDFT run came from, if nothing else -- so
-#: ``E_g`` does not need a multiplicative range like ``[E_g/5, 5 E_g]``.  Three
+#: The direct gap at :math:`\Gamma` is normally known, at least from the band
+#: structure the TDDFT run used, so ``E_g`` does not need a multiplicative range like ``[E_g/5, 5 E_g]``.  Three
 #: eV is wide enough to absorb the usual disagreement between an experimental
 #: gap and whatever the exchange-correlation functional produced, and narrow
 #: enough to keep the global search out of regions the band structure excludes.
@@ -329,7 +331,7 @@ class Cell:
         """``a0`` per bohr^3.  Reported, never fitted -- see the module docstring."""
         return float(a0_cell) / self.volume_au3
 
-    # --- the trap --------------------------------------------------------
+    # --- consistency check -----------------------------------------------
 
     def validate(self, tol: float = 0.02) -> Optional[str]:
         """Warn if this cell looks unlike the experimental one for ``name``.
@@ -418,7 +420,7 @@ def convert_units(value, cell: "Cell", frm: str = "per_atom", to: str = "per_cel
     Example:
         >>> from gasfir.normalization import Cell, convert_units
         >>> cell = Cell.orthorhombic((9.2849, 16.0819, 10.2143), 18)
-        >>> round(convert_units(3.333, cell, "per_atom", "per_cell"), 2)
+        >>> round(convert_units(60 / 18, cell, "per_atom", "per_cell"), 2)
         60.0
     """
     for name, u in (("frm", frm), ("to", to)):

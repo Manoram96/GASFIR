@@ -37,9 +37,9 @@ which is **Keldysh's saddle condition**.  Substituting back,
 .. math::
     \operatorname{Re}\phi(0,T_s) = -\frac{2I_p}{\omega} f(\gamma)
 
-**exactly**.  So GASFIR contains Keldysh: the two agree analytically in the SFA
-limit, and every deviation is attributable to a specific GASFIR parameter.
-:func:`gasfir_keldysh_f` measures that deviation.
+exactly.  GASFIR therefore reduces to Keldysh in the SFA limit, and departures
+from it come from the GASFIR parameters listed below.
+:func:`gasfir_keldysh_f` computes the GASFIR counterpart of :math:`f(\gamma)`.
 
 What each parameter does to :math:`f(\gamma)`
 ---------------------------------------------
@@ -62,8 +62,8 @@ Neither Keldysh nor GASFIR carries the long-range Coulomb tail; ADK adds it as
 the prefactor :math:`(2\kappa^3/F)^{2n^*-|m|-1}`.  GASFIR's ``a4`` enters as
 :math:`\mathrm{term0}^{3/2+a_4}` and, since :math:`T_s \propto 1/E_0` in the
 tunnelling limit, acts as a power of the field in the same slot.
-:func:`prefactor_field_power` measures the effective power on both sides so the
-correspondence can be read off numerically instead of guessed.
+:func:`prefactor_field_power` and :func:`adk_prefactor_field_power` compute
+the effective field power on each side.
 """
 
 from __future__ import annotations
@@ -336,20 +336,25 @@ def instantaneous_rate(
 ):
     """Saddle-point rate at ionization moment(s) ``t``, monochromatic field.
 
-    Same quantity as :func:`~gasfir.quasistatic.monochromatic_rate`, but
-    with two safeguards that matter once ``t`` moves off the field maximum:
+    Same quantity as :func:`~gasfir.quasistatic.monochromatic_rate`, which
+    seeds Newton with the static-field saddle at the instantaneous field.  This
+    function differs in three ways: it takes a ``cep``, it seeds with the SFA
+    saddle at the instantaneous field, and it masks moments as described below.
 
     **Seed from the local field, not the peak.**  The saddle time grows as the
     instantaneous field weakens, so seeding every ``t`` with the peak-field
     value ``i arcsinh(gamma_peak)/omega`` leaves Newton far from the root near the
     zero crossing -- where it converges to the *mirror* root with
-    ``Im T_s < 0``.  That root is not merely inaccurate: it has the wrong sign
-    of the exponent, so the "rate" grows without bound (observed: 6e10 instead
-    of ~1e-9).  Seeding with ``gamma`` built from ``|E(t)|`` tracks the true
-    root.
+    ``Im T_s < 0``.  That root has the wrong sign of the exponent, so the
+    "rate" grows without bound (observed: 6e10 instead of ~1e-9).  The seed
+    here is :func:`sfa_saddle_seed` with ``gamma`` built from ``|E(t)|``.
 
-    **Reject the unphysical branch.**  Tunnelling requires ``Im T_s > 0``.
-    Anything else is masked to zero rather than returned.
+    **Reject the unphysical branch.**  Tunnelling requires ``Im T_s > 0``;
+    a saddle with ``Im T_s <= 0`` gives rate 0.  Moments where
+    ``|E(t)| <= field_cutoff * |E0|`` also give rate 0.
+
+    ``m_eff`` and ``alpha_pol`` default to 1 and 0 and are not read from
+    ``params``.
 
     Args:
         field_cutoff: Fraction of ``E0`` below which the rate is taken as zero.
@@ -453,7 +458,7 @@ def cycle_average_from_theta(theta, rate, residual, tol: float = 1e-9):
     ok = jnp.asarray(residual) <= tol
 
     integral = jnp.trapezoid(rate, theta)
-    mean = integral * 2.0 / jnp.pi  # (1/period) * 2 * half-cycle integral
+    mean = integral * 2.0 / jnp.pi  # (1/2pi) * 4 * quarter-cycle integral
 
     n_ok = jnp.sum(ok)
     theta_star = theta[jnp.maximum(n_ok - 1, 0)]
@@ -468,16 +473,19 @@ def cycle_averaged_rate(
 ):
     r"""Cycle-averaged rate :math:`\bar W = \frac{\omega}{2\pi}\int_0^{2\pi/\omega} r(t)\,dt`.
 
-    This is the quantity Keldysh theory predicts.  Integrated over the
-    half-cycle :math:`[-\pi/2\omega, \pi/2\omega]` and doubled, which is exact
-    for :math:`\cos(\omega t)` because the rate depends on the field only
-    through even powers.
+    This is the quantity Keldysh theory predicts.  The rate is integrated over
+    the quarter cycle :math:`\theta = \omega t \in [0, \theta_\max]`, with
+    :math:`\theta_\max = 0.995\,\pi/2`, and the mean is that integral times
+    :math:`2/\pi`.  This uses two symmetries of :math:`\cos(\omega t)`: the
+    rate is even in :math:`\theta` (see :func:`rate_vs_theta`), and it is
+    unchanged by :math:`\theta \to \theta + \pi` because it depends on the
+    field only through even powers.  The full-cycle integral is therefore four
+    times the quarter-cycle one.
 
     Unlike :func:`gasfir_keldysh_f` this *does* see ``a3``, whose ``xi2`` term
     vanishes at the field maximum but not away from it.
 
-    Uses :func:`rate_vs_theta` (continuation in phase) and exploits the evenness
-    of the rate in :math:`\theta`.
+    The rate is computed by :func:`rate_vs_theta` (continuation in phase).
 
     Warning:
         The saddle branch terminates at some :math:`\theta^* < \pi/2` -- see
@@ -488,7 +496,7 @@ def cycle_averaged_rate(
         the number and its bound together.
 
     Args:
-        n_t: Samples across the half cycle in :math:`\theta`.
+        n_t: Samples across the quarter cycle in :math:`\theta`.
     """
     mean, _ = cycle_averaged_rate_with_bound(E0, omega, params, m_eff, alpha_pol, n_t)
     return mean

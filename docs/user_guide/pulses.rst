@@ -94,7 +94,7 @@ the tensor is projected onto the field direction:
    \alpha_{\mathrm{pol}} = \hat{\mathbf{e}}^T \boldsymbol{\alpha} \hat{\mathbf{e}}.
 
 Both projections evaluate to pure scalars.  The electron's acceleration along
-the laser field is :math:`a_{\parallel} = -e E(t) \, m_{\mathrm{eff}}^{-1}`,
+the laser field is :math:`a_{\parallel} = -E(t) \, m_{\mathrm{eff}}^{-1}` (atomic units),
 meaning the scalar 1-D kernel remains exact for any crystal direction.
 
 Higher dimensions are activated only when the electric field vector sweeps out
@@ -221,9 +221,9 @@ Let the spectrum choose ``dT``:
 
    dT = dT_for_pulses([pulse], dt=2.0, target=1e-3)
 
-The required step scales as :math:`\lambda^{0.409}` over 200--1200 nm -- measured,
-not assumed -- so a single value pinned for a wavelength scan is either wasteful
-at the red end or inaccurate at the blue end.
+The required step scales as :math:`\lambda^{0.409}` over 200--1200 nm (measured
+with ``benchmarks/probe_dT_wavelength_scaling.py``), so a single value pinned for
+a wavelength scan is either wasteful at the red end or inaccurate at the blue end.
 
 .. warning::
 

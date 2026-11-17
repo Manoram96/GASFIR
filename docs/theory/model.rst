@@ -110,8 +110,8 @@ Everything the kernel sees is built from the vector potential
     \mathbf{v}(t,T) &= \mathbf{A}(t{+}T) + \mathbf{A}(t{-}T)
         - 2\bar{\mathbf{A}}(t,T),
 
-with the scalar combinations :math:`\xi_1 = |\mathbf{u}|^2/4` (the drift of the
-freed electron across the excursion) and :math:`\xi_2 = |\mathbf{v}|^2/4` (the
+with the scalar combinations :math:`\xi_1 = \mathbf{u}\cdot\mathbf{u}/4` (the drift of the
+freed electron across the excursion) and :math:`\xi_2 = \mathbf{v}\cdot\mathbf{v}/4` (the
 deviation of the boundary values from the window average -- the non-adiabatic
 curvature of the excursion).  For a monochromatic field
 :math:`\xi_1 \propto \cos^2\omega t` peaks at the field maxima while
@@ -195,7 +195,7 @@ differentiable; fitted values for gases and solids are stored in
 1-D principal diagonals or full :math:`(3\times 3)` crystal tensors for
 ``m_eff`` and ``alpha_pol``, which are automatically projected into each
 pulse's polarization frame during evaluation (pre-projected fixed tensors can
-also be passed directly to :func:`~gasfir.pulses.prepare` and
+also be passed directly to :func:`~gasfir.observables.prepare` and
 :func:`~gasfir.pulses.contract_medium`).  For any linear pulse (``n_pol == 1``)
 along an arbitrary crystal direction, the :math:`(3\times 3)` tensor projects
 once per evaluation into a scalar (:math:`\hat{\mathbf{e}}^T \mathbf{M}^{-1} \hat{\mathbf{e}}`),

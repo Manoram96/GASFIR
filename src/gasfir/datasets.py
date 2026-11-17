@@ -7,13 +7,10 @@ A table needs the columns ``wavel`` (nm), ``intens`` (W/cm^2), ``cep`` (rad),
 ``Y`` (target), and a duration -- either ``FWHM_OC`` (optical cycles) or
 ``fwhmau`` (atomic units).
 
-One structural difference from v1 matters: ``vmap`` needs every pulse in a
-batch to live on the **same grid**, so :func:`build_dataset` widens a single
-:class:`~gasfir.grids.Grid` to cover the longest pulse and evaluates all of
-them on it.  v1 instead picked ``dt``/``dT`` per pulse from its wavelength
-(``kernels.py:910``) -- note that v1's choice is also *order-dependent*,
-because ``dt_val`` is reassigned with ``min(...)`` inside the loop and so ratchets
-downward as short-wavelength pulses are encountered.
+``vmap`` needs every pulse in a batch to live on the **same grid**, so
+:func:`build_dataset` builds one :class:`~gasfir.grids.Grid` whose window
+contains every pulse's time interval and evaluates all of them on it, with one
+``dt`` and one ``dT`` for the whole batch.  (v1 chose ``dt``/``dT`` per pulse from its wavelength.)
 """
 
 from __future__ import annotations
@@ -36,8 +33,9 @@ class Dataset:
     """A batch of pulses with targets, ready for fitting.
 
     Attributes:
-        fields: Stacked :class:`~gasfir.pulses.ContractedFields` with a
-            leading batch axis -- **this is the cached Layer-1/2 product**.
+        fields: Stacked :class:`~gasfir.pulses.PulseFields` with a leading
+            batch axis -- the cached Layer-1 field integrals.  The medium
+            contraction (Layer 2) runs inside the kernel on each evaluation.
         grid: The shared static grid.
         target: Measured/simulated ionization probabilities, shape ``(n,)``.
         sigma: Per-point uncertainty, shape ``(n,)`` or scalar.
@@ -109,9 +107,10 @@ def build_dataset(
     exact_window: bool = False,
     dT_target: float = 1e-3,
 ) -> Dataset:
-    """Precompute Layers 1 and 2 for a pulse table or sequence of pulse objects.
+    """Precompute the Layer-1 field integrals for a pulse table or sequence of pulses.
 
-    After this returns, an optimiser step touches only the kernel.
+    After this returns, an optimiser step runs only the medium contraction and
+    the kernel.
 
     Args:
         table_or_pulses: Either a DataFrame of pulse parameters and targets
@@ -137,6 +136,9 @@ def build_dataset(
         dT_target: Relative accuracy the ``"auto"`` dT aims for.  Ignored when
             ``dT`` is a float.
         progress: Print a progress line every 20 pulses.
+        exact_window: Passed to :meth:`~gasfir.grids.Grid.covering` when the
+            grid is built here; set to ``True`` automatically when ``dT`` is
+            ``"auto"``.
 
     Returns:
         A :class:`Dataset`.

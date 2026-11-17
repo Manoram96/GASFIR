@@ -64,16 +64,15 @@ class Grid:
     # ------------------------------------------------------------------
 
     @property
-    def a1_injection(self) -> float:
-        """Half-width of the dense field grid, in a.u. (v1 name kept).
+    def a1_injection(self) -> float | int:
+        """Half-width of the dense field grid, in a.u. (name kept from v1).
 
-        v1 mode truncates to an integer and adds 1 (``kernels.py:918``), and
-        that choice is reproduced exactly so ``t_dense``/``t_grid``/``T_grid``
-        match the v1 grids bit for bit.  The
-        truncation carries no numerical weight -- it trims a sub-dt sliver
-        where the envelope is already zero -- so ``exact_window=True`` uses the
-        real pulse half-width instead, which is what a general (non
-        fixed-cycle) pulse set needs.
+        With ``exact_window=False`` the half-width is truncated to an integer
+        plus one, as in v1, so ``t_dense``/``t_grid``/``T_grid`` match the v1
+        grids exactly.  With ``exact_window=True`` it is the pulse half-width
+        itself, which is what a general (non fixed-cycle) pulse set needs.  The
+        two differ only by a sub-``dt`` sliver where the envelope is already
+        zero.
         """
         if self.exact_window:
             return float(max(abs(self.t_min), abs(self.t_max)))
@@ -216,7 +215,7 @@ class Grid:
         exact_window: bool | None = None,
         dT_target: float = 1e-3,
     ) -> "Grid":
-        """Build an optimal Grid matching a single pulse.
+        """Build a Grid for a single pulse.
 
         Window bounds (t_min, t_max) and active polarization dimension
         (n_pol) are inferred directly from the pulse.
@@ -240,8 +239,9 @@ class Grid:
 
 #: ``dT_required = DT_LAW_A * lambda_eff**DT_LAW_B`` for 1e-3 relative accuracy,
 #: fitted to a measured convergence ladder (six wavelengths over 200-1200 nm,
-#: clean second-order convergence with p = 2.13 at every one).  See
-#: ``benchmarks/probe_dT_wavelength_scaling.py``.
+#: clean second-order convergence with p = 2.13 at every one).  Script:
+#: ``benchmarks/probe_dT_wavelength_scaling.py``; results in
+#: ``benchmarks/RESULTS_argon_step1.md``.
 DT_LAW_A, DT_LAW_B = 0.0164, 0.409
 
 #: Multiplies the law above.  The law was measured on typical kernels, but how
@@ -254,9 +254,9 @@ DT_LAW_A, DT_LAW_B = 0.0164, 0.409
 DT_SAFETY = 0.5
 
 #: Absolute ceiling on the automatic ``dT``.  At a1 = 0.57 (SiO2 TBmBJ) a
-#: 1400 nm, 0.6 V/A pulse was 34 % off at dT = 0.125 and converged at 0.0625;
-#: a1 >= 0.5 is the default lower bound, so long-wavelength buckets (Si from
-#: 900 nm: 0.125-0.143 from the law) must not go above this.
+#: 1400 nm, 0.6 V/A pulse was 34 % off at dT = 0.125 and converged at 0.0625.
+#: The wavelength law alone would allow 0.125-0.143 for long-wavelength
+#: buckets (Si from 900 nm), so the ceiling caps them.
 DT_MAX = 0.0625
 
 #: Spectral-power percentile used as "the" wavelength.  Not the peak, not the
@@ -269,7 +269,8 @@ DT_MAX = 0.0625
 #:
 #: p90 lands within 2% on a bimodal spectrum and is 3-8% *conservative* on
 #: narrowband ones -- the safe direction, since under-resolving is a silent
-#: correctness failure while over-resolving only costs time.
+#: correctness failure while over-resolving only costs time.  Measurements in
+#: ``benchmarks/RESULTS_argon_step1.md``.
 DT_SPECTRAL_PERCENTILE = 90.0
 
 
@@ -310,14 +311,15 @@ def dT_for_pulses(
     r"""Largest ``dT`` meeting ``target`` for every pulse, given ``dt``.
 
     Keyed to the shortest effective wavelength in the batch, because that pulse
-    sets the requirement.  Snapped down to ``dt / m`` for integer ``m`` -- the
-    only hard constraint on ``dT`` -- so it can be handed straight to
+    sets the requirement.  Snapped down to the largest ``dt / m`` (integer
+    ``m``) that does not exceed the target or :data:`DT_MAX` -- ``dt`` must be
+    an integer multiple of ``dT`` -- so it can be handed straight to
     :class:`Grid`.
 
-    This is what v1 structurally cannot do: its ``dT_val = min(cap,
-    dT_val)`` only ever *decreases* through the pulse loop, so one batch gets
-    the finest value any pulse needs.  Per-bucket ``dT`` was measured at 40%
-    less work for *better* accuracy on a 200-1200 nm scan.
+    Calling it once per wavelength bucket gives each bucket its own ``dT``,
+    instead of one value fine enough for the bluest pulse of the whole data
+    set (as in v1); on a 200-1200 nm scan this was 40% less work at better
+    accuracy (``benchmarks/RESULTS_argon_step1.md``).
 
     Note:
         Pair this with ``exact_window=True``.  In the v1 integer-snapped
@@ -337,11 +339,11 @@ def dT_for_pulses(
         except ValueError:
             continue
     if not lams:
-        m = max(1, int(np.floor(dt / DT_MAX)))
+        m = max(1, int(np.ceil(dt / DT_MAX - 1e-9)))
         return dt / m
     lam = min(lams)
     want = min(DT_SAFETY * DT_LAW_A * lam**DT_LAW_B * np.sqrt(target / 1e-3), DT_MAX)
-    m = max(1, int(np.floor(dt / want)))
+    m = max(1, int(np.ceil(dt / want - 1e-9)))
     return dt / m
 
 

@@ -287,3 +287,18 @@ def test_header_states_whether_it_is_boxed(capsys):
     residual, params, _, _ = _gaussian_problem()
     run_mcmc(residual, params, _cfg(mcmc_unbounded=True))
     assert "unbounded (likelihood only)" in capsys.readouterr().out
+
+
+def test_npz_chain_writer_flushes_every_flush_every_steps(tmp_path, monkeypatch):
+    """The npz fallback rewrites its checkpoint on schedule, not every step."""
+    w = ChainWriter(tmp_path / "npz", 4, 2, flush_every=3)
+    if w._h5 is not None:
+        w._h5.close()
+        w._h5 = None
+    calls = []
+    monkeypatch.setattr(np, "savez_compressed", lambda *a, **k: calls.append(k))
+    for i in range(10):
+        w.append(np.full((4, 2), float(i)), np.zeros(4))
+    assert len(calls) == 3  # after steps 3, 6, 9
+    w.close()
+    assert len(calls) == 4 and calls[-1]["chain"].shape == (10, 4, 2)

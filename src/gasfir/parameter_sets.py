@@ -334,11 +334,11 @@ PARAMETER_ALIASES: Dict[str, str] = {
 def get_parameters(name: Optional[str] = None):
     """Look up a published set by name (or standard alias).
 
-    Called with **no argument** it returns the available materials instead --
-    ``{name: one-line note}`` -- so the catalogue is one call away, as in v1:
+    Called with **no argument** it returns ``{name: note}`` for every set,
+    sorted by name:
 
-    >>> get_parameters()           # doctest: +SKIP
-    {'H_diabatic': 'hydrogen, diabatic TDSE', 'Ar_SAE': 'argon, SAE', ...}
+    >>> get_parameters()  # doctest: +ELLIPSIS
+    {'Ar_SAE': 'argon, single-active-electron', 'Cs_QS': 'caesium, quasi-static', ...}
 
     Raises:
         KeyError: Naming the available sets, because a typo here otherwise

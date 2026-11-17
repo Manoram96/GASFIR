@@ -2,15 +2,14 @@
 
 Implementation of the GASFIR model (Agarwal, Scrinzi & Yakovlev, PRA 113,
 L021101, 2026) built on JAX for exact forward-mode automatic differentiation,
-batched vectorization, and gradient-based parameter retrieval across atoms and
-solids.
+batched vectorization, and parameter retrieval across atoms and solids.
 
 The layered design keeps recomputation minimal across an optimisation loop::
 
-    Layer 0  PulseSpec      pulse parameters (differentiable leaves)
-    Layer 1  PulseFields    dense-grid A, E, |A|, tensor integrals   <- computed ONCE
-    Layer 2  MediumTensors  m_eff / alpha contracted into the dense arrays  <- O(n_dense)
-    Layer 3  kernel         the (n_T x n_t) hot loop                 <- per evaluation
+    Layer 0  Pulse             pulse parameters (differentiable leaves)
+    Layer 1  PulseFields       dense-grid A, E, int A, tensor integrals  <- computed ONCE
+    Layer 2  ContractedFields  m_eff / alpha contracted into the dense arrays  <- O(n_dense)
+    Layer 3  kernel            the (n_T x n_t) hot loop                  <- per evaluation
 
 Only Layer 3 (and the trivial Layer 2 contraction) reruns when kernel
 parameters change; Layer 1 is reused untouched.

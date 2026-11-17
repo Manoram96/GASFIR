@@ -2,8 +2,9 @@
 
 Mirrors the structure of v1 ``gasfir.retrieval`` -- global search, local
 polish, uncertainty quantification -- with the same ``RetrievalConfig`` /
-``RetrievalResult`` shape, but none of ``lmfit``, ``emcee``,
-``scipy.optimize`` or ``cma``.
+``RetrievalResult`` shape, without ``lmfit``, ``emcee`` or
+``scipy.optimize``.  Phase 1 uses the ``cma`` package (host-side, from the
+``inference`` extra); phases 2 and 3 are implemented here.
 
 Why this differs from a naive JAX port
 --------------------------------------
@@ -24,8 +25,10 @@ Reverse mode is 6x *worse* than forward here because it tapes the whole
 ``(n_T, n_t)`` kernel, and the parameter vector is only 3-7 long.  Three
 consequences shape this module:
 
-1. **Everything derivative-based uses forward mode.**  ``jacfwd`` of the
-   residual vector, never ``grad`` of the scalar chi2.
+1. **No reverse mode.**  The only derivative is the Jacobian of the residual
+   vector in the local polish, never ``grad`` of the scalar chi2.  By default
+   it is taken by finite differences (``lm_jacobian_mode="fd"``); forward
+   mode (``"columnwise"`` or ``"batched"``, i.e. ``jacfwd``) is optional.
 2. **The Hessian is never formed.**  Least squares gives it for free as
    ``J^T J``, at 1.14 s against 168 s -- and with the right normalisation:
    since ``chi2 = sum r^2`` and ``-log L = chi2 / 2``, the Hessian of the
@@ -34,15 +37,21 @@ consequences shape this module:
 3. **Sampling is gradient-free.**  A gradient costs 31.8 residuals, so NUTS
    would spend ~2 h per sample at ``tree_depth=10``.  The affine-invariant
    ensemble sampler below is emcee's algorithm written in JAX: no gradients,
-   and ``vmap`` over walkers is exactly the axis an accelerator wants.
+   and walkers are evaluated in batches with ``lax.map``.
 
 On penalties
 ------------
 v1 wrapped the residual to replace NaN with a large finite value.  That is
-not reproduced.  The local solver stays inside the box by *projection*, not by
-penalty, so no discontinuity ever reaches a derivative; the sampler uses a hard
-``-inf`` outside the box, which is correct for a Metropolis accept/reject step
-and never differentiated.
+not reproduced.  Bounds are handled in two ways.  A hard bound (``taper = 0``)
+is enforced by projection: the local solver clips each trial step into the
+box.  A tapered bound (``taper > 0``) is a smooth quadratic penalty, appended
+as extra residual rows (:func:`bound_penalty_rows`) that every phase sees,
+including the Jacobian; the search box is widened by
+:data:`SOFT_BOUND_WIDTHS` tapers so it can be crossed.  The sampler, by
+default (``mcmc_unbounded=True``), ignores the box and sees only the
+likelihood and the penalty rows; with ``mcmc_unbounded=False`` a proposal
+outside the search box gets ``-inf``, rejected by the Metropolis step.  In both
+modes non-finite log-probabilities are mapped to ``-inf``.
 """
 
 from __future__ import annotations
@@ -74,7 +83,7 @@ from .normalization import (
 SOFT_BOUND_WIDTHS = 3.0
 
 #: Plateau rule: stop when the best chi2 improves by less than this fraction
-#: over :func:`default_plateau_window` generations.  v1 (``retrieval.py:818-859``)
+#: over :func:`default_plateau_window` generations.  v1
 #: used 0.5 % over ``max(20, budget // 100)``; that stopped a Si TBmBJ run at
 #: red-chi2 39 with 67 % of its budget unused, while it was still improving
 #: 1-2 % every few generations (0.41 % over the last 30).  Stricter on both
@@ -161,10 +170,9 @@ class Parameter:
             bound into a penalty: going ``w`` past it costs 1 in chi2, ``2w``
             costs 4, ``3w`` costs 9.  ``inf`` ignores the bound entirely.
 
-            A hard bound asserts a value is *impossible*, which is rarely what
-            is meant.  Where a limit is physical (a1 > 0 is 0/0 at T=0) keep it
-            hard; where it is a guess about a plausible range, a taper lets the
-            data argue with it and lets the posterior show that it did.
+            Keep a physical limit hard (a1 > 0: the kernel is 0/0 at T=0); a
+            taper suits a bound that is only a guess at the plausible range,
+            since the data can then pull the value past it.
     """
 
     value: float
@@ -177,10 +185,9 @@ class Parameter:
     def clipped(self, v: float) -> float:
         """Project into the bounds the search was actually allowed to use.
 
-        With a taper the box is soft, so clipping to the *nominal* bound would
-        report the wall instead of the optimum the data preferred -- exactly the
-        bug that made an unbounded chain report its boundary while its samples
-        sat well past it.
+        With a taper the box is soft, so the value is clipped to the bound
+        widened by :data:`SOFT_BOUND_WIDTHS` tapers rather than to the nominal
+        bound; an infinite taper does not clip at all.
         """
         if not np.isfinite(self.taper):
             return float(v)  # bound ignored entirely
@@ -273,8 +280,9 @@ class Parameters(dict):
 class RetrievalConfig:
     """Settings for the three phases.
 
-    ``emcee_pool``, ``de_workers`` and ``ls_method`` are gone: there is no
-    process pool (walkers are vectorised), no scipy DE, and one local method.
+    Unlike v1 there are no ``emcee_pool``, ``de_workers`` or ``ls_method``
+    settings: walkers are batched in-process, there is no scipy differential
+    evolution, and there is one local method.
     """
 
     medium_name: str = "unknown"
@@ -285,19 +293,17 @@ class RetrievalConfig:
     cma_sigma0: float = 0.3
     cma_maxfevals: int = 3000
     #: CMA-ES seed.  **Must be non-zero.**  ``cma`` documents "``None`` and ``0``
-    #: equate to ``time``", so a seed of 0 silently makes the run irreproducible
-    #: -- the opposite of what setting a seed is for.  v1 set no seed at all,
-    #: which is why its runs cannot be reproduced and why the parity harness needs
-    #: a ``pin_cma_seed`` shim.  Passing 0 here warns.
+    #: equate to ``time``", so a seed of 0 makes the run irreproducible.  v1
+    #: set no seed, so its runs are not reproducible; the parity harness pins
+    #: one with a ``pin_cma_seed`` shim.  Passing 0 here warns.
     cma_seed: int = 42
     #: Stop when the best chi2 improves by less than this fraction over
     #: :attr:`cma_plateau_window` generations.  ``<= 0`` disables the rule and
     #: lets the search spend its whole budget.
     #:
     #: Default 0.1 %, stricter than v1's 0.5 % (see :data:`PLATEAU_THR`).
-    #: A short window is the trap: progress is legitimately slow while the
-    #: covariance is still learning the valley, and that is exactly the
-    #: signature a loose rule reads as convergence.
+    #: Progress is slow while the covariance is still adapting to the valley,
+    #: and a loose threshold or a short window stops the run there.
     cma_plateau_thr: float = PLATEAU_THR
     #: Plateau window in generations.  ``None`` uses
     #: ``max(50, budget // 50)`` -- 60 for a 3000-evaluation budget, against
@@ -383,31 +389,29 @@ class RetrievalConfig:
     cma_log_params: Sequence[str] = ()
     #: Multiplies CMA-ES's default population ``4 + 3 ln n``.  A larger
     #: population is more global per generation and slower per unit of
-    #: progress; the restart loop raises it geometrically (IPOP).
+    #: progress.  On restart ``k`` the restart loop replaces it with
+    #: ``cma_restart_popsize_factor ** k`` when that factor is not 1.0 (the
+    #: default is 1.0, so the population does not grow).
     cma_popsize_factor: float = 1.0
     #: Progress line every N generations.  ``None`` uses ``max(1, budget//50)``.
     cma_progress_every: Optional[int] = None
     #: Optional evosax strategy *class*.  When given, phase 1 uses it and
-    #: evaluates the whole population under one ``vmap``.  Left ``None`` the
-    #: built-in driver runs, which is verified bit-identical to v1 CMA-ES
-    #: (``benchmarks/check_cma_parity.py``).  Population vectorisation only
+    #: evaluates the whole population under one ``vmap``.  Left ``None``, the
+    #: built-in ``cma`` ask/tell driver runs.  Population vectorisation only
     #: pays on an accelerator; the pulse axis already saturates a CPU.
     evosax_strategy: Optional[object] = field(default=None, repr=False)
 
-    # --- phase 2: local polish (Levenberg-Marquardt, forward-mode Jacobian) ---
-    #: 120, doubled from 60.  Measured: with a good CMA start the polish
-    #: converged at iteration 40 (rel 6.6e-8), but from a worse start it was
-    #: still improving 1.6% per iteration when it hit 60 -- the cap, not the
-    #: tolerance, was the binding constraint and the fit was truncated.
+    # --- phase 2: local polish (Levenberg-Marquardt) ---
+    #: Iteration cap.  From a good CMA-ES start the polish was measured to
+    #: converge at iteration 40 (rel 6.6e-8); from a worse start it was still
+    #: improving 1.6% per iteration at iteration 60.
     lm_max_iter: int = 120
     lm_lambda0: float = 1e-3
     #: Relative cost improvement below which the polish stops.  1e-8 matches
     #: ``scipy.optimize.least_squares``'s ``ftol`` default, which is what v1
-    #: used.  It was 1e-10, and that is indefensible here: reduced chi2 is O(1e3)
-    #: because model error dominates by three orders of magnitude, so relative
-    #: improvements below 1e-8 are floating-point noise, not fit quality.  The
-    #: cost of chasing them is not small -- a polish that should converge in
-    #: 5-15 iterations instead ran 57 and stopped on this test at the 60 cap.
+    #: used.  Reduced chi2 is O(1e3) here because model error dominates, so
+    #: relative improvements below 1e-8 are at the level of floating-point
+    #: noise rather than fit quality.
     lm_tol: float = 1e-8
     #: Convergence on the *projected* gradient, relative to ||r||.  Needed
     #: because with an active bound the full gradient never goes to zero.
@@ -488,10 +492,10 @@ class RetrievalConfig:
     #: Keep sampling in ``mcmc_nsteps`` segments until the chain is long
     #: enough to believe, instead of stopping at a step count picked in
     #: advance.  ``mcmc_nsteps`` becomes the segment length rather than the
-    #: total.  Set ``False`` for exactly ``mcmc_nsteps`` steps and no
-    #: convergence test -- which is what this package did before, and why
-    #: "run it to 600 and see whether the plateau rule held" was an
-    #: experiment that had to be run by hand.
+    #: total.  After each segment the chain is tested against
+    #: :attr:`mcmc_n_tau` and :attr:`mcmc_tau_rtol`, and sampling stops once
+    #: both hold or after :attr:`mcmc_max_segments`.  Set ``False`` for
+    #: exactly ``mcmc_nsteps`` steps and no convergence test.
     mcmc_extend_chain: bool = True
     #: Converged when the chain is this many autocorrelation times long.  50
     #: is the usual rule of thumb and what ``emcee`` documents; below ~10 the
@@ -507,36 +511,37 @@ class RetrievalConfig:
     mcmc_max_segments: int = 8
     #: Take burn-in as ``2*max(tau)`` and thinning as ``min(tau)/2`` instead of
     #: ``mcmc_burn_fraction`` and ``mcmc_thin``.  Falls back to the fixed
-    #: values whenever tau is not estimable, which is the honest behaviour on
-    #: a chain too short to measure.
+    #: values whenever tau is not estimable (a chain too short to measure).
     mcmc_auto_burn_thin: bool = True
     #: Continue an existing chain on disk rather than starting a new one, when
-    #: ``output_dir`` already holds one of matching shape.  This is what makes
-    #: an unconverged run recoverable by rerunning it.
+    #: ``output_dir`` already holds one of matching shape, so an unconverged
+    #: run can be continued by rerunning it.  Only the HDF5 backend of
+    #: :class:`ChainWriter` can resume.
     mcmc_resume: bool = False
     #: Sample without the parameter box.  A bound is a *prior* to a sampler,
     #: not a search constraint: a hard edge asserts the value is impossible
     #: there, truncates the marginal and understates sigma.  Measured here,
     #: a1 = 19.06 +/- 1.17 sat 0.8 sigma below a wall at 20.  Where the
     #: likelihood already falls off -- it does for a1, 2.4x worse by 22 -- the
-    #: box contributes nothing but that artefact.  Non-finite evaluations are
-    #: still rejected, so genuinely unevaluable regions remain excluded.
+    #: box contributes nothing but that artefact.  Tapered-bound penalty rows
+    #: still apply, and non-finite evaluations are still rejected, so
+    #: unevaluable regions remain excluded.
     #:
     #: On by default: the bounds steer CMA-ES and the local polish, and the
     #: posterior is whatever the sampler explores around their optimum.  Si
-    #: TBmBJ's m_eff posterior was cut off at its 0.1 floor and a1's at 30.
+    #: TBmBJ's m_eff posterior was cut off at its 0.1 floor and a1's at 30
+    #: when sampled inside the box.  ``False`` rejects every proposal outside
+    #: the search box (:meth:`Parameters.search_bounds`) and clips the initial
+    #: walkers into it.
     mcmc_unbounded: bool = True
     #: Stretch-move scale ``a``; 2.0 is the Goodman & Weare / emcee default.
     mcmc_stretch_a: float = 2.0
-    #: Emit a progress line every this many steps.  Sampling is the longest
-    #: phase and it used to print nothing at all between "started" and
-    #: "finished" -- a run observed for 2h41m had no observable state, so a
-    #: healthy sampler was indistinguishable from a hung one.
+    #: With ``verbose``, print a progress line (acceptance, median log
+    #: probability, time per step, ETA) every this many steps.
     mcmc_progress_every: int = 10
     #: Checkpoint the chain every this many steps, when ``output_dir`` is set.
-    #: A chain is small (3.8 MB for 3000 x 32 x 5); the point is not size but
-    #: surviving a crash, since a whole-array write at the end leaves nothing
-    #: if the run dies at step n-1.
+    #: A chain is small (3.8 MB for 3000 x 32 x 5); checkpointing is so that a
+    #: crash keeps the steps already drawn.
     mcmc_flush_every: int = 25
     #: Walkers evaluated per ``lax.map`` chunk.  ``"auto"`` is 1 on a CPU --
     #: one grid already saturates every core, so batching walkers there costs
@@ -563,10 +568,9 @@ class RetrievalConfig:
     #: *conditional* uncertainty given those already rounded, re-fitting the
     #: rest after each so they follow the ridge -- see :func:`snap_jointly`.
     #: ``"independent"`` rounds each inside its own marginal 1-sigma interval,
-    #: which is what v1 did before 1.1.0 and what this package did before
-    #: the dial existed.  On correlated parameters that walks off the joint
-    #: optimum: v1 measured chi2 12.2 -> 278 on SiO2_TBmBJ, and ``a0``/``a4``
-    #: here are correlated at 0.98, which is a sharper ridge than that.
+    #: as v1 did before 1.1.0.  On correlated parameters that walks off the
+    #: joint optimum: v1 measured chi2 12.2 -> 278 on SiO2_TBmBJ, and
+    #: ``a0``/``a4`` here are correlated at 0.98.
     #: ``"none"`` reports the tidy values without ever substituting them.
     snap_mode: str = "joint"
     #: How much chi2 all the roundings together are allowed to cost, in units
@@ -584,8 +588,11 @@ class RetrievalConfig:
     #: it.  Recorded on the result so ``a0`` can be re-expressed per cell or
     #: per volume -- see :class:`~gasfir.normalization.Cell`.
     cell: Optional[Cell] = field(default=None, repr=False)
-    #: Report every non-finite objective evaluation with the parameters that
-    #: produced it.  Worth turning on whenever ``a4`` is free: it enters as
+    #: Print per-phase progress, and non-finite objective evaluations with the
+    #: parameters that produced them: the first 20 per CMA-ES run in the
+    #: global search, every rejected trial step in the local polish.  (A
+    #: count of non-finite global evaluations is printed regardless.)  Worth
+    #: turning on whenever ``a4`` is free: it enters as
     #: ``term0**(1.5 + a4)`` and ``term0 ~ i/T``, so ``a4 < -1.5`` makes the
     #: pre-exponential grow with T and the large-T tail can overflow.
     verbose: bool = False
@@ -694,7 +701,7 @@ def _normalise_maps(params: Parameters):
 
     CMA-ES starts isotropic, so bounds differing by orders of magnitude would
     leave the wide directions unexplored.  v1 normalises for the same
-    reason (``retrieval.py:725``).
+    reason.
     """
     lo, hi = params.search_bounds()
     if not np.all(np.isfinite(lo)) or not np.all(np.isfinite(hi)):
@@ -755,10 +762,8 @@ def _global_search_once(
                     f"{n_eval[0]}]  {vals}",
                     flush=True,
                 )
-            # CMA-ES is derivative-free, so a hard reject here is safe -- it is
-            # not the smooth-barrier situation that ruled out NaN penalties in
-            # the differentiated path.  inf, not nan: cma treats nan as
-            # "unevaluated" and can stall on it.
+            # CMA-ES is derivative-free, so a hard reject is safe here.  inf,
+            # not nan: cma treats nan as "unevaluated" and can stall on it.
             return float(np.inf)
         if v < best[0]:
             best[0] = v
@@ -771,9 +776,9 @@ def _global_search_once(
     if len(free) < 2:
         # cma adapts a covariance matrix, which needs at least two directions to
         # mean anything.  At n = 1 its bound-transform initialisation is also
-        # unreliable: measured, 3 of 15 runs raised "not yet initialized
-        # (dimension needed)" from cma.transformations, intermittently, which is
-        # far worse than failing outright.
+        # unreliable: 3 of 15 test runs raised "not yet initialized
+        # (dimension needed)" from cma.transformations, intermittently.  An
+        # explicit error is raised instead.
         raise ValueError(
             f"CMA-ES needs at least 2 free parameters; got {len(free)} "
             f"({free}).  For a single parameter use phases='local' -- "
@@ -792,8 +797,8 @@ def _global_search_once(
     opts["verbose"] = -9
     opts["verb_log"] = 0
     opts["seed"] = config.cma_seed
-    # v1 disables every early-stopping heuristic so the run reaches the
-    # requested budget; convergence is judged from the trace instead.
+    # As in v1, cma's own early-stopping heuristics are disabled (the loop
+    # below); the run stops on the budget or on the plateau rule.
     opts["popsize"] = max(
         4, int(round((4 + 3 * np.log(len(free))) * config.cma_popsize_factor))
     )
@@ -812,12 +817,10 @@ def _global_search_once(
     es = cma.CMAEvolutionStrategy(
         to_u(params.to_vector()).tolist(), config.cma_sigma0, opts
     )
-    # Explicit ask/tell, matching v1 ``retrieval.py:877-880`` exactly.
-    # ``es.optimize()`` is NOT equivalent: it goes through ``ask_and_eval``,
-    # which resamples infeasible or non-finite candidates, so the trajectory
-    # diverges from v1's and the evaluation count stops matching what the
-    # objective actually saw.  Measured: same seed and budget gave chi2 2.15e4
-    # here against v1's 9.57e3 until this was made a plain loop.
+    # Explicit ask/tell, as in v1.  ``es.optimize()`` is not equivalent: it
+    # goes through ``ask_and_eval``, which resamples infeasible or non-finite
+    # candidates, so the trajectory differs from v1's and the evaluation count
+    # no longer matches what the objective saw.
     plateau_win = int(config.cma_plateau_window or default_plateau_window(budget))
     every = int(config.cma_progress_every or max(1, budget // 50))
     n_data = int(np.asarray(f(params.to_vector())).size)
@@ -946,10 +949,8 @@ def run_global_search(
     log_names = set(config.cma_log_params or ())
     rng = np.random.default_rng(config.cma_seed or 1)
     if not config.cma_seed:
-        # Say so rather than quietly overriding: the caller asked for a seed
-        # that cma reads as the clock, and the restart loop is substituting 1
-        # so the sequence is reproducible.  Silently changing someone's seed
-        # is exactly the kind of thing that makes a run unexplainable later.
+        # The caller asked for a seed that cma reads as the clock; the restart
+        # loop substitutes 1 so the sequence is reproducible, and warns.
         warnings.warn(
             "cma_seed is 0/None, which cma treats as a time seed and is "
             "therefore NOT reproducible; the restart loop is using seed 1 "
@@ -1079,10 +1080,9 @@ def _global_search_evosax(chi2, params, config, to_u, to_x):
 def make_jacobian(residual_fn: Callable, params: Parameters, config: RetrievalConfig):
     """Build the Jacobian evaluator the local polish will use.
 
-    Split out of :func:`run_local_polish` so it can be built once and called
-    many times -- a benchmark that rebuilds it per call measures compilation,
-    not evaluation, which is exactly the mistake that made the first
-    fd-vs-columnwise comparison meaningless.
+    Separate from :func:`run_local_polish` so it can be built (and compiled)
+    once and called many times, e.g. by a benchmark that should time
+    evaluation rather than compilation.
 
     Returns:
         ``(jac, mode, res)``.  ``jac(x, r0=None)`` returns the Jacobian, reusing
@@ -1123,7 +1123,7 @@ def make_jacobian(residual_fn: Callable, params: Parameters, config: RetrievalCo
         # bigger effect -- needs no tangent memory, so nothing halves the pulse
         # chunk and jacobian_mode's batched-vs-columnwise question is moot.
         #
-        # Accuracy is not the trade it appears to be: FD at h ~ 1e-8 agrees with
+        # At the default relative step (lm_fd_step = 1e-6) FD agrees with
         # jacfwd to ~2e-6 on this kernel, against a reduced chi2 of O(1e3).
         rel_step = float(config.lm_fd_step)
 
@@ -1194,15 +1194,22 @@ def make_jacobian(residual_fn: Callable, params: Parameters, config: RetrievalCo
 def run_local_polish(
     residual_fn: Callable, params: Parameters, config: RetrievalConfig
 ):
-    """Levenberg-Marquardt with an exact forward-mode Jacobian.
+    """Levenberg-Marquardt on the residual vector.
 
-    Gauss-Newton rather than BFGS on the scalar chi2, for two reasons that are
-    measured rather than assumed: ``jacfwd`` of the residual costs 5.0
-    residuals against 31.8 for a reverse-mode scalar gradient, and the same
-    Jacobian yields ``J^T J`` -- the covariance -- at no extra cost.
+    The Jacobian comes from :func:`make_jacobian`: 2-point finite differences
+    by default (``lm_jacobian_mode="fd"``, relative step ``lm_fd_step``), or
+    forward mode (``"columnwise"``/``"batched"``) on request.  Gauss-Newton
+    rather than BFGS on the scalar chi2: a Jacobian costs ``n_free`` residuals
+    by FD or 5.0 by ``jacfwd``, against 31.8 for a reverse-mode scalar
+    gradient, and the same Jacobian yields ``J^T J`` -- the covariance -- at no
+    extra cost.
 
-    Bounds are honoured by projecting each trial step into the box.  No penalty
-    term is added, so nothing discontinuous ever reaches the Jacobian.
+    Each trial step is projected (clipped) into the search box,
+    :meth:`Parameters.search_bounds`.  Parameters on a bound whose step points
+    outward are frozen and the step re-solved in the remaining subspace.
+    Tapered bounds additionally contribute smooth penalty rows
+    (:func:`bound_penalty_rows`) to the residual, so they enter the Jacobian
+    like any other residual.
     """
     jac, mode, res = make_jacobian(residual_fn, params, config)
     # The soft box: trial steps are projected into what the search is
@@ -1242,10 +1249,10 @@ def run_local_polish(
         # --- active set -------------------------------------------------
         # A parameter sitting on a bound whose step would push it further out
         # is *constrained*: leaving it in the linear system means solving for a
-        # move that clipping then throws away, and the tiny leftover progress
-        # never trips lm_tol.  That is what made this loop run its full
-        # iteration cap.  Freeze those directions and re-solve in the free
-        # subspace, repeating until the set stops changing.
+        # move that clipping then throws away, and the small leftover progress
+        # may never trip lm_tol, so the loop would run to its iteration cap.
+        # Freeze those directions and re-solve in the free subspace, repeating
+        # until the set stops changing.
         free = np.ones_like(x, dtype=bool)
         dx = np.zeros_like(x)
         for _ in range(len(x) + 1):
@@ -1307,10 +1314,8 @@ def run_local_polish(
             lam *= 10.0
             dx *= 0.5
         if config.verbose:
-            # A phase that can run for hours must report progress.  Without
-            # this, a healthy LM is indistinguishable from a stuck one from
-            # outside the process -- the previous version printed only on
-            # non-finite events, so a 2.5-hour phase produced no output at all.
+            # One progress line per iteration, so a long polish can be
+            # monitored from outside the process.
             gnorm = float(np.linalg.norm(g[free])) if free.any() else 0.0
             print(
                 f"    [LM] iter {n_iter:3d}  chi2 {cost:.8e}  "
@@ -1419,10 +1424,10 @@ def _stretch_step(log_prob_batch, x, lp, key, a, lo, hi):
 
         y = xj + z[:, None] * (x_act - xj)
         inside = jnp.all((y >= lo) & (y <= hi), axis=-1)
-        # Out-of-box proposals are rejected outright.  That is a hard cut, but
-        # it is a Metropolis accept/reject on a prior, never differentiated --
-        # unlike the v1 NaN penalty this replaces, which sat inside the
-        # objective a derivative had to pass through.
+        # Out-of-box proposals are rejected outright: a Metropolis
+        # accept/reject on a prior, never differentiated.  With
+        # mcmc_unbounded the box passed in is (-inf, inf), so nothing is
+        # rejected here.
         lp_y = jnp.where(inside, log_prob_batch(y), -jnp.inf)
 
         log_acc = (d - 1.0) * jnp.log(z) + lp_y - lp_act
@@ -1440,10 +1445,9 @@ def _walker_chunk(config: RetrievalConfig, n_walk: int, profile=None) -> int:
     A walker evaluates the whole residual, so on an accelerator the batch is
     planned from :attr:`RetrievalConfig.max_batch_elements` -- as many walkers
     as fit beside each other in the memory budget.  The residual is opaque, so
-    without that number there is nothing to plan from, and one walker at a
-    time is the only safe choice: planning as if a walker cost nothing (as
-    this once did) batched all of them and ran out of device memory.  On a CPU
-    one grid already saturates the cores, so it is 1 either way.
+    without that number it returns 1 (one walker at a time) rather than risk
+    running out of device memory.  On a CPU one grid already saturates the
+    cores, so it is 1 either way.
     """
     from .resources import detect, plan_kernel
 
@@ -1466,14 +1470,16 @@ def run_mcmc(
 
     Gradient-free by design: a reverse-mode gradient of this objective costs
     31.8 residuals, so a NUTS trajectory of even 32 leapfrog steps would be
-    1000x the cost of one ensemble sweep per walker.  Walkers are the natural
-    parallel axis and ``vmap`` takes them directly.
+    1000x the cost of one ensemble sweep per walker.  Walkers are evaluated
+    with ``jax.lax.map`` in batches of
+    ``mcmc_walker_chunk`` walkers (1 on a CPU by default; see
+    :func:`_walker_chunk`).
 
     Args:
         residual_fn: ``f(values_dict) -> residual vector``.
         params: Starting point; usually the phase-2 optimum.
         config: See :class:`RetrievalConfig`.
-        cov: Laplace covariance used to seed the walker ball.  Falling back to
+        cov: Laplace covariance used to seed the walker ball.  Falls back to
             ``mcmc_init_scatter`` when ``None``.
         sigma_scale: Multiplies the assumed ``sigma``, i.e. divides chi2 by
             ``sigma_scale**2``.  This is what keeps phases 2 and 3 describing
@@ -1530,9 +1536,8 @@ def run_mcmc(
     if not config.mcmc_unbounded:
         start = np.clip(start, lo, hi)
 
-    # Checkpoint to disk when there is somewhere to put it.  Sampling is the
-    # longest phase by far, so a whole-array write at the end is the one place
-    # a crash costs everything.
+    # Checkpoint to disk when output_dir is set, so a crash during sampling
+    # keeps the steps already drawn.
     writer = None
     if config.output_dir:
         from pathlib import Path
@@ -1687,9 +1692,9 @@ def run_mcmc(
         if config.verbose:
             print(f"    [mcmc] {msg}", flush=True)
 
-    # Burn-in and thinning from tau where tau is known.  A fixed 30%/10 is a
-    # guess about a chain nobody has measured; 2*max(tau) and min(tau)/2 are
-    # the standard choices and adapt to the chain that was actually produced.
+    # Burn-in and thinning from tau where tau is known: 2*max(tau) and
+    # min(tau)/2, the standard choices.  Otherwise the fixed
+    # mcmc_burn_fraction and mcmc_thin.
     tau_final = autocorr_time(chain) if tau is None else tau
     if (
         config.mcmc_auto_burn_thin
@@ -1709,10 +1714,9 @@ def run_mcmc(
     if config.mcmc_unbounded:
         # The box was not enforced, so it must not be enforced on the way out
         # either: Parameters.updated clips, which would report the wall instead
-        # of the posterior.  Widen each bound to the range the chain actually
-        # visited -- that is the honest statement of what was explored, and it
-        # makes a posterior sitting outside the original box visible rather
-        # than silently flattened onto its edge.
+        # of the posterior.  Widen each bound to cover the range the retained
+        # samples visited, so a posterior outside the original box is reported
+        # as it is rather than clipped onto the edge.
         relaxed = Parameters({k: replace(p_) for k, p_ in params.items()})
         for j, k in enumerate(free):
             relaxed[k].min = float(min(relaxed[k].min, flat[:, j].min()))
@@ -1864,9 +1868,8 @@ def _conditional(
     """Gaussian conditional mean of the free block, and its covariance.
 
     The Schur complement of the already-rounded block.  ``pinv`` rather than
-    ``inv`` because a ridge this sharp routinely gives a numerically singular
-    sub-block -- which is precisely the case the whole function exists for, so
-    failing there would be failing on the only interesting input.
+    ``inv`` because a sharp ridge -- the case joint snapping exists for --
+    often gives a numerically singular sub-block.
     """
     if not fixed:
         return x_best[free].copy(), cov[np.ix_(free, free)]
@@ -1954,9 +1957,8 @@ def snap_jointly(
         return params, report
     cov = None if cov is None else np.atleast_2d(np.asarray(cov, dtype=float))
     if cov is None or cov.shape != (n, n) or not np.all(np.isfinite(cov)):
-        # Without a covariance there is no conditional interval, and falling
-        # back to the marginal one silently would reintroduce the exact bug
-        # this function exists to fix.
+        # Without a covariance there is no conditional interval.  Nothing is
+        # rounded, rather than falling back to the marginal interval.
         report["reason"] = "no usable covariance; nothing rounded"
         return params, report
 
@@ -2144,8 +2146,8 @@ def retrieve(
     m_info = None
     if "mcmc" in want:
         if l_info is not None and config.output_dir:
-            # The optimum is otherwise only written after sampling, so a crash
-            # there lost the whole run.  Restart from this with
+            # Save the local optimum before sampling, so a crash during
+            # sampling does not lose it.  Restart from this with
             # ``--start-from`` and ``--phases local,mcmc``.
             from pathlib import Path
 
@@ -2171,14 +2173,14 @@ def retrieve(
             if config.verbose:
                 print(f"    [local] optimum saved to {local_path}", flush=True)
         # Every program compiled so far stays loaded on the device, outside
-        # XLA's preallocated pool.  After 16 CMA runs and the LM Jacobian that
-        # filled the remaining headroom on an A100, and the first MCMC step
-        # failed to load a kernel (CUDA_ERROR_OUT_OF_MEMORY).  Recompiling the
-        # objective costs about a second.
+        # XLA's preallocated pool; after the global and local phases this can
+        # leave too little device memory to load the sampler's kernels
+        # (CUDA_ERROR_OUT_OF_MEMORY on an A100).  Clear the caches first.
+        # Recompiling the objective costs about a second.
         jax.clear_caches()
         # Same widening the Laplace step applied, so both phases describe one
-        # posterior.  redchi >> 1 means the stated sigma is optimistic; the
-        # honest reading is that the true uncertainty is sqrt(redchi) larger.
+        # posterior.  redchi >> 1 means the stated sigma is optimistic, and
+        # the uncertainty is taken to be sqrt(redchi) larger.
         sigma_scale = 1.0
         if config.scale_covar and l_info is not None:
             dof = max(n_data - len(params.free_names), 1)
@@ -2197,11 +2199,10 @@ def retrieve(
     # Snapping is reported unconditionally and *applied* only on request: the
     # report is information, the substitution is a decision.
     #
-    # The per-parameter report is still built, because it is what says whether
-    # a published constant survives its own error bar.  But its "clean" column
-    # is marginal, so it is no longer what gets substituted unless the caller
-    # asks for "independent" -- on correlated parameters those values are off
-    # the ridge.  See RetrievalConfig.snap_mode.
+    # The per-parameter report says whether a published constant survives its
+    # own error bar.  Its "clean" column uses the marginal interval, so it is
+    # substituted only for snap_mode="independent"; on correlated parameters
+    # those values are off the ridge.  See RetrievalConfig.snap_mode.
     snap = clean_report(params, config.snap_reference)
     snap_joint: Optional[Dict[str, Any]] = None
     chisqr_snapped = None
@@ -2586,12 +2587,12 @@ def autocorr_time(chain: np.ndarray, c: float = 5.0) -> np.ndarray:
 class ChainWriter:
     """Incremental chain store, HDF5 when available and ``.npz`` otherwise.
 
-    Why incremental matters more than format: a chain is small (3.8 MB for
-    3000 x 32 x 5), so no format is needed for *size*.  What a whole-array
-    write cannot do is survive a crash -- a ten-hour sampling run that dies at
-    hour nine leaves nothing.  HDF5 grows a resizable dataset and flushes as it
-    goes; the npz fallback rewrites a checkpoint every ``flush_every`` steps,
-    which costs a little I/O and buys the same resilience.
+    Steps are written as they are drawn, so a crash keeps everything up to the
+    last flush.  HDF5 appends to a resizable, gzip-compressed dataset and
+    flushes every ``flush_every`` steps; the npz fallback keeps the whole
+    chain in memory and rewrites a complete ``.npz`` file every
+    ``flush_every`` steps.  With ``resume=True`` an existing HDF5 chain of
+    matching shape is appended to; the npz backend always starts fresh.
 
     Use as a context manager::
 
@@ -2614,6 +2615,8 @@ class ChainWriter:
         self.flush_every = int(flush_every)
         self._buf_x: List[np.ndarray] = []
         self._buf_l: List[np.ndarray] = []
+        #: Buffered steps already written by the npz fallback.
+        self._npz_written = 0
         self._n = 0
         #: Steps already on disk when this writer opened.  Zero unless resuming.
         self.resumed_from = 0
@@ -2622,10 +2625,9 @@ class ChainWriter:
             import h5py
 
             h5_path = self.path.with_suffix(".h5")
-            # The datasets are resizable, so continuing one costs nothing but
-            # opening "a" instead of "w" -- and "w" truncates, which is how a
-            # resumed run would otherwise throw away the chain it meant to
-            # extend.  Shapes must match, or the two halves are not one chain.
+            # The datasets are resizable, so resuming opens the file with "a"
+            # ("w" would truncate it).  The stored walker count and dimension
+            # must match; otherwise the file is overwritten with a new chain.
             if resume and h5_path.exists():
                 f = h5py.File(h5_path, "a")
                 ok = (
@@ -2667,7 +2669,7 @@ class ChainWriter:
         self._buf_x.append(np.asarray(x, dtype=float))
         self._buf_l.append(np.asarray(lnprob, dtype=float))
         self._n += 1
-        if len(self._buf_x) >= self.flush_every:
+        if len(self._buf_x) - self._npz_written >= self.flush_every:
             self.flush()
 
     def flush(self) -> None:
@@ -2683,9 +2685,8 @@ class ChainWriter:
             self._h5.flush()
             return
         # npz fallback keeps everything buffered and rewrites the checkpoint,
-        # so the file on disk is always a complete, loadable chain.  Guard the
-        # empty case: np.stack([]) raises, so closing a writer that never
-        # received a sample used to fail rather than produce nothing.
+        # so the file on disk is always a complete, loadable chain.  An empty
+        # buffer writes nothing (np.stack([]) would raise).
         if not self._buf_x:
             return
         np.savez_compressed(
@@ -2693,6 +2694,7 @@ class ChainWriter:
             chain=np.stack(self._buf_x),
             lnprob=np.stack(self._buf_l),
         )
+        self._npz_written = len(self._buf_x)
 
     def close(self) -> None:
         self.flush()
@@ -2839,18 +2841,29 @@ def post_process_mcmc(
 ) -> "RetrievalResult":
     """Re-analyse a stored chain without resampling.
 
-    Port of v1 ``post_process_mcmc``.  Sampling is the expensive step, so
-    every decision that only touches *interpretation* -- how much to discard as
-    burn-in, whether to hold a parameter fixed, whether to snap to tidy values
-    -- should be revisable from the saved chain rather than by running again.
+    Port of v1 ``post_process_mcmc``.  Burn-in, thinning, fixing parameters
+    and snapping to tidy values can be changed from the saved chain without
+    sampling again.  Values are set to the posterior median (clipped as by
+    :meth:`Parameter.clipped`) and ``stderr`` to the posterior standard
+    deviation before snapping.
 
     Args:
-        result: A result carrying ``flat_samples``.
-        residual_fn: Needed to recompute chi2 after any change of values.
-        drop: Parameters to freeze at their posterior median and stop treating
-            as free (they keep their value, lose their error bar).
-        snap: Replace values with the tidiest number in the 1-sigma interval.
+        result: A result carrying ``flat_samples``, or ``chain`` when
+            ``burn_fraction`` is given.
+        residual_fn: Needed to recompute chi2 after any change of values;
+            without it ``chisqr`` is copied from ``result``.
+        drop: Parameters to stop treating as free.  They keep their current
+            value (the median, or the snapped value if ``snap``) and lose
+            their error bar.
+        snap: Round the values jointly with :func:`snap_jointly` in gaussian
+            mode, using the sample covariance and never calling the model:
+            each parameter is rounded inside its conditional uncertainty given
+            those already rounded, and the rounding is kept only if its total
+            cost stays within ``2 * snap_dchi2_budget`` (after up to three
+            halvings of the interval); otherwise the medians are kept.
         snap_reference: Published values snapping should prefer.
+        snap_dchi2_budget: Total chi2 the rounding may spend; see
+            :attr:`RetrievalConfig.snap_dchi2_budget`.
         burn_fraction: Re-apply burn-in.  Requires the *unflattened* chain, so
             it is only honoured when ``result.chain`` exists; with flat samples
             alone the original burn-in cannot be undone.
@@ -2897,9 +2910,8 @@ def post_process_mcmc(
     snap_joint = None
     if snap:
         # Joint, in gaussian mode: the chain gives a covariance, and this
-        # function is explicitly the no-resampling path, so it must not call
-        # the model.  Rounding each parameter inside its own marginal interval
-        # here would walk straight off a correlated ridge.
+        # function does not call the model.  Rounding each parameter inside
+        # its own marginal interval would walk off a correlated ridge.
         params, snap_joint = snap_jointly(
             params,
             np.cov(flat, rowvar=False),
@@ -2971,10 +2983,10 @@ def post_process_mcmc(
 # ---------------------------------------------------------------------------
 
 
-#: LaTeX specials that silently corrupt a document rather than erroring.  ``%``
-#: is the worst: it comments out the rest of the line, so a caption containing
-#: it swallows the ``\label`` that follows.  METRIC_SPECS carries a literal
-#: "RMS relative error (%)", which is exactly how that happened.
+#: LaTeX specials that corrupt a document rather than raising an error.  ``%``
+#: comments out the rest of the line, so an unescaped caption containing it
+#: swallows the ``\label`` that follows; METRIC_SPECS labels such as
+#: "RMS relative error (%)" contain it.
 _LATEX_SPECIALS = {
     "\\": r"\textbackslash{}",
     "&": r"\&",
@@ -3048,8 +3060,7 @@ def generate_latex_summary(
 ) -> None:
     """Write a self-contained LaTeX section summarising the fit.
 
-    Pure text, so unlike the plot helpers it has no optional dependency and is
-    exercised by the tests.
+    Pure text, so it needs no optional dependency.
     """
     from pathlib import Path
 
@@ -3108,8 +3119,8 @@ def generate_latex_summary(
 # with the physics layer, which keeps this reusable for any pair of axes.
 
 
-#: Metrics offered by :func:`residual_metrics`, with a display format and
-#: whether larger is worse.  ``None`` format means "choose adaptively".
+#: Metrics offered by :func:`residual_metrics`, as ``key -> (display label,
+#: format spec)``.  A ``None`` format means "choose adaptively".
 #: Every relative-error metric is reported in **percent** -- one unit for every
 #: table, so a reader never has to check whether a cell is a fraction.
 METRIC_SPECS: Dict[str, Tuple[str, Optional[str]]] = {
@@ -3211,7 +3222,8 @@ def anova_oneway(
     Returns:
         ``dict`` with ``ss_between``, ``ss_within``, ``df_between``,
         ``df_within``, ``F``, ``p``, and per-group ``(name, N, mean)`` rows --
-        or ``None`` when fewer than two usable groups remain.
+        or ``None`` when fewer than two usable groups remain.  ``p`` needs
+        ``scipy.stats`` and is NaN if scipy is not installed.
     """
     rel = 100.0 * np.asarray(r) * np.asarray(sigma) / np.asarray(target)
     parts = []
@@ -3234,7 +3246,7 @@ def anova_oneway(
         from scipy.stats import f as f_dist
 
         p = float(f_dist.sf(F, df_b, df_w))
-    except ImportError:  # pragma: no cover - scipy ships with the fit extras
+    except ImportError:  # pragma: no cover - scipy is not a runtime dependency
         p = float("nan")
     return dict(
         ss_between=ss_between,
@@ -3544,8 +3556,8 @@ def generate_validation_latex(
 ) -> None:
     """Write the cross table as a standalone LaTeX ``tabular``.
 
-    Pure text, like :func:`generate_latex_summary`, so it has no optional
-    dependency and the tests exercise it.
+    Pure text, like :func:`generate_latex_summary`, so it needs no optional
+    dependency.
     """
     from pathlib import Path
 
@@ -3624,11 +3636,9 @@ def generate_validation_heatmap(
                 M[i, j] = v
     finite = M[np.isfinite(M)]
     if log_scale is None:
-        # Against the *median*, not the minimum.  A max/min rule is defeated by
-        # exactly the case that needs log scaling: one extreme cell.  Measured
-        # here, held-out reduced chi2 ran 633 to 23,557 -- max/min = 37, under a
-        # 50x threshold, so it drew linearly and the seven informative cells
-        # were one indistinguishable shade against the single outlier.
+        # Log scale when the largest cell exceeds 5x the *median*, so that a
+        # single extreme cell does not compress every other cell into one
+        # shade.  A max/min ratio can stay small in exactly that case.
         log_scale = bool(
             finite.size > 1
             and np.all(finite > 0)
@@ -3682,11 +3692,10 @@ def generate_latex_report(
 ) -> None:
     r"""One compilable document: the fit, the posterior, and whether to trust it.
 
-    The corner plot alone answers most of what a reader wants -- where the
-    optimum is, how wide each parameter is, and which pairs are degenerate --
-    but only alongside the numbers and the held-out performance.  This puts the
-    three together, which is the form the v1 pipeline delivered and the form
-    a reader can actually act on.
+    Writes the fitted values and uncertainties (with tidy and, optionally,
+    stored values), the parameter correlation matrix, the given posterior
+    figures, the held-out validation tables and any caveats into one
+    ``.tex`` file, as the v1 pipeline's report did.
 
     Args:
         result: A completed :class:`RetrievalResult`.
@@ -3851,12 +3860,9 @@ def generate_corner_plot(
 ) -> None:
     """Corner plot of the posterior.
 
-    Needs ``corner`` and ``matplotlib``, which are *not* dependencies here --
-    they buy no performance and the pipeline runs headless.  Raises a pointed
-    ImportError rather than failing obscurely.
-
-    Note:
-        Untested in this environment for exactly that reason.
+    Needs ``corner`` and ``matplotlib``, from the ``plots`` extra (also in
+    ``retrieval``); they are not core dependencies.  Raises an ImportError
+    naming them if either is missing.  Uses the Agg backend.
     """
     if result.flat_samples is None:
         raise ValueError("no samples to plot")

@@ -1,11 +1,8 @@
 r"""Quasi-static limit by saddle-point, plus ADK / Tong--Lin.
 
-v1 hard-codes the quasi-static rate: it substitutes the static-field values
-of every kernel quantity into ``Kernel_phase_term``/``Kernel_f_term``, then
-plugs in a saddle time and a Gaussian width that were solved for **by hand**
-(``kernels.py:625-652``).  Change the kernel and that formula is silently wrong.
-
-Here the saddle point is *found*, not hard-coded:
+The ``T`` integral is evaluated by steepest descent, with the saddle point
+found numerically rather than from a closed-form expression (v1 uses a saddle
+time and Gaussian width solved by hand for the static field):
 
 .. math::
     \int_0^\infty\! dT\, f(T)e^{\phi(T)} \;\approx\;
@@ -15,14 +12,18 @@ Here the saddle point is *found*, not hard-coded:
 ``phi'`` and ``phi''`` come from ``jax.grad(..., holomorphic=True)`` and
 ``T_s`` from a short Newton iteration.  Consequences:
 
-* the same code serves **any** kernel model, including a learned one -- nothing
-  needs re-deriving;
-* it works for **any** field profile whose moments can be written down, not
+* the saddle search (:func:`solve_saddle`) and the width need no
+  hand-derived derivatives.  The phase and pre-exponential themselves,
+  :func:`phase_from_moments` and :func:`f_from_moments`, are hand-written
+  scalar (``n_pol = 1``) copies of :func:`~gasfir.kernel.kernel_matrices` and
+  :func:`~gasfir.kernel.gasfir_bilinear`, and must be kept in sync with them
+  when the kernel changes;
+* it works for any field profile whose moments can be written down, not
   just a static one.  :func:`monochromatic_moments` supplies
   :math:`E\cos(\omega t)` in closed form, giving a *non-adiabatic* quasi-static
   rate rather than the adiabatic one;
-* the whole thing stays differentiable, so ``dRate/dparams`` and
-  ``dRate/dfield`` fall out.
+* the result is differentiable with respect to the kernel parameters and the
+  field.
 
 The analytic static-field solution is retained as the initial Newton seed
 and for testing:
@@ -59,21 +60,21 @@ class Moments(NamedTuple):
         Em: ``E(t-T)``
         xi1: ``|u|^2/4``  with ``u = A(t+T) - A(t-T)``
         xi2: ``|v|^2/4``  with ``v = A(t+T) + A(t-T) - 2 Abar``
-        Abar2: ``Abar . M^-1 . Abar``
-        A2bar: ``M^-1_ij (1/2T) int A_i A_j``
-        dintE2: ``alpha_ij Delta int E_i E_j``  (**not** divided by 2T -- see note)
+        Abar2: ``Abar . M^-1 . Abar``  (``Abar^2 / m_eff`` for a scalar mass)
+        A2bar: ``M^-1_ij (1/2T) int A_i A_j``  (divided by ``m_eff``)
+        dintE2: ``(alpha_pol / m_eff) Delta int E^2`` over ``[t-T, t+T]``
+            (**not** divided by 2T -- see note)
         u, v: the raw vectors, for the pre-exponential
 
     Note:
-        ``dintE2`` follows the convention of v1's own quasi-static function
-        (``kernels.py:634``, ``E2diff = 2 field^2 T_saddle``) and of
-        ``kernels_circ.py:229``, i.e. the *unnormalised* difference.  This is
-        also the only choice that scales correctly: the Stark term enters the
-        phase as ``alphaPol * dintE2 / 2`` with no explicit factor of ``T``,
-        whereas the neighbouring ``A2bar`` term is a mean that *is* multiplied
-        by ``T``.  v1 ``kernels.py:339`` divides by ``2T`` and so gives the
-        Stark term the wrong scaling in ``T``; that is latent there because
-        ``alphaPol = 0`` in every stored parameter set.
+        ``dintE2`` is the unnormalised difference, and
+        :func:`phase_from_moments` adds it to the phase as ``i dintE2 / 2``
+        with no factor of ``T``.  This equals ``i T E2bar`` in
+        :func:`~gasfir.kernel.kernel_matrices`, where ``E2bar`` is the same
+        difference divided by ``2T``.  The ``A2bar`` term, by contrast, is a
+        mean and is multiplied by ``T`` in the phase.  The factor
+        ``alpha_pol / m_eff`` matches the scalar-``alpha_pol`` tensor built by
+        :func:`~gasfir.pulses.isotropic_tensors`.
     """
 
     Ep: jnp.ndarray
@@ -90,11 +91,8 @@ class Moments(NamedTuple):
 def _medium(params: KernelParams, m_eff, alpha_pol):
     """Resolve the medium parameters, defaulting to what ``params`` carries.
 
-    ``m_eff`` and ``alpha_pol`` live in :class:`~gasfir.kernel.KernelParams`
-    so they are fittable.  These functions predate that and took them as
-    arguments; defaulting to ``params`` keeps a caller who sets
-    ``params.m_eff`` from being silently ignored here while the grid kernel
-    honours it.
+    An explicit ``m_eff`` or ``alpha_pol`` argument overrides the value in
+    ``params``; ``None`` takes it from ``params``, as the grid kernel does.
     """
     return (
         params.m_eff if m_eff is None else m_eff,
@@ -108,6 +106,9 @@ def static_moments(E, T, m_eff=1.0, alpha_pol=0.0) -> Moments:
     With :math:`A(t') = -E t'` the integrals are elementary:
     :math:`u = -2ET`, :math:`\bar A = 0`, :math:`v = 0`,
     :math:`\overline{A^2} = E^2T^2/3`, :math:`\Delta\!\int\! E^2 = 2E^2T`.
+    The returned fields carry the medium factors: ``A2bar`` is
+    :math:`E^2T^2/(3m_\mathrm{eff})` and ``dintE2`` is
+    :math:`(\alpha/m_\mathrm{eff})\,2E^2T`.
     """
     u = -2.0 * E * T
     return Moments(
@@ -139,6 +140,10 @@ def monochromatic_moments(E0, w, t, T, m_eff=1.0, alpha_pol=0.0, cep=0.0) -> Mom
                 \Big[\tfrac12 - \tfrac{\cos(2\omega t)\sin(2\omega T)}{4\omega T}\Big] \\
         \Delta\!\int\! E^2 &= E_0^2
                 \Big[T + \tfrac{\cos(2\omega t)\sin(2\omega T)}{2\omega}\Big]
+
+    As in :func:`static_moments`, the returned ``Abar2`` and ``A2bar`` are
+    divided by ``m_eff`` and ``dintE2`` is multiplied by
+    ``alpha_pol / m_eff``.
 
     Every one of these reduces to :func:`static_moments` as
     :math:`\omega \to 0`, which :mod:`tests.test_quasistatic` checks.
@@ -230,7 +235,11 @@ def _cos_minus_sinc(x):
 
 
 def phase_from_moments(mom: Moments, T, params: KernelParams):
-    """``phi(T)`` -- the complex exponent, matching ``kernel.kernel_matrices``."""
+    """``phi(T)`` -- the complex exponent of :func:`~gasfir.kernel.kernel_matrices`.
+
+    A hand-written scalar copy of the phase in ``kernel_matrices``; a change
+    to the kernel phase has to be repeated here.
+    """
     a1 = params.a1
     return (
         1j * (T * (2.0 * params.E_g + mom.A2bar - mom.Abar2) + 0.5 * mom.dintE2)
@@ -240,7 +249,11 @@ def phase_from_moments(mom: Moments, T, params: KernelParams):
 
 
 def f_from_moments(mom: Moments, T, params: KernelParams):
-    """``f(T)`` -- the pre-exponential, matching ``kernel.gasfir_bilinear``."""
+    """``f(T)`` -- the pre-exponential of :func:`~gasfir.kernel.gasfir_bilinear`.
+
+    A hand-written copy for ``n_pol = 1`` (scalar ``Ep``, ``Em``; no helicity
+    term); a change to the kernel pre-exponential has to be repeated here.
+    """
     a1 = params.a1
     term0 = 1j / (T + 1j * a1)
     bilinear = (
@@ -297,8 +310,8 @@ def solve_saddle(
 
     ``phi`` must be holomorphic in ``T`` (the GASFIR phase is -- it is a
     rational function of ``T`` with entire numerators).  Both derivatives come
-    from ``jax.grad(..., holomorphic=True)``, so nothing is hand-derived and the
-    routine keeps working if the kernel model changes.
+    from ``jax.grad(..., holomorphic=True)``, so the routine needs no
+    derivative of ``phi`` supplied by hand.
 
     A fixed iteration count keeps this ``jit``-able and differentiable.
 
@@ -423,13 +436,18 @@ def monochromatic_rate(E0, omega, t, params: KernelParams, m_eff=None, alpha_pol
     contributes and the result carries the sub-cycle dynamics that the static
     limit throws away.
 
+    Newton is seeded with :func:`analytic_static_saddle` at the instantaneous
+    field :math:`|E_0\cos(\omega t)|`.  Moments where that field is exactly
+    zero return 0.  :func:`gasfir.keldysh.instantaneous_rate` computes the
+    same quantity with an SFA seed, a CEP argument and a field cutoff.
+
     Args:
         E0: Peak field amplitude (a.u.).
         omega: Angular frequency (a.u.).
         t: Ionization moment(s) (a.u.).
         params: Kernel parameters.
-        m_eff: Effective mass.
-        alpha_pol: Stark polarisability.
+        m_eff: Override ``params.m_eff``; ``None`` reads it from ``params``.
+        alpha_pol: Override ``params.alpha_pol``; same convention.
 
     Returns:
         Rate, same shape as ``t``.

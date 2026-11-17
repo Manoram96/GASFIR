@@ -3,9 +3,10 @@
 Two entry points, matching the two caching modes:
 
 * **Mode A** -- pulse fixed, kernel parameters fitted (the usual retrieval
-  problem).  Call :func:`precompute_fields` once *outside* the differentiated
-  region and pass the result to :func:`ionization_probability`.  The dense-grid
-  fields are then a genuine value-cache: zero repeat cost across the whole run.
+  problem).  Call :func:`prepare` (which wraps
+  :func:`gasfir.pulses.precompute_fields`) once *outside* the differentiated
+  region and pass the result to :func:`ionization_probability`.  The
+  dense-grid fields are then computed once and reused on every evaluation.
 * **Mode B** -- pulse parameters fitted too (pulse characterisation, TIPTOE
   inversion).  Use :func:`probability_from_pulse`, which precomputes inside the
   traced region so gradients reach the pulse parameters.
@@ -579,7 +580,8 @@ def ionization_probability_batch(
             The kernel is ``(n_T, n_t)`` *per pulse*, so a plain ``vmap`` over a
             large batch of long pulses can want tens of GB; chunking trades a
             little parallelism for a bounded footprint.  ``None`` means one
-            ``vmap`` over everything.
+            ``vmap`` over everything; ``"auto"`` sizes the chunk from available
+            memory via :func:`gasfir.resources.plan_kernel`.
         dt: Ionization-moment spacing in a.u. when building the grid automatically.
         dT: Excursion-time spacing in a.u. (or ``"auto"``) when building the grid
             automatically.
@@ -629,7 +631,13 @@ def ionization_probability_batch(
 
 
 def stack_fields(fields_list):
-    """Stack per-pulse :class:`ContractedFields` along a new leading axis."""
+    """Stack per-pulse fields along a new leading axis.
+
+    The entries are what :func:`prepare` returns:
+    :class:`~gasfir.pulses.PulseFields`, or
+    :class:`~gasfir.pulses.ContractedFields` when medium tensors were given.
+    All entries must be of the same type and on the same grid.
+    """
     return jax.tree.map(lambda *xs: jnp.stack(xs), *fields_list)
 
 

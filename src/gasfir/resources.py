@@ -62,6 +62,7 @@ __all__ = [
     "jacobian_mode",
     "enable_fast_math",
     "FAST_MATH_FLAGS",
+    "FAST_MATH_FLAGS_SAFE",
     "BYTES_PER_KERNEL_ELEMENT",
     "Calibration",
     "calibrate_bytes_per_element",
@@ -514,7 +515,10 @@ class Calibration:
     bytes_per_element: float
     #: What the plan would have used without calibrating.
     previous: float
+    #: Always 0; kept for compatibility with the earlier RSS-based calibration.
     baseline_bytes: int
+    #: Largest per-element figure from ``memory_analysis`` (bytes per element,
+    #: before the safety factor).
     peak_bytes: int
     grid_elements: int
     n_tangents: int
@@ -527,9 +531,8 @@ class Calibration:
             f"calibrated {self.bytes_per_element:.0f} B/element "
             f"(was {self.previous:.0f}, x{ratio:.2f}) from a "
             f"{self.grid_elements/1e6:.2f}M-element probe with "
-            f"{self.n_tangents} tangent(s): peak RSS "
-            f"{self.peak_bytes/1e9:.2f} GB over a "
-            f"{self.baseline_bytes/1e9:.2f} GB baseline, "
+            f"{self.n_tangents} tangent(s): memory_analysis "
+            f"{self.peak_bytes} B/element, "
             f"safety x{self.safety:g}" + ("" if self.applied else " [not applied]")
         )
 
@@ -604,21 +607,14 @@ def calibrate_bytes_per_element(
         A :class:`Calibration`.
 
     Note:
-        **The result can only raise the estimate, never lower it.**  That is not
-        timidity, it is the error asymmetry: over-predicting costs throughput,
-        under-predicting over-commits and the job is killed -- on a cluster,
-        after the queue wait.  And the measurement is a lower bound by
-        construction: ``memory_analysis`` reports one executable's buffers, while
-        the planner is predicting peak *process* memory, which also carries the
-        baked literals, the field constants, and every other bucket's executable
-        live at the same time.  Measured here, one executable's arena was 297 MB
-        where the process reached 4.8 GB.
-
-        An earlier version sampled RSS across two calls to the same probe and
-        derived ~0.4 B/element -- XLA pools its buffers, so the second call
-        reused the first's allocation and the high-water mark never moved.  The
-        planner then concluded a 5-tangent ``jacfwd`` over every pulse would fit
-        in 0.0 GB.  Hence both the one-sided rule and the floor.
+        **The result can only raise the estimate, never lower it.**
+        Over-predicting memory costs throughput; under-predicting gets the job
+        killed.  The measurement is also a lower bound: ``memory_analysis``
+        reports one executable's buffers, while the planner predicts peak
+        *process* memory, which also holds the baked literals, the field
+        constants and the other buckets' executables.  In one measured run an
+        executable's arena was 297 MB while the process reached 4.8 GB.
+        ``min_bytes`` rejects measurements that are implausibly small.
     """
     previous = get_bytes_per_element()
     per_element = []
@@ -701,9 +697,8 @@ def jacobian_mode(
     more of the machine busy; on an accelerator that difference is large.  It is
     only abandoned when it would not fit, which is a property of the node, not
     of the problem -- so this must be decided per machine rather than by a
-    parameter-count rule.  (A rule of ``n_free > 2`` was tried first and is
-    wrong: it forces sequential passes on a 512 GB node that could trivially
-    batch.)
+    parameter-count rule (a fixed rule such as ``n_free > 2`` would force
+    sequential passes on a large-memory node that could batch).
 
     Args:
         grid_elements: Largest ``n_T * n_t`` in the dataset.

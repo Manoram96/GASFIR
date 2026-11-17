@@ -15,22 +15,23 @@ with, writing :math:`u = A(t{+}T) - A(t{-}T)` and
     M_{ij} = 2\,\mathrm{term0}\,\delta_{ij}
            - a_6 u_i u_j
            - a_5 \mathrm{term0}^2 T^2 v_i v_j
-           - i\,\mathrm{term0}\,T\,(u_i v_j - v_i u_j).
+           - i\sqrt{a_5 a_6}\,\mathrm{term0}\,T\,(u_i v_j - v_i u_j).
 
-Setting ``n_pol = 1`` collapses this to
-``2*term0 - a6*u^2 - a5*term0^2*T^2*v^2``, which is *exactly* the bracket in
-v1 ``gasfir.kernels.Kernel_f_term``.  The linear and circular kernels are
-one model at two ranks, not two models.
+Setting ``n_pol = 1`` reduces this to
+``2*term0 - a6*u^2 - a5*term0^2*T^2*v^2``, the bracket in v1
+``gasfir.kernels.Kernel_f_term``, so the linear and circular kernels are the
+same expression evaluated at ``n_pol = 1`` and ``n_pol >= 2``.
 
-The final term is antisymmetric and therefore identically zero when ``i == j``:
-it carries the helicity, and costs 1-D nothing because it is *structurally*
-absent, not numerically small.
+The last term is antisymmetric in ``i, j``, so it vanishes on the diagonal and
+is absent when ``n_pol = 1``; the code skips it at trace time in that case.
+For ``n_pol >= 2`` it carries the dependence on helicity.
 
 .. note::
-   The antisymmetric coefficient is taken from v1 ``kernels_circ.py``,
-   where the ``ZX``/``XZ`` terms carry no ``a5``/``a6`` factors even though the
-   diagonal terms do.  Whether ``a5``/``a6`` should also weight the
-   antisymmetric part is an open physics question; it only matters for
+   The weight :math:`\sqrt{a_5 a_6}` on the antisymmetric term is the one that
+   makes it consistent with the diagonal ``a5``/``a6`` terms when the bracket
+   is written in factored form; see :func:`_helicity_weight`.  It equals 1 at
+   ``a5 = a6 = 1``, where it agrees with v1 ``kernels_circ.py`` (which uses 1
+   on the off-diagonal terms for all ``a5``, ``a6``).  It only affects
    ``n_pol >= 2``.
 """
 
@@ -63,9 +64,9 @@ class KernelParams(NamedTuple):
     **fitted** like everything else (every solid-state parameter set varies
     ``m_eff``).  Keeping them here is what lets ``jax.grad`` reach them.  The
     contraction they drive is only ``O(n_dense)`` -- measured at 0.12 ms against
-    a 4.05 ms kernel -- so doing it inside every evaluation costs ~3% and buys
-    fittability.  What stays cached is the expensive part: the *tensor* field
-    integrals in :class:`~gasfir.pulses.PulseFields`.
+    a 4.05 ms kernel -- so doing it inside every evaluation costs ~3% and keeps
+    them differentiable.  What stays cached is the expensive part: the *tensor*
+    field integrals in :class:`~gasfir.pulses.PulseFields`.
 
     Attributes:
         a0: Overall normalisation.
@@ -97,10 +98,10 @@ class KernelParams(NamedTuple):
 def gasfir_M(term0, u, v, T, params: KernelParams):
     """Polarization matrix ``M_ij`` of the pre-exponential factor.
 
-    This is the swappable model function: everything around it is fixed
-    harness.  ``params`` is treated as an opaque pytree, so it can equally be a
-    :class:`KernelParams` or a learned module -- nothing here introspects it
-    beyond reading ``a5``/``a6``.
+    The explicit form of the model.  :func:`kernel_matrices` does not call
+    this; it evaluates the same contraction through :func:`gasfir_bilinear`
+    without forming ``M``, and ``test_polarization`` checks that the two agree.
+    Only ``a5`` and ``a6`` are read from ``params``.
 
     Args:
         term0: ``i/(T + i a1)``, shape ``(n_T, 1)`` or broadcastable.
@@ -134,9 +135,8 @@ def _helicity_weight(params: KernelParams):
     r"""Weight on the antisymmetric term: :math:`\sqrt{a_5 a_6}`.
 
     v1 ``kernels_circ.py`` puts ``a5``/``a6`` on the diagonal ``ZZ``/``XX``
-    terms but hardcodes 1 on the off-diagonal ``ZX``/``XZ``.  That is
-    inconsistent, and the factored form says what the coefficient has to be.
-    v1 builds the cross term as
+    terms but uses 1 on the off-diagonal ``ZX``/``XZ`` terms.  The weight used
+    here follows from the factored form of the cross term, which v1 builds as
 
     .. math::  -(u_i - c v_i)(u_j + c v_j),\qquad c = i\,\mathrm{term0}\,T
 
@@ -172,16 +172,16 @@ def gasfir_bilinear(Ep, Em, term0, u, v, T, params: KernelParams):
         2\\,\\mathrm{term0}\\,(E_+\\!\\cdot\\!E_-)
         - a_6 (E_+\\!\\cdot\\!u)(u\\!\\cdot\\!E_-)
         - a_5 \\mathrm{term0}^2T^2 (E_+\\!\\cdot\\!v)(v\\!\\cdot\\!E_-)
-        - i\\,\\mathrm{term0}\\,T\\,[(E_+\\!\\cdot\\!u)(v\\!\\cdot\\!E_-)
+        - i\\sqrt{a_5a_6}\\,\\mathrm{term0}\\,T\\,[(E_+\\!\\cdot\\!u)(v\\!\\cdot\\!E_-)
                                   - (E_+\\!\\cdot\\!v)(u\\!\\cdot\\!E_-)]
 
     That turns an ``O(n_pol^2)`` tensor over the whole ``(n_T, n_t)`` grid into
     ``O(n_pol)`` reductions, which is a large saving for ``n_pol > 1`` and
     changes nothing for ``n_pol == 1``.
 
-    :func:`gasfir_M` remains the readable statement of the model (and the
-    swappable surface for a learned kernel); ``test_polarization`` asserts the
-    two agree.
+    This is what :func:`kernel_matrices` calls.  :func:`gasfir_M` is the
+    explicit matrix form of the same model; ``test_polarization`` checks that
+    the two agree.
     """
     dot = jnp.vecdot
 
@@ -240,16 +240,15 @@ def kernel_matrices(fields, grid, params: KernelParams):
     T = jnp.asarray(grid.T_grid)[:, None]  # (n_T, 1)
     is_zero = T == 0.0
 
-    # Index arrays as baked numpy constants, not rebuilt from ``arange`` inside
-    # the trace.  Building them in-trace was tried (to shrink the HLO) and is a
-    # net loss: measured +10.8% on a warm residual, consistent across 7 of 7
-    # interleaved A/B rounds.  The compile-time argument for it does not hold
-    # up either -- with the persistent compilation cache warm, baking costs
-    # 2.6 s against 0.5 s, so the one-off 2.1 s is repaid after ~180
-    # evaluations and a 301-evaluation CMA run saves ~3.6 s net.
+    # Up to BAKE_INDEX_MAX_ELEMENTS (or with GASFIR_INDEX_MODE=baked) the index
+    # arrays are baked numpy constants; above it they are built from
+    # ``arange`` inside the trace.  Building them in-trace measured 10.8%
+    # slower on a warm residual (7 of 7 interleaved A/B rounds).  With the
+    # persistent compilation cache warm, baking compiles in 2.6 s against
+    # 0.5 s, so the extra 2.1 s is repaid after ~180 evaluations; a
+    # 301-evaluation CMA run saves ~3.6 s net.
     #
-    # int32 indices were also tried, on the theory that narrower gathers would
-    # be cheaper: no measurable gain (118.9 vs 114.1 ms), so int64 stays.
+    # int32 indices gave no measurable gain over int64 (118.9 vs 114.1 ms).
     hi = grid.n_dense - 1
     mode = (
         _os.environ.get("GASFIR_INDEX_MODE")
