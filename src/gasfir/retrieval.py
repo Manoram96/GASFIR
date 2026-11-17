@@ -431,18 +431,10 @@ class RetrievalConfig:
     #:                     :attr:`max_grid_elements`; without it, falls back to
     #:                     the conservative columnwise path.
     #:
-    #: This is not a micro-optimisation.  On a 6.34M-element grid with 5 free
-    #: parameters the batched form wants ~19 GB; on a 16 GB machine that meant
-    #: 7.5 GB of swap and a run that never finished.
-    #: Default ``"fd"``: the pipeline is gradient-free end to end.
-    #:
-    #: CMA-ES and the ensemble sampler never needed derivatives, so this was the
-    #: only phase that did, and it is the only reason the AD memory machinery
-    #: exists.  The cost of that one phase was not marginal: forward-mode holds
-    #: ``1 + n_tangents`` copies of a pulse's working set, which on the largest
-    #: bucket here (6.34M elements, 1.62 GB per copy) is 3.2 GB columnwise and
-    #: 9.7 GB batched -- and the tangent width also narrows the pulse chunk, so
-    #: AD pays twice.  Finite differences hold one copy at full chunk width.
+    #: Default ``"fd"``, for memory: forward mode holds ``1 + n_tangents``
+    #: copies of a pulse's working set (on a 6.34M-element bucket with 5 free
+    #: parameters, 9.7 GB batched or 3.2 GB columnwise), finite differences
+    #: hold one (1.6 GB).
     #:
     #: ``"columnwise"`` and ``"batched"`` remain available for a machine where
     #: exact derivatives are wanted and the memory is there.
