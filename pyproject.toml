@@ -28,9 +28,7 @@ dependencies = [
 # Everything the retrieval pipeline imports lazily.  Each of these is imported
 # inside the function that needs it, so the package works without them and the
 # error names the missing package -- but a fit that runs to completion touches
-# all of them.  (This extra used to list optimistix / blackjax / arviz for a
-# gradient-based inference layer that was never built: fitting turned out to be
-# faster derivative-free, with finite differences for the least-squares polish.)
+# all of them.
 inference = [
     "cma>=3.3",         # global search
     "h5py>=3.11",       # MCMC chain checkpoints and TDSE datasets
