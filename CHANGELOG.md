@@ -94,6 +94,14 @@ CPUs and GPUs.
 
 ### Changed
 
+- **Requires `jax < 0.12`**: jax 0.12 runs code inside compiled loops
+  (`lax.map`, `lax.scan`) on one CPU core.  gasfir loops over pulses and MCMC
+  walkers that way, so TIPTOE scans, batch fits and sampling run about 5×
+  slower on a CPU (`benchmarks/RESULTS_jax_loop_threads.md`).  The limit will
+  be lifted once gasfir's loops no longer depend on this.  Gradients through
+  the saddle-point solver (`quasistatic_rate`, `monochromatic_rate`, the
+  Keldysh rates) are already safe under jax 0.12, which made the gradient of
+  `hypot` at the origin NaN.
 - **Unified polarization kernel**: linear, elliptical/circular, and 3-D
   polarizations share a single bilinear-form implementation rather than
   separate scalar and circular kernels.

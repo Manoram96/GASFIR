@@ -97,3 +97,32 @@ def test_adk_and_tong_lin_rates_are_positive_and_differentiable():
 
     with pytest.raises(KeyError, match="Tong-Lin alpha"):
         tong_lin_rate(fields, 0.33)
+
+
+def test_gradients_through_the_saddle_solver_are_finite():
+    """Gradients through a converged Newton solve must not be NaN.
+
+    A converged Newton step is ``delta == 0``, and the step limiter takes its
+    magnitude.  Since jax 0.12 the gradient of ``hypot`` at the origin is NaN,
+    which made every gradient through the solver NaN (0.11 hid it).  Fields
+    from below to well above the barrier-suppression regime, so that some
+    solves converge exactly.
+    """
+    from gasfir.keldysh import instantaneous_rate
+    from gasfir.quasistatic import _cabs
+
+    g = jax.grad(lambda x: _cabs(x + 0j))(0.0)
+    assert float(g) == 0.0
+
+    params = get_parameters("Ar_SAE").to_kernel_params()
+    E = jnp.array([0.03, 0.05, 0.08])
+    dE = jax.grad(lambda f: jnp.sum(quasistatic_rate(f, params)))(E)
+    da1 = jax.grad(lambda a1: jnp.sum(quasistatic_rate(E, params._replace(a1=a1))))(
+        float(params.a1)
+    )
+    t = jnp.linspace(-50.0, 50.0, 5)
+    dE0 = jax.grad(lambda e0: jnp.sum(monochromatic_rate(e0, 0.057, t, params)))(0.05)
+    dK = jax.grad(lambda e0: jnp.sum(instantaneous_rate(e0, 0.057, t, params)))(0.05)
+    for name, val in (("dE", dE), ("da1", da1), ("dE0", dE0), ("keldysh dE0", dK)):
+        assert np.all(np.isfinite(np.asarray(val))), name
+    assert np.all(np.asarray(dE) > 0.0)  # the rate grows with the field

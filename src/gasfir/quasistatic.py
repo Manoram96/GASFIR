@@ -282,8 +282,17 @@ def _cabs(z):
     it does depends on the batch size.
     :func:`solve_saddle` hits ``z == 0`` whenever a Newton step converges
     exactly (``delta == 0``).  ``hypot`` handles the origin.
+
+    The *gradient* at the origin needs one more step.  Since jax 0.12 the
+    gradient of ``hypot`` at ``(0, 0)`` is NaN (0.11 gave 0.5 per component),
+    and a converged Newton step puts ``delta == 0`` into it, so every gradient
+    through :func:`solve_saddle` came out NaN.  The double ``where`` keeps
+    ``hypot`` away from the origin and gives ``|0| = 0`` with gradient 0 there.
     """
-    return jnp.hypot(jnp.real(z), jnp.imag(z))
+    re, im = jnp.real(z), jnp.imag(z)
+    zero = (re == 0.0) & (im == 0.0)
+    safe = jnp.hypot(jnp.where(zero, 1.0, re), jnp.where(zero, 0.0, im))
+    return jnp.where(zero, 0.0, safe)
 
 
 def analytic_static_saddle(E, params: KernelParams, m_eff=1.0, alpha_pol=0.0):

@@ -52,7 +52,10 @@ Dependencies and optional extras
 
 **Core** (installed automatically with ``pip install gasfir``):
 
-* ``jax >= 0.4.35``
+* ``jax >= 0.4.35, < 0.12``.  jax 0.12 runs code inside compiled loops on a
+  single CPU core, which makes pump--probe scans, batch fits and MCMC about 5x
+  slower on a CPU (``benchmarks/RESULTS_jax_loop_threads.md``).  The upper limit
+  will be lifted once gasfir's loops no longer depend on this.
 * ``numpy >= 1.26.4, < 3``
 
 **Optional extras**:

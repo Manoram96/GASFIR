@@ -15,5 +15,5 @@ dependencies:
       # Do NOT install jax-metal: it cannot do float64, which this code
       # requires (the kernel differences large cumulative integrals by a small
       # T), and it fails quietly rather than loudly.
-      - jax>=0.4.35
+      - jax>=0.4.35,<0.12  # see pyproject.toml
       - -e .
