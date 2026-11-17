@@ -38,13 +38,19 @@ CPUs and GPUs.
     default to `fast=True`, which spaces the delays by the probe frequency
     alone, six per probe period: a weak probe enters their signals linearly,
     so the signals hold the probe's frequencies and a weak second harmonic.
-    For an 800 nm pump and 700 nm probe this is 6.3× fewer kernel
-    evaluations, with the full signal rebuilt to 1.4e-4 of its peak
+    For an 800 nm pump and 700 nm probe this is 5.1× fewer delays and a
+    5.7× faster signal, with the full signal rebuilt to 1.4e-4 of its peak
     (`benchmarks/RESULTS_tiptoe_fast.md`).  `fast=False` (the default for `PumpProbe` in
     `"general"` mode) uses
     $\omega_{\max} = \max(\omega_{\mathrm{pump}}, \omega_{\mathrm{probe}}, E_g)$,
     for strong probes.
   - Vectorised `precompute` across all delays into a `PumpProbeBatch`.
+  - Time window from the pulse durations (`PumpProbe.time_window`): the pump's
+    interval plus `PUMP_PROBE_MARGIN_AU` (20 a.u.) on each side when
+    `fast=True`, the union of pump and probe at every delay when `fast=False`.
+    It replaces the `window_scale` factor (the pump's interval doubled), and
+    is 4.2× faster per TIPTOE evaluation for an 800 nm pump and 700 nm probe
+    at a smaller largest error (`benchmarks/RESULTS_tiptoe_window.md`).
   - `TIPTOE`: collinear pump–probe differential ionization yield
     $\Delta P(\tau) = P(\text{pump} + \text{probe}(\tau)) - P(\text{pump})$.
   - `NPS`: orthogonal 2-D pump–probe residual drift current

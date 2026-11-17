@@ -152,6 +152,34 @@ def test_pump_probe_delay_array_uses_max_of_pump_probe_and_eg():
     assert actual_dt == pytest.approx(expected_dt, rel=5e-2)
 
 
+def test_pump_probe_window_follows_the_pulse_durations():
+    from gasfir.pulses import PUMP_PROBE_MARGIN_AU
+
+    # An off-centre pump: a window scaled about t = 0 would land in the wrong
+    # place, one built from the durations follows the pump.
+    pump = create_pulse(800.0, 1e14, 0.0, 2.0, t0=300.0)
+    probe = create_pulse(700.0, 1e10, 0.0, 2.0)
+    p_lo, p_hi = pump.time_interval()
+    r_lo, r_hi = probe.time_interval()
+    delays = np.array([-900.0, 0.0, 1200.0])
+
+    weak = TIPTOE(pump, probe)
+    assert weak.time_window(delays) == pytest.approx(
+        (p_lo - PUMP_PROBE_MARGIN_AU, p_hi + PUMP_PROBE_MARGIN_AU)
+    )
+    # A strong probe ionizes by itself: the window follows it to both ends
+    # of the scan, as the SumOfPulses interval at those delays does.
+    lo, hi = weak.time_window(delays, fast=False)
+    assert (lo, hi) == pytest.approx((-900.0 + r_lo, 1200.0 + r_hi))
+    assert lo == pytest.approx(weak.at_delay(-900.0).time_interval()[0])
+    assert hi == pytest.approx(weak.at_delay(1200.0).time_interval()[1])
+
+    batch = weak.precompute(delays[1:2], chunk_size=1)
+    g = batch.grid
+    assert g.t_grid[0] >= p_lo - PUMP_PROBE_MARGIN_AU - g.dt
+    assert g.t_grid[-1] <= p_hi + PUMP_PROBE_MARGIN_AU
+
+
 def test_fast_delay_array_is_set_by_the_probe_alone():
     pump = create_pulse(800.0, 1e14, 0.0, 2.0)
     probe = create_pulse(700.0, 1e10, 0.0, 2.0)

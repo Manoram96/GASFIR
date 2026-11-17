@@ -2,7 +2,8 @@
 
 Setup: 800 nm pump (1e14 W/cm^2, 2 cycles), 700 nm probe (1e10 W/cm^2,
 2 cycles), hydrogen (``H_diabatic``), every other setting at its default.  All
-runs cover the same default delay window; only the delay step differs:
+runs cover the same default delay range and use the same time window (the
+weak-probe window of ``PumpProbe.time_window``); only the delay step differs:
 
 ``fast``
     The default: six delays per probe period.
@@ -53,7 +54,8 @@ PARAMS = "H_diabatic"
 def run_mode(scanner, params, fast, oversample, repeats):
     t0 = time.perf_counter()
     delays = scanner.return_delay_array(params=params, fast=fast, oversample=oversample)
-    batch = scanner.precompute(delays, params=params)
+    # The weak-probe window for every run, so only the delay sampling differs.
+    batch = scanner.precompute(delays, params=params, fast=True)
     np.asarray(batch.fields_batch.A)  # wait for the asynchronous precompute
     t_pre = time.perf_counter() - t0
 

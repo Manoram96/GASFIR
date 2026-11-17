@@ -181,8 +181,8 @@ Which frequency sets :math:`\omega_{\max}` is the ``fast`` flag:
   harmonic.
 
   For an 800 nm pump and a 700 nm probe on hydrogen, the default uses 209
-  delays against 1063 with ``fast=False``.  Each signal evaluation is 6.3x
-  faster (34.5 s against 215.9 s), and the fast samples rebuild the full
+  delays against 1063 with ``fast=False``.  Each signal evaluation is 5.7x
+  faster (9.7 s against 55.2 s), and the fast samples rebuild the full
   signal to 1.4e-4 of its peak; ``oversample=4`` misses by 1.6e-2
   (``benchmarks/RESULTS_tiptoe_fast.md``).  This is the setting for fits
   that recompute the signal many times, such as reconstructing a response
@@ -192,6 +192,28 @@ Which frequency sets :math:`\omega_{\max}` is the ``fast`` flag:
   :math:`E_g` is usually the largest of the three, so this grid has several
   times more delays.  Use it when the probe is strong enough to act
   nonlinearly, which puts harmonics of the probe frequency into the signal.
+
+The same flag sets the window of ionization moments, which is what each delay
+costs: every moment in the window is evaluated, and its excursion time
+:math:`T` runs until :math:`t \pm T` leaves the window.
+:meth:`~gasfir.PumpProbe.time_window` takes the window from the pulse
+durations:
+
+* ``fast=True``: the pump's interval plus ``PUMP_PROBE_MARGIN_AU`` (20 a.u.) on
+  each side.  A weak probe does not ionize on its own, so nothing happens away
+  from the pump.
+* ``fast=False``: the union of the pump and the probe at every delay, so a
+  strong probe is never cut off.  On a long delay scan this window is several
+  times wider than the pump.
+
+For the 800 nm / 700 nm example the weak-probe window is 4.2x faster per
+evaluation than the earlier default (the pump's interval doubled).  Against a
+window that cuts off neither pulse, its largest error is 6.6e-4 of the
+signal's peak, against 7.2e-4 for the earlier default.  That error sits at
+delays where the probe straddles the window's edge and the signal is near
+zero; where the signal is large the error is 1.8e-5
+(``benchmarks/RESULTS_tiptoe_window.md``).  Pass your own ``grid`` to
+``precompute`` to override the window.
 
 * **TIPTOE** (:class:`~gasfir.TIPTOE`, or ``PumpProbe(..., mode="tiptoe")``) uses
   collinear polarization (``n_pol=1``) and computes the differential ionization

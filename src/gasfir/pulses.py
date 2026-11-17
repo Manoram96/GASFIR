@@ -1714,6 +1714,11 @@ def _ensure_kernel_params(params):
     )
 
 
+#: Extra time, in a.u., added on each side of the pump's interval to form the
+#: weak-probe (``fast``) window of :meth:`PumpProbe.time_window`.
+PUMP_PROBE_MARGIN_AU = 20.0
+
+
 @dataclass(frozen=True)
 class PumpProbeBatch:
     """Precomputed pump--probe delay scan ready for fast kernel evaluation.
@@ -1905,6 +1910,44 @@ class PumpProbe:
         n_steps = int(np.ceil((delay_max - delay_min) / dt_step)) + 1
         return np.linspace(float(delay_min), float(delay_max), max(2, n_steps))
 
+    def time_window(
+        self, delays: Sequence[float] | np.ndarray, *, fast: Optional[bool] = None
+    ) -> tuple[float, float]:
+        r"""Window of ionization moments, ``(t_min, t_max)`` in a.u., for a delay scan.
+
+        Taken from the pulse durations (``time_interval()``) rather than a
+        fixed multiple of them.  The excursion times then extend, for each
+        ionization moment :math:`t`, as long as both :math:`t - T` and
+        :math:`t + T` stay inside the window, which is where the fields end.
+
+        * ``fast=True`` (weak probe, the default for ``TIPTOE`` and ``NPS``):
+          the pump's own interval, widened by :data:`PUMP_PROBE_MARGIN_AU` on
+          each side.  A weak probe ionizes nothing without the pump, so the
+          part of the probe outside the pump does not change the signal, and
+          the window need not follow the probe across the scan.
+        * ``fast=False``: the union of the pump and the probe at every delay in
+          ``delays``, i.e. the :class:`SumOfPulses` interval at the earliest
+          and the latest delay.  A strong probe ionizes by itself, so the
+          window has to contain it wherever it is.
+
+        Args:
+            delays: The delays of the scan, in a.u.
+            fast: Override :attr:`fast` for this call.
+        """
+        use_fast = self.fast if fast is None else bool(fast)
+        p_min, p_max = self.pump.time_interval()
+        if use_fast:
+            return (
+                float(p_min) - PUMP_PROBE_MARGIN_AU,
+                float(p_max) + PUMP_PROBE_MARGIN_AU,
+            )
+        d = np.asarray(delays, dtype=np.float64)
+        r_min, r_max = self.probe.time_interval()
+        return (
+            float(min(p_min, d.min() + r_min)),
+            float(max(p_max, d.max() + r_max)),
+        )
+
     def precompute(
         self,
         delays: Optional[Sequence[float] | np.ndarray] = None,
@@ -1915,7 +1958,6 @@ class PumpProbe:
         dt: float = 2.0,
         dT: Optional[float] = None,
         refine: int = DEFAULT_REFINE,
-        window_scale: float = 2.0,
         oversample: Optional[float] = None,
         chunk_size: int | str | None = "auto",
         fast: Optional[bool] = None,
@@ -1925,6 +1967,9 @@ class PumpProbe:
         Because :class:`SumOfPulses` treats ``delays`` as a differentiable
         pytree leaf, the Layer-1 precompute compiles once and is evaluated
         across the delay array in vectorised batches.
+
+        Without an explicit ``grid``, the time window comes from the pulse
+        durations, through :meth:`time_window`.
 
         The delay axis is **chunked against the machine's memory budget** by
         default: each delay carries the full refined dense-grid field pipeline,
@@ -1941,8 +1986,10 @@ class PumpProbe:
                 (``GASFIR_MEM_BUDGET`` / ``GASFIR_DELAY_CHUNK`` override);
                 an ``int`` forces it; ``None`` evaluates all delays in one
                 call (the pre-2.0 behaviour -- unsafe for long scans).
-            fast: When ``delays`` is ``None``, override :attr:`fast` for the
-                default delay grid (see :meth:`return_delay_array`).
+            fast: Override :attr:`fast` for this call: it picks the default
+                delay grid when ``delays`` is ``None`` (see
+                :meth:`return_delay_array`) and the time window when ``grid``
+                is ``None`` (see :meth:`time_window`).
         """
         if delays is None:
             delays_arr = self.return_delay_array(
@@ -1957,10 +2004,10 @@ class PumpProbe:
                 if dT is not None
                 else dT_for_pulses([self.pump, self.probe], dt)
             )
-            p_min, p_max = self.pump.time_interval()
+            t_min, t_max = self.time_window(delays_arr, fast=fast)
             grid = Grid(
-                t_min=float(window_scale * p_min),
-                t_max=float(window_scale * p_max),
+                t_min=t_min,
+                t_max=t_max,
                 dt=float(dt),
                 dT=dT_val,
                 n_pol=self.n_pol,
