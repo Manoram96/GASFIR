@@ -1,109 +1,122 @@
 Installation
 ============
 
-GASFIR requires Python 3.8 or higher.
+GASFIR requires Python 3.11 or newer.
 
-Dependencies
-------------
+From PyPI (``pip``)
+-------------------
 
-**Core** (installed automatically with ``pip install gasfir``):
+Core package (ionization rates and probabilities, pulse shapes, pump--probe /
+TIPTOE / NPS, published parameter sets, and atomic database):
 
-* **NumPy** ≥ 1.26.4
-* **SciPy** ≥ 1.15.3
-* **Numba** ≥ 0.61.2 — JIT compilation for kernel performance
-* **pandas** ≥ 1.5.0
-
-**Retrieval extras** (``pip install gasfir[retrieval]``):
-
-* **lmfit** ≥ 1.3.3 — parameter fitting and residual construction
-* **emcee** ≥ 3.1.0 — MCMC sampling
-* **CMA-ES** (``cma``) ≥ 3.0.0 — global optimisation
-* **tqdm** ≥ 4.60.0 — progress bars
-* **corner** ≥ 2.2.0 — posterior corner plots
-
-**Development extras** (``pip install gasfir[dev]``):
-
-* pytest, pytest-cov, black, isort, flake8, mypy, tabulate
-
-**Documentation extras** (``pip install gasfir[docs]``):
-
-* Sphinx, sphinx-rtd-theme, sphinx-autodoc-typehints
-
-Installation Methods
---------------------
-
-Using pip
-~~~~~~~~~
-
-Core only (ionization calculations, unit conversions, parameter store)::
+.. code-block:: bash
 
    pip install gasfir
 
-With fitting and retrieval pipeline::
+With parameter fitting, MCMC sampling, and diagnostic plots:
 
-   pip install gasfir[retrieval]
+.. code-block:: bash
 
-With all extras::
+   pip install "gasfir[retrieval]"
 
-   pip install gasfir[retrieval,dev,docs]
+On an NVIDIA GPU node (CUDA 12):
 
-Using conda (recommended for development)
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+.. code-block:: bash
 
-::
+   pip install "gasfir[retrieval]" "jax[cuda12]"
 
-   conda env create -f environment.yml
-   conda activate gasfir
-   pip install -e ".[retrieval,dev,docs]"
+From the Git repository (source / development)
+----------------------------------------------
 
-To recreate ``environment.yml`` after changing dependencies::
+Clone the repository and install in editable mode into an existing Python >= 3.11
+environment:
 
-   conda env export -n gasfir --no-builds | grep -v "^prefix:" > environment.yml
-
-From source
-~~~~~~~~~~~
-
-::
+.. code-block:: bash
 
    git clone https://gitlab.mpcdf.mpg.de/gaf/gasfir.git
    cd gasfir
-   pip install -e ".[retrieval,dev,docs]"
+   pip install -e ".[dev,docs]"
 
-Verification
-------------
+Or create a dedicated Conda environment from ``environment.yml`` first:
 
-After installation, verify the core package::
+.. code-block:: bash
 
-   import gasfir
-   print(gasfir.__version__)
+   git clone https://gitlab.mpcdf.mpg.de/gaf/gasfir.git
+   cd gasfir
+   conda env create -f environment.yml
+   conda activate gasfir
+   pip install -e ".[dev,docs]"
 
-   from gasfir import create_pulse, get_parameters, get_diabatic_ionization_probability
-   laser  = create_pulse(800, 1e14, 0, 6)
-   params = get_parameters("Hydrogen_SFA")
-   prob   = get_diabatic_ionization_probability(pulse=laser, param_dict=params)
-   print(f"P = {prob:.4e}")
+Dependencies and optional extras
+--------------------------------
 
-Verify the retrieval extras::
+**Core** (installed automatically with ``pip install gasfir``):
 
-   from gasfir.retrieval import RetrievalConfig
-   from gasfir.fitting   import ret_residual_function
-   print("Retrieval extras OK")
+* ``jax >= 0.4.35``
+* ``numpy >= 1.26.4, < 3``
 
-Troubleshooting
----------------
+**Optional extras**:
 
-**ImportError: No module named 'lmfit'**
-   Fitting and retrieval require the retrieval extras::
+``inference``
+   ``cma``, ``h5py``, ``psutil``, and ``pandas`` -- required by the three-phase
+   retrieval pipeline, HDF5 chain checkpointing, and dataset table builders.
 
-      pip install gasfir[retrieval]
+``plots``
+   ``matplotlib`` and ``corner`` -- required only for corner plots, walker trace
+   plots, and validation heatmaps.  Without them the retrieval still runs and still
+   writes its LaTeX tables; the plot helpers raise an :exc:`ImportError` naming
+   what to install.
 
-**ImportError: No module named 'numba'**
-   ::
+``retrieval``
+   Convenience bundle installing both ``inference`` and ``plots``
+   (``pip install "gasfir[retrieval]"``).
 
-      pip install --upgrade numba
+``dev``
+   ``gasfir[inference,plots]`` plus ``pytest``, ``pytest-cov``, ``black``,
+   ``isort``, ``flake8``, ``mypy``, ``pre-commit``, and ``scipy`` (``scipy`` is a
+   test-only reference for quadrature checks and is never imported by the package).
 
-**Slow first run**
-   Numba compiles kernels on the first call.  Subsequent calls are fast.
-   Pre-warm with a short trial pulse before your main calculation.
+``docs``
+   Sphinx, ``sphinx-rtd-theme``, ``sphinx-copybutton``, and ``myst-parser``.
 
-For development setup, see :doc:`development/contributing`.
+Float64 is required
+-------------------
+
+The kernel integrates an oscillatory phase whose real part can span fourteen
+orders of magnitude before cancelling.  Float32 does not survive that.  The
+package sets ``jax_enable_x64`` on import.
+
+.. warning::
+
+   Do **not** install ``jax-metal`` on Apple silicon.  It cannot do float64, so
+   the model silently computes noise.  Apple-silicon laptops run CPU-only, which
+   is fine -- one pulse on a 1M-element grid already saturates every core.
+
+For a CUDA node, install ``jax[cuda12]`` (and ensure the GPU has full-rate
+float64 throughput, e.g. NVIDIA A100 / H100).
+
+Verifying the install
+---------------------
+
+Verify the core package and inspect the hardware execution plan:
+
+.. code-block:: bash
+
+   python -c "import gasfir; print(gasfir.__version__); print(gasfir.detect().describe())"
+
+The second line prints what the execution planner detects on the machine --
+devices, cores, and the memory budget it will plan against:
+
+.. code-block:: text
+
+   cpu: 1 device(s) x 1 process(es), 10 cores, 3.9 GB budget (psutil available memory)
+
+On a cluster that line is worth reading before submitting anything, because the
+memory figure drives every batching decision.  See :doc:`user_guide/retrieval`
+and :ref:`calibration`.
+
+If you installed from source with ``[dev]``, run the test suite:
+
+.. code-block:: bash
+
+   pytest tests/ -m "not slow" -q

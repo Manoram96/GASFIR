@@ -1,21 +1,40 @@
-# GitLab CI/CD Pipeline for GASFIR Package
+# GitLab CI/CD pipeline for GASFIR.
+#
+# Mirrors legacy GASFIR's pipeline stage for stage, with four deliberate
+# differences, each explained where it appears:
+#
+#   * no Numba cache anchor -- there is no AOT-cached JIT here, and JAX's own
+#     persistent compilation cache is switched OFF (see GASFIR_JAX_CACHE below);
+#   * lint covers benchmarks/ as well as src/ and tests/, because the retrieval
+#     driver lives there and is the thing users actually run;
+#   * the coverage gate is a real floor rather than a badge, and it is measured
+#     with branch coverage;
+#   * `safety` is gone and `bandit` no longer ends in `|| true`.
 
 stages:
+  - lint
   - test
   - build
   - publish
 
 variables:
   PIP_CACHE_DIR: "$CI_PROJECT_DIR/.pip-cache"
-  PYTHON_VERSION: "3.11"
-  # Redirect Numba's on-disk JIT cache (from @njit(cache=True)) to a single
-  # directory that is persisted across CI runs.  Without this the slim CI
-  # containers start with an empty cache and recompile every kernel on every
-  # run (~2 min/job).
-  NUMBA_CACHE_DIR: "$CI_PROJECT_DIR/.numba-cache"
+  PYTHON_VERSION: "3.12"
+  # Runners have no GPU.  Saying so up front skips device discovery and keeps
+  # the log free of the "no CUDA devices" warning on every single test.
+  JAX_PLATFORMS: "cpu"
+  # JAX's persistent compilation cache stays off.  It is opt-in in this package
+  # for a reason: an unbounded cache under $TMPDIR reached 40 GB / 4608 entries
+  # on a development machine and filled the disk.  CI containers are ephemeral,
+  # so the cache would buy nothing and could only cost.
+  GASFIR_JAX_CACHE: "0"
+  # The memory planner reads cgroup v1 and v2 limits directly, which is exactly
+  # what a CI container exposes, so it sizes its chunks to the runner without
+  # being told.  Set GASFIR_JAX_MEM_BUDGET (bytes) only if a runner reports a
+  # limit it does not actually honour.
 
 # ---------------------------------------------------------------------------
-# Reusable cache anchors
+# Reusable cache anchor
 # ---------------------------------------------------------------------------
 .pip-cache: &pip-cache
   cache:
@@ -29,85 +48,31 @@ variables:
       paths:
         - .pytest_cache/
       policy: pull-push
-    # Numba JIT cache — keyed per Python version (cache artifacts are
-    # version-specific) and per branch.  Reused across runs so kernels are
-    # only recompiled when their source actually changes (Numba validates
-    # each entry against the source file's size, which changes on real edits).
-    - key: numba-cache-$PYTHON_VERSION-$CI_COMMIT_REF_SLUG
-      paths:
-        - .numba-cache/
-      policy: pull-push
-
-# ---------------------------------------------------------------------------
-# Shared setup: stabilise source mtimes so the persisted Numba cache stays
-# valid across runs.  Numba stamps each cache entry with (st_mtime, st_size)
-# of the source file; a fresh `git checkout` rewrites mtimes, which would
-# otherwise invalidate the whole cache.  Pinning every source file to a fixed
-# timestamp makes unchanged files validate (size still guards real edits).
-# ---------------------------------------------------------------------------
-.numba-cache-setup: &numba-cache-setup
-  - mkdir -p "$NUMBA_CACHE_DIR"
-  - find src -name '*.py' -exec touch -t 202401010000.00 {} +
 
 # ---------------------------------------------------------------------------
 # Reusable path triggers
-# "source code or tests or packaging changed"
+# ---------------------------------------------------------------------------
+# "source, tests, benchmarks or packaging changed"
 .src-changes: &src-changes
   - src/**/*
   - tests/**/*
+  - benchmarks/**/*
   - pyproject.toml
   - .flake8
 
-# "documentation source changed"
+# "documentation source changed".  The API reference is generated from
+# docstrings, and CHANGELOG.md is included verbatim by myst-parser, so both are
+# docs inputs.
 .docs-changes: &docs-changes
   - docs/**/*
-  - src/**/*        # API docs auto-generated from source
-  - pyproject.toml  # version number appears in docs
+  - src/**/*
+  - CHANGELOG.md
+  - pyproject.toml
 
-# "dependency manifest changed"
 .dep-changes: &dep-changes
   - pyproject.toml
 
-# ---------------------------------------------------------------------------
-# Lint + test — only when source/tests/packaging change
-# ---------------------------------------------------------------------------
-test:
-  stage: test
-  image: python:${PYTHON_VERSION}-slim
-  <<: *pip-cache
-  before_script:
-    - pip install --upgrade pip
-    - pip install -e ".[dev]"
-    - *numba-cache-setup
-  script:
-    # --- formatting / style (auto-fixable) ---------------------------------
-    # A failure here is a FORMATTING issue, not a broken-code issue.  The
-    # message tells the contributor exactly how to fix it in one command.
-    - |
-      if ! black --check --diff src/ tests/ || ! isort --check-only --diff src/ tests/; then
-        echo ""
-        echo "=================================================================="
-        echo " ❌ Code-formatting check failed — this is NOT a test/logic failure."
-        echo "    Fix it automatically with:"
-        echo "        black src tests && isort src tests"
-        echo "    Or install the git hook once so it never happens again:"
-        echo "        pip install -e \".[dev]\" && pre-commit install"
-        echo "=================================================================="
-        exit 1
-      fi
-    - flake8 src/ tests/
-    - mypy src/
-    # coverage is measured in the separate `coverage` job (numba-aware)
-    - pytest tests/ -m "not slow"
-        --junitxml=report.xml
-        --lf --tb=short
-  artifacts:
-    when: always
-    reports:
-      junit: report.xml
-    paths:
-      - report.xml
-    expire_in: 1 week
+.run-on-src: &run-on-src
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       changes: *src-changes
@@ -117,7 +82,75 @@ test:
       changes: *src-changes
 
 # ---------------------------------------------------------------------------
-# Python version matrix — only after test passes on main
+# Lint -- its own stage, so a formatting slip fails in seconds without waiting
+# for the test job to install JAX and run 262 tests.
+# ---------------------------------------------------------------------------
+lint:
+  stage: lint
+  image: python:${PYTHON_VERSION}-slim
+  <<: [*pip-cache, *run-on-src]
+  before_script:
+    - pip install --upgrade pip
+    - pip install -e ".[dev]"
+  script:
+    # A failure here is a FORMATTING problem, not a broken-code problem, and it
+    # is fixable in one command.  Say so, rather than leaving a contributor to
+    # read a diff and guess.
+    - |
+      if ! black --check --diff src tests benchmarks docs \
+         || ! isort --check-only --diff src tests benchmarks docs; then
+        echo ""
+        echo "=================================================================="
+        echo " Code formatting check failed -- this is NOT a test failure."
+        echo "    Fix it with:"
+        echo "        black src tests benchmarks docs && isort src tests benchmarks docs"
+        echo "    Or install the hook once so it cannot happen again:"
+        echo "        pip install -e \".[dev]\" && pre-commit install"
+        echo "=================================================================="
+        exit 1
+      fi
+    - flake8 src tests benchmarks
+    # mypy takes its file list from [tool.mypy] in pyproject.toml, so passing
+    # paths here would silently override it.
+    - mypy
+
+# ---------------------------------------------------------------------------
+# Test + coverage
+# ---------------------------------------------------------------------------
+test:
+  stage: test
+  image: python:${PYTHON_VERSION}-slim
+  <<: [*pip-cache, *run-on-src]
+  before_script:
+    - pip install --upgrade pip
+    - pip install -e ".[dev]"
+    # The lazy-import branches (cma, h5py, matplotlib, corner) must be exercised
+    # rather than skipped, so fail loudly if the dev extra stopped pulling them.
+    - python -c "import cma, h5py, matplotlib, corner, psutil, pandas, scipy"
+  script:
+    - pytest tests/ -m "not slow"
+        --cov --cov-report=xml --cov-report=term-missing
+        --cov-fail-under=70
+        --junitxml=report.xml
+        --tb=short
+  # Branch coverage, not statement coverage -- see [tool.coverage.run].  The
+  # floor is set below the current figure on purpose: it is a ratchet against
+  # regression, not a target to game.  Raise it when the number rises.
+  coverage: '/TOTAL.*\s+(\d+%)$/'
+  artifacts:
+    when: always
+    reports:
+      junit: report.xml
+      coverage_report:
+        coverage_format: cobertura
+        path: coverage.xml
+    paths:
+      - report.xml
+    expire_in: 1 week
+
+# ---------------------------------------------------------------------------
+# Python version matrix.  3.11 is the floor declared by requires-python; there
+# is no 3.10 entry because the codebase uses 3.11 syntax.
 # ---------------------------------------------------------------------------
 test-matrix:
   stage: test
@@ -126,11 +159,10 @@ test-matrix:
   <<: *pip-cache
   parallel:
     matrix:
-      - PYTHON_VERSION: ["3.10", "3.11", "3.12"]
+      - PYTHON_VERSION: ["3.11", "3.12"]
   before_script:
     - pip install --upgrade pip
     - pip install -e ".[dev]"
-    - *numba-cache-setup
   script:
     - pytest tests/ -m "not slow" -q --junitxml=report.xml
   artifacts:
@@ -143,54 +175,11 @@ test-matrix:
       changes: *src-changes
 
 # ---------------------------------------------------------------------------
-# Coverage — numba-aware.  coverage.py cannot trace @njit code, so the kernels
-# counted as untested.  NUMBA_JIT_COVERAGE=1 makes numba report the lines it
-# compiles; an empty NUMBA_CACHE_DIR forces compilation (functions loaded from
-# the cache would not be reported).  Lines are counted when compiled, not when
-# executed.  This job feeds the coverage badge.
+# The slow tests, which the main job excludes.  These are the ones that compile
+# real kernels over real grids -- the polarization-equivalence sweep in
+# particular -- so they belong on main rather than in every push's feedback loop.
 # ---------------------------------------------------------------------------
-coverage:
-  stage: test
-  needs: [test]
-  image: python:${PYTHON_VERSION}-slim
-  cache:
-    - key:
-        files:
-          - pyproject.toml
-      paths:
-        - .pip-cache/
-      policy: pull
-  variables:
-    NUMBA_JIT_COVERAGE: "1"
-    NUMBA_CACHE_DIR: "$CI_PROJECT_DIR/.numba-cache-coverage"
-  before_script:
-    - pip install --upgrade pip
-    - pip install -e ".[dev]"
-    - rm -rf "$NUMBA_CACHE_DIR" && mkdir -p "$NUMBA_CACHE_DIR"
-  script:
-    - pytest tests/ -m "not slow" -q
-        --cov=src/gasfir
-        --cov-report=xml
-        --cov-report=term-missing
-    - coverage report
-  coverage: '/TOTAL.*\s+(\d+%)$/'
-  artifacts:
-    when: always
-    reports:
-      coverage_report:
-        coverage_format: cobertura
-        path: coverage.xml
-    expire_in: 1 week
-  rules:
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-      changes: *src-changes
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-      changes: *src-changes
-
-# ---------------------------------------------------------------------------
-# Performance tests — only after test passes on main
-# ---------------------------------------------------------------------------
-performance:
+test-slow:
   stage: test
   needs: [test]
   image: python:${PYTHON_VERSION}-slim
@@ -198,28 +187,47 @@ performance:
   before_script:
     - pip install --upgrade pip
     - pip install -e ".[dev]"
-    - *numba-cache-setup
   script:
-    - pytest tests/test_integration.py::TestPerformanceIntegration -v
+    - pytest tests/ -m "slow" -v --junitxml=report.xml
+  artifacts:
+    when: always
+    reports:
+      junit: report.xml
+    expire_in: 1 week
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
       changes: *src-changes
 
 # ---------------------------------------------------------------------------
-# Security scan — only when dependencies change
+# Security scan.
+#
+# Legacy ran `safety check ... || true` and `bandit ... || true`, which means
+# neither could ever fail the pipeline: the reports were artifacts nobody had a
+# reason to open.  Here bandit actually gates, at medium severity and medium
+# confidence, so a finding stops the pipeline and gets triaged (with `# nosec`
+# and a reason if it is a false positive).
+#
+# `safety` is not used: its `check` subcommand is deprecated in favour of `scan`,
+# which requires an authenticated account, and an unauthenticated job would fail
+# for reasons unrelated to this package's dependencies.  pip-audit needs no
+# account and reads the same advisory data, so it takes that slot -- non-gating
+# for now, because it reports on transitive pins we do not control.
 # ---------------------------------------------------------------------------
 security-scan:
   stage: test
   image: python:${PYTHON_VERSION}-slim
   before_script:
-    - pip install --upgrade pip safety bandit
+    - pip install --upgrade pip bandit pip-audit
+    - pip install -e "."
   script:
-    - safety check --json --output safety-report.json || true
+    - bandit -r src/ -ll -f screen
     - bandit -r src/ -f json -o bandit-report.json || true
+    - pip-audit --desc --format json --output pip-audit-report.json || true
   artifacts:
+    when: always
     paths:
-      - safety-report.json
       - bandit-report.json
+      - pip-audit-report.json
     expire_in: 1 week
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
@@ -228,16 +236,19 @@ security-scan:
       changes: *dep-changes
 
 # ---------------------------------------------------------------------------
-# Build wheel — source or packaging changed on main/tags
+# Build wheel
 # ---------------------------------------------------------------------------
 build:
   stage: build
   image: python:${PYTHON_VERSION}-slim
   before_script:
-    - pip install --upgrade pip build
+    - pip install --upgrade pip build twine
   script:
     - python -m build
     - ls -la dist/
+    # Catches a malformed README before PyPI does, which is the one packaging
+    # error that only shows up at upload time.
+    - python -m twine check dist/*
   artifacts:
     paths:
       - dist/
@@ -248,7 +259,9 @@ build:
     - if: $CI_COMMIT_TAG
 
 # ---------------------------------------------------------------------------
-# Docs — only when docs source or API source changes
+# Docs.  Built with -W, so a warning is a failure -- the same setting as
+# .readthedocs.yaml's fail_on_warning, so a build that passes here cannot then
+# break on Read the Docs.
 # ---------------------------------------------------------------------------
 build-docs:
   stage: build
@@ -257,19 +270,26 @@ build-docs:
     - pip install --upgrade pip
     - pip install -e ".[docs]"
   script:
-    - sphinx-build -b html docs docs/_build/html
+    - sphinx-build -b html -W --keep-going docs docs/_build/html
+    # A broken cross-reference is invisible in rendered HTML; this is the only
+    # thing that finds one.  Non-gating, because it also probes external URLs.
+    - sphinx-build -b linkcheck docs docs/_build/linkcheck || true
   artifacts:
     paths:
       - docs/_build/html/
+      - docs/_build/linkcheck/
     expire_in: 1 week
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
       changes: *docs-changes
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes: *docs-changes
     - if: $CI_COMMIT_TAG
 
 # ---------------------------------------------------------------------------
-# Trigger Read the Docs build via API (replaces unreliable webhook with
-# self-hosted GitLab).  Requires RTD_TOKEN CI variable (RTD API token).
+# Trigger a Read the Docs build over the API.  RTD's webhook is unreliable
+# against self-hosted GitLab, which is why legacy does the same.  Requires an
+# RTD_TOKEN CI variable; the job is skipped rather than failed without one.
 # ---------------------------------------------------------------------------
 trigger-rtd:
   stage: build
@@ -278,40 +298,39 @@ trigger-rtd:
     - apk add --no-cache curl
   script:
     - |
-      curl -s -X POST \
+      curl -sf -X POST \
         -H "Authorization: Token ${RTD_TOKEN}" \
         -H "Content-Type: application/json" \
         https://readthedocs.org/api/v3/projects/gasfir/versions/latest/builds/ \
-        | grep -E '"id"|"state"|"error"' || true
+        || echo "RTD trigger failed; the docs artifact from build-docs still stands"
   rules:
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $RTD_TOKEN
       changes: *docs-changes
-    - if: $CI_COMMIT_TAG
+    - if: $CI_COMMIT_TAG && $RTD_TOKEN
 
 # ---------------------------------------------------------------------------
-# Publish
+# Publish.
+#
+# Both jobs are inert until the corresponding token is set as a CI variable --
+# `&& $..._TOKEN` in the rule, so an unconfigured project skips them rather than
+# failing every pipeline on a missing credential.
 # ---------------------------------------------------------------------------
 publish-testpypi:
   stage: publish
   image: python:${PYTHON_VERSION}-slim
   needs:
     - job: build
-      optional: true   # build is skipped on docs-only pushes; publish then skips too
+      optional: true   # build is skipped on docs-only pushes; so is this
   variables:
     TWINE_USERNAME: __token__
     TWINE_PASSWORD: $TEST_PYPI_TOKEN
   before_script:
     - pip install --upgrade pip twine
   script:
-    # Sanity-check: only upload wheels that match the current tag / branch,
-    # to avoid accidentally uploading a stale artifact from a previous run.
     - ls -la dist/
-    - python -m twine upload --repository testpypi dist/*.whl --skip-existing --verbose
+    - python -m twine upload --repository testpypi dist/* --skip-existing --verbose
   rules:
-    # Only publish when a fresh wheel was built (same changes guard as build)
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-      changes: *src-changes
-    - if: $CI_COMMIT_TAG =~ /^v.*-(rc|alpha|beta).*$/
+    - if: $CI_COMMIT_TAG =~ /^v.*-(rc|alpha|beta).*$/ && $TEST_PYPI_TOKEN
   environment:
     name: test-pypi
     url: https://test.pypi.org/project/gasfir/
@@ -329,9 +348,11 @@ publish-pypi:
     - pip install --upgrade pip twine
   script:
     - ls -la dist/
-    - python -m twine upload dist/*.whl --skip-existing --verbose
+    - python -m twine upload dist/* --skip-existing --verbose
   rules:
-    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/
+    # Manual even on a release tag: publishing to PyPI is irreversible, and a
+    # version number cannot be reused.
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/ && $PYPI_TOKEN
       when: manual
   environment:
     name: production

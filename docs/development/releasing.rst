@@ -1,59 +1,45 @@
 Releasing
 =========
 
-GASFIR uses **hatchling** as its build backend and publishes to both
-**TestPyPI** and **PyPI** via GitLab CI/CD.
+Version
+-------
 
-Version Numbering
------------------
+The version lives in ``pyproject.toml`` and is read from installed metadata by
+``docs/conf.py``, so it does not have to be remembered in two places.
 
-Versions follow `SemVer <https://semver.org/>`_: ``MAJOR.MINOR.PATCH``.
+Checklist
+---------
 
-The version is defined **only** in ``pyproject.toml``::
+.. code-block:: bash
 
-    [project]
-    version = "0.9.0"
+   # 1. everything green
+   black --check src tests benchmarks && isort --check-only src tests benchmarks
+   flake8 src tests benchmarks && mypy
+   pytest tests/ -q
 
-``src/gasfir/__init__.py`` reads it at import time via ``importlib.metadata``
-so there is a single source of truth.
+   # 2. the docs build without warnings
+   sphinx-build -b html -W docs docs/_build/html
 
-Release Process
----------------
+   # 3. bump the version and update the changelog
+   $EDITOR pyproject.toml CHANGELOG.md
 
-1. Update ``pyproject.toml`` to the new version.
-2. Update ``CHANGELOG.md`` — move items from *Unreleased* to the new version
-   section with today's date.
-3. Commit with message ``chore: release vX.Y.Z``.
-4. Push and open a merge request into ``main``.
-5. After the MR is merged, tag ``main``::
+   # 4. tag, with X.Y.Z the version from pyproject.toml
+   git tag -a vX.Y.Z -m "..." && git push origin vX.Y.Z
 
-       git tag vX.Y.Z
-       git push origin vX.Y.Z
+CI takes it from there: a tag matching ``v*.*.*`` builds a wheel and offers a
+manual PyPI publish; pre-release tags go to TestPyPI automatically.
 
-CI Publishing Rules
--------------------
+What to put in the changelog
+----------------------------
 
-.. list-table::
-   :header-rows: 1
+Behaviour changes, and anything a reader would otherwise discover the hard way.
+Two categories that matter more here than in most packages:
 
-   * - Tag / branch
-     - Published to
-     - Approval required
-   * - ``main`` (no tag)
-     - TestPyPI
-     - No
-   * - ``vX.Y.Z-alpha``, ``-beta``, ``-rc``
-     - TestPyPI
-     - No
-   * - ``vX.Y.Z`` (stable)
-     - PyPI
-     - **Yes — manual approval in GitLab**
+**Changed defaults.**  Fast-math, spectral ``dT``, the finite-difference Jacobian
+and the compilation cache being off are all defaults that change numbers or
+timings.  Each belongs in the changelog with the measurement that justified it.
 
-Verifying the TestPyPI Release
--------------------------------
-
-Install from TestPyPI to verify before the production release::
-
-    pip install --index-url https://test.pypi.org/simple/ \
-                --extra-index-url https://pypi.org/simple/ \
-                gasfir==X.Y.Z
+**Convention or model changes.**  Any release that alters a mathematical or
+numerical convention should say so in the changelog, because published
+parameters were fitted against a particular convention and do not transfer
+across a change to it.

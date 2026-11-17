@@ -1,0 +1,266 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath,amssymb,booktabs}
+\usepackage[colorlinks=true,linkcolor=blue]{hyperref}
+\allowdisplaybreaks
+\setlength{\parskip}{4pt}
+\title{GASFIR with a non-parabolic band\\
+{\large where $\Theta$ comes from, and what replaces it}}
+\date{\today}
+\begin{document}
+\maketitle
+\begin{abstract}
+\noindent
+\texttt{keldysh\_derivation.tex} starts from the GASFIR $f$ and $\phi$. This note
+goes one step further back, to the crystal-momentum integral those two came
+from, so that the parabolic band $\varepsilon(q)=I_p+q^2/2\mu$ can be replaced
+by an arbitrary periodic $\varepsilon(q)$. The reconstruction reproduces the
+published $f$ and $\phi$ exactly --- including the otherwise unmotivated factor
+$T/(T+ia_1)$ on the $a_3$ term --- and then yields a single scalar correction:
+every bare $T$ inside $\Theta$ becomes $\kappa T$, with
+$\kappa=\mu\langle\varepsilon''\rangle$ the band curvature averaged over the
+excursion. In a Fourier representation of the band, $\kappa$ costs nothing: it
+comes from the same two cached integrals as the action.
+\end{abstract}
+\tableofcontents
+\newpage
+
+\section{The integral before the $k$-integral}
+The two-band SFA amplitude for a carrier reaching crystal momentum $k$ is
+\begin{equation}
+a(k)\;=\;-i\!\int\! dt'\;\mathbf E(t')\!\cdot\!\mathbf d\big(k+A(t')\big)\,
+\exp\Big[i\!\int^{t'}\!\!\varepsilon\big(k+A(t'')\big)dt''\Big],
+\end{equation}
+and $|a|^2$, rewritten in the half-sum/half-difference times $t'=t\pm T$, gives
+the rate as
+\begin{equation}
+\boxed{\;
+r(t)=2\,\mathrm{Re}\!\int_0^\infty\!\!dT\!\int\!\! d^3k\;
+\big[\mathbf E_+\!\cdot\!\mathbf d^*(q_+)\big]\big[\mathbf E_-\!\cdot\!\mathbf d(q_-)\big]\,
+e^{\,iS(k;t,T)}\;}
+\label{eq:pre}
+\end{equation}
+with $\mathbf E_\pm=\mathbf E(t\pm T)$, $q_\pm=k+A(t\pm T)$ and the action
+\begin{equation}
+S(k;t,T)\;=\;\int_{t-T}^{t+T}\!\varepsilon\big(k+A(t')\big)\,dt'.
+\label{eq:S}
+\end{equation}
+Everything in \texttt{kernel.py} is Eq.~\eqref{eq:pre} after the $d^3k$
+integral has been done by steepest descent. \emph{Nothing below touches the
+$T$-integral}; that is the subject of \texttt{keldysh\_derivation.tex}.
+
+\section{The saddle in $k$}
+\begin{equation}
+\frac{\partial S}{\partial k}\;=\;\int_{t-T}^{t+T}\!\varepsilon'\big(k+A(t')\big)dt'\;=\;0
+\qquad\Longleftrightarrow\qquad \big\langle \text{velocity}\big\rangle=0,
+\label{eq:saddle}
+\end{equation}
+the statement that the carrier returns. For $\varepsilon=I_p+q^2/2\mu$ this is
+$\int (k+A)\,dt'=0$, i.e.
+\begin{equation}
+k_s=-\bar A,\qquad \bar A\equiv\frac1{2T}\int_{t-T}^{t+T}\!\!A(t')dt' ,
+\end{equation}
+which is where $\bar A$ enters GASFIR at all. \textbf{For any other band
+$k_s\neq-\bar A$} and Eq.~\eqref{eq:saddle} must be solved.
+
+Write $Q_\pm\equiv k_s+A(t\pm T)$ for the momenta at entry and exit. Then
+\begin{equation}
+u\;\equiv\;Q_+-Q_-\;=\;A_+-A_-,\qquad
+v\;\equiv\;Q_++Q_-\;=\;A_++A_-+2k_s ,
+\label{eq:uv}
+\end{equation}
+and at the parabolic saddle $v=A_++A_--2\bar A$, the published definition.
+So $u$ and $v$ are simply the difference and sum of the entry/exit momenta,
+and $\xi_1=u^2/4$, $\xi_2=v^2/4$. \textbf{$u$ is independent of the band;
+$v$ is not}, because $k_s$ moves.
+
+\section{The Gaussian, and the origin of $\Theta$}
+Model the dipole as a polynomial times a Gaussian,
+$\mathbf d(q)=\mathbf P(q)\,e^{-\lambda q^2/2}$. With $k=k_s+\delta k$ and
+$q_\pm=Q_\pm+\delta k$, the exponent of Eq.~\eqref{eq:pre} is
+\begin{equation}
+iS(k_s)+\tfrac{i}{2}\,\delta k^\top\! M\,\delta k
+\;-\;\tfrac{\lambda}{2}\big(Q_+^2+Q_-^2\big)-\lambda\,\delta k\!\cdot\! v-\lambda\,\delta k^2 ,
+\qquad
+M_{ij}=\int_{t-T}^{t+T}\!\frac{\partial^2\varepsilon}{\partial q_i\partial q_j}dt' .
+\label{eq:expand}
+\end{equation}
+The term linear in $\delta k$ from the action is absent by
+Eq.~\eqref{eq:saddle}; the one that survives, $-\lambda\,\delta k\cdot v$,
+carries $v$. For the parabolic band $M=(2T/\mu)\mathbb 1$, so the quadratic
+coefficient is $iT/\mu-\lambda$ per direction and the Gaussian integral gives
+\begin{equation}
+\int\! d^3(\delta k)\;e^{(iT/\mu-\lambda)\delta k^2+b\cdot\delta k}
+=\Big[\frac{\pi}{\lambda-iT/\mu}\Big]^{3/2}e^{\,b^2/4(\lambda-iT/\mu)},
+\qquad b=-\lambda v .
+\end{equation}
+Since $\lambda-iT/\mu=(\lambda\mu-iT)/\mu$, defining
+\begin{equation}
+\boxed{\;a_1\equiv\lambda\mu\;}
+\end{equation}
+turns the bracket into $(\pi\mu)^{3/2}(\lambda\mu-iT)^{-3/2}\propto\Theta^{3/2}$
+with $\Theta=i/(T+ia_1)$. \textbf{So the power $3/2$ is the dimensionality of
+the $k$-integral, the denominator $T+ia_1$ is the competition between the
+action's curvature and the dipole's Gaussian width, and $a_1$ already contains
+the mass.}
+
+\subsection{The $\xi_1$ and $\xi_2$ terms}
+The $\delta k$-independent part of Eq.~\eqref{eq:expand} is
+$-\tfrac{\lambda}{2}(Q_+^2+Q_-^2)=-\lambda(\xi_1+\xi_2)$, using
+$Q_+^2+Q_-^2=\tfrac12(u^2+v^2)$. Adding the completion $b^2/4(\lambda-iT/\mu)
+=\lambda^2\mu\,\xi_2/(a_1-iT)$, the $\xi_2$ pieces combine:
+\begin{align}
+-\lambda\xi_2+\frac{\lambda^2\mu\,\xi_2}{a_1-iT}
+&=-\lambda\xi_2\Big[1-\frac{a_1}{a_1-iT}\Big]
+=-\lambda\xi_2\,\frac{-iT}{a_1-iT}
+=\;-\,\lambda\,\xi_2\,\frac{T}{T+ia_1}.
+\label{eq:a3}
+\end{align}
+Comparing with the published $-a_1\big(a_2\xi_1+a_3\xi_2\frac{T}{T+ia_1}\big)$:
+\begin{equation}
+\boxed{\;a_2=a_3=\frac1\mu\;}\qquad\text{(pure Gaussian dipole).}
+\end{equation}
+The factor $T/(T+ia_1)$ on $a_3$ --- which looks arbitrary in
+Eq.~(\ref{eq:phi}) of the companion note --- is \emph{derived} here, and this
+is the main evidence that the reconstruction is the right one. Numerically,
+the emcee fit has $m_\mathrm{eff}=0.104$, so $1/\mu=9.62$ against a fitted
+$a_3=9.08$ (5.5\,\%). The same prediction for $a_2$ fails badly (fitted
+$0.82$), as it should: $\xi_1$ also receives contributions from the polynomial
+$\mathbf P$, which $\xi_2$ does not.
+
+\section{A general band: the correction is one scalar}
+Only Eq.~\eqref{eq:expand} needs redoing. Define the \emph{excursion-averaged
+curvature} and its dimensionless form
+\begin{equation}
+\boxed{\;\big\langle\varepsilon''\big\rangle=\frac1{2T}\int_{t-T}^{t+T}\!\varepsilon''\big(k_s+A(t')\big)dt',
+\qquad \kappa\equiv\mu\,\big\langle\varepsilon''\big\rangle\;}
+\label{eq:kappa}
+\end{equation}
+so $\kappa\equiv1$ for the parabolic band. Then $M_\parallel=2T\kappa/\mu$ and
+every step above goes through with $T\to\kappa T$:
+\begin{equation}
+\Theta\;\longrightarrow\;\Theta_\parallel=\frac{i}{\kappa T+ia_1}.
+\end{equation}
+\paragraph{The determinant splits.} The field drives $q$ along one axis only,
+so transverse to it the band keeps its parabolic curvature and $\kappa_\perp=1$.
+The $3/2$ power is a determinant over three directions and therefore factorises
+as one longitudinal and two transverse halves:
+\begin{equation}
+\boxed{\;\Theta^{3/2}\;\longrightarrow\;\Theta_\parallel^{1/2}\,\Theta_\perp,
+\qquad \Theta_\perp=\frac{i}{T+ia_1}\;}
+\end{equation}
+\paragraph{The $a_3$ term.} Repeating Eq.~\eqref{eq:a3} with $T\to\kappa T$,
+\begin{equation}
+-\lambda\xi_2\,\frac{T}{T+ia_1}\;\longrightarrow\;-\lambda\xi_2\,\frac{\kappa T}{\kappa T+ia_1}.
+\end{equation}
+\paragraph{Summary.} The complete substitution is
+\begin{center}
+\begin{tabular}{ll}
+\toprule
+parabolic & general band\\
+\midrule
+$k_s=-\bar A$ & $k_s$ solves $\int\varepsilon'(k_s{+}A)dt'=0$\\
+$v=A_++A_--2\bar A$ & $v=A_++A_-+2k_s$\\
+$T\big(2I_p+\overline{A^2}-\bar A^2\big)$ & $\int_{t-T}^{t+T}\varepsilon(k_s{+}A(t'))\,dt'$\\
+$\Theta^{3/2+a_4}$ & $\Theta_\parallel^{1/2}\,\Theta_\perp^{1+a_4}$\\
+$\Theta$ in the $u,v$ bracket & $\Theta_\parallel$\\
+$\Theta^2T^2$ (the $a_5$ term) & $\Theta_\parallel^2(\kappa T)^2$\\
+$\xi_2\,T/(T+ia_1)$ (the $a_3$ term) & $\xi_2\,\kappa T/(\kappa T+ia_1)$\\
+$u=A_+-A_-$ & unchanged\\
+\bottomrule
+\end{tabular}
+\end{center}
+$a_4$ is phenomenological, so placing it on $\Theta_\perp$ is a convention.
+
+\section{Fourier representation: $\kappa$ is free}
+Every periodic band is a cosine series. Along the field direction, with $a$ the
+real-space period,
+\begin{equation}
+\varepsilon(q)=I_p+g(q),\qquad g(q)=\sum_n c_n\big[1-\cos(n a q)\big],
+\qquad \frac1\mu=a^2\sum_n n^2c_n .
+\end{equation}
+Because $\cos\!\big(na(A-k)\big)=\cos(naA)\cos(nak)+\sin(naA)\sin(nak)$, the
+$k_s$-dependence factorises out of every integral, and all three quantities
+needed come from the \emph{same} two cached cumulative integrals
+\begin{equation}
+C_n=\int_{t-T}^{t+T}\!\big[1-\cos(naA)\big]dt',\qquad
+S_n=\int_{t-T}^{t+T}\!\sin(naA)\,dt' .
+\end{equation}
+Writing $x\equiv a k_s$ (so $x$ lies in the first Brillouin zone automatically):
+\begin{align}
+\text{saddle:}\quad & \sum_n c_n\,n\Big[\cos(nx)S_n-\sin(nx)\big(2T-C_n\big)\Big]=0,\\
+\text{action:}\quad & \int\!g\,dt'=\sum_n c_n\Big[4T\sin^2\!\tfrac{nx}{2}+\cos(nx)C_n-\sin(nx)S_n\Big],\\
+\text{curvature:}\quad & \kappa T=\frac{\mu}{2}\sum_n c_n\,(na)^2\Big[\cos(nx)\big(2T-C_n\big)+\sin(nx)S_n\Big].
+\label{eq:kappaT}
+\end{align}
+Eq.~\eqref{eq:kappaT} is written as $\kappa T$, never $\kappa$: it is finite at
+$T=0$ by construction, so no branch is needed there. For one harmonic the
+saddle has the closed form $x=\mathrm{atan2}\big(S_1,\,2T-C_1\big)$.
+
+\paragraph{Parabolic limit.} One harmonic with $c_1=1/(\mu a^2)$ and $a\to0$:
+$C_1\to a^2\!\int\!A^2/2$, $S_1\to a\!\int\!A$, $x\to a\bar A$, so
+$\int g\,dt'\to\big[\int\!A^2-2T\bar A^2\big]/2\mu$ --- the published
+$T(\overline{A^2}-\bar A^2)/\mu$ --- and $\kappa T\to T$. Both are confirmed
+numerically to converge as $O(a^2)$.
+
+\section{The polynomial: where the numerator comes from}
+Take the dipole to be $\mathbf d(q)=\mathbf q\,P(q^2)e^{-\lambda q^2/2}$ with
+$P$ a general even series, $P(q^2)=p_0+p_1q^2+\dots$. Writing
+$w=\delta k-\langle\delta k\rangle$, so that $\langle w\rangle=0$ and
+$\langle w_iw_j\rangle=\Sigma_{ij}$, the shifted means are
+\begin{equation}
+R_\pm\;=\;Q_\pm+\langle\delta k\rangle\;=\;\tfrac12\big(\pm u-i\,c\,v\big),
+\qquad c\;\equiv\;\Theta_\parallel\,\kappa T,
+\qquad \Sigma=\tfrac{\mu}{2}\,\mathrm{diag}\big(\Theta_\parallel,\Theta_\perp,\Theta_\perp\big),
+\end{equation}
+using $\langle\delta k\rangle=-a_1\Theta_\parallel v/2$ and
+$1-a_1\Theta_\parallel=-i\Theta_\parallel\kappa T$.
+
+\paragraph{Lowest order ($p_0$).} A single Gaussian moment,
+\begin{equation}
+\big\langle q_{+i}q_{-j}\big\rangle=R_{+i}R_{-j}+\Sigma_{ij}
+=-\tfrac14\big(u-icv\big)_i\big(u+icv\big)_j+\Sigma_{ij},
+\end{equation}
+and multiplying by $-4$ reproduces the published $M_{ij}$ \emph{term for term},
+including the antisymmetric helicity piece and the factorised form
+$-(u_i-cv_i)(u_j+cv_j)$ quoted in \texttt{kernel.py}. It also fixes
+$a_5=a_6=1$, the values they are held at. In one dimension
+\begin{equation}
+4\big\langle q_+q_-\big\rangle=2\mu\Theta_\parallel-4\xi_1-4\,\Theta_\parallel^2\kappa^2T^2\,\xi_2 ,
+\end{equation}
+which is $2\Theta-4a_6\xi_1-4a_5\xi_2\Theta^2T^2$ at $\kappa=1$, with $\mu$
+absorbed into $a_0$. \textbf{The isotropic $2\Theta\,\delta_{ij}$ is the
+covariance $\Sigma$, so for a non-parabolic band it becomes anisotropic.}
+
+\paragraph{Next order ($p_0p_1$).} The next moment is
+$\big\langle q_+q_-(q_+^2+q_-^2)\big\rangle$, which in one dimension is
+\begin{equation}
+2\,\Theta_\parallel^4\kappa^4T^4\,\xi_2^{\,2}
+\;-\;6\mu\,\Theta_\parallel^3\kappa^2T^2\,\xi_2
+\;+\;\tfrac32\mu^2\Theta_\parallel^2
+\;-\;2\,\xi_1^{\,2}.
+\end{equation}
+So one further term in $P$ buys exactly four new structures ---
+$\xi_1^2$, $\xi_2\Theta^3T^2$, $\xi_2^2\Theta^4T^4$ and a constant $\Theta^2$
+--- with a single new coefficient $p_1/p_0$. Note there is no $\xi_1\xi_2$
+cross term at this order; it first appears at $O(p_1^2)$, together with
+$\xi_1^3$, $\xi_1^2\xi_2$ and $\xi_2^3$.
+
+\paragraph{Does it have the authority to matter?} These terms are
+\emph{prefactor}: they multiply $e^\phi$ and cannot move the exponent. That
+does not make them powerless, since the field-maximum sensitivities are
+$d(fe^\phi)/dE=\big(f'+f\phi'\big)e^\phi$ and the ratio $s_s/s_c$ does feel
+$f$. But at the fitted Si parameters the next-order terms are a sub-percent
+correction unless $p_1/p_0$ is pushed large enough to call the expansion into
+question --- whereas the band enters $\phi$ and does not have that problem.
+
+\section{What is \emph{not} derived here}
+\begin{itemize}
+\item The $T$-integral is untouched. A non-parabolic band changes $\phi(T)$ and
+hence the $T$-saddle, so the Keldysh exponent of the companion note is modified
+in ways not worked out here.
+\item Transverse non-parabolicity is neglected ($\kappa_\perp=1$).
+\item $\mu$ above is the band's own curvature scale at $q=0$; in the code it is
+the fitted \texttt{m\_eff}, which need not agree.
+\end{itemize}
+\end{document}
