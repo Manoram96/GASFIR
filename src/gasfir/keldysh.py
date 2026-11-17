@@ -64,6 +64,12 @@ the prefactor :math:`(2\kappa^3/F)^{2n^*-|m|-1}`.  GASFIR's ``a4`` enters as
 tunnelling limit, acts as a power of the field in the same slot.
 :func:`prefactor_field_power` and :func:`adk_prefactor_field_power` compute
 the effective field power on each side.
+
+Medium parameters
+-----------------
+Every function that takes ``params`` also accepts ``m_eff`` and ``alpha_pol``.
+Left as ``None`` (the default) they are taken from ``params``, as in the grid
+kernel; an explicit value overrides it.
 """
 
 from __future__ import annotations
@@ -75,6 +81,7 @@ import jax.numpy as jnp
 
 from .kernel import KernelParams
 from .quasistatic import (
+    _medium,
     f_from_moments,
     monochromatic_moments,
     phase_from_moments,
@@ -153,8 +160,8 @@ def monochromatic_saddle(
     omega,
     params: KernelParams,
     t=0.0,
-    m_eff=1.0,
-    alpha_pol=0.0,
+    m_eff=None,
+    alpha_pol=None,
     cep=0.0,
     n_newton=12,
 ):
@@ -169,6 +176,7 @@ def monochromatic_saddle(
         Complex ``T_s``.  At the exact field zero this is ``nan`` -- the saddle
         genuinely runs off to infinity there; callers mask that region.
     """
+    m_eff, alpha_pol = _medium(params, m_eff, alpha_pol)
 
     def phi(T):
         return phase_from_moments(
@@ -180,7 +188,7 @@ def monochromatic_saddle(
 
 
 @jax.jit
-def gasfir_keldysh_f(E0, omega, params: KernelParams, m_eff=1.0, alpha_pol=0.0):
+def gasfir_keldysh_f(E0, omega, params: KernelParams, m_eff=None, alpha_pol=None):
     r"""GASFIR's effective Keldysh function, directly comparable to :func:`keldysh_f`.
 
     Defined so that the two coincide when GASFIR reduces to SFA:
@@ -195,6 +203,7 @@ def gasfir_keldysh_f(E0, omega, params: KernelParams, m_eff=1.0, alpha_pol=0.0):
         The ``-3i\pi/4`` constant in the GASFIR phase is purely imaginary and
         does not enter ``Re phi``, so it needs no special handling.
     """
+    m_eff, alpha_pol = _medium(params, m_eff, alpha_pol)
     # evaluated at the field maximum: theta = omega*t + cep = 0, reached here by
     # taking cep = 0 and t = 0 so that |E| = E0 exactly.
     T_s = monochromatic_saddle(E0, omega, params, 0.0, m_eff, alpha_pol, 0.0)
@@ -206,10 +215,10 @@ def gasfir_keldysh_f(E0, omega, params: KernelParams, m_eff=1.0, alpha_pol=0.0):
 def gasfir_beta(params: KernelParams, omega):
     r"""The single extra dimensionless parameter, :math:`\beta = a_1 a_2 \omega`.
 
-    ``beta`` is what separates GASFIR from Keldysh at the field maximum.  For fitted
-    atomic parameter sets at 800 nm it is ~0.4-0.7, i.e. the *same order as*
-    :math:`\gamma` over the usual experimental range -- so GASFIR is not a small
-    perturbation of Keldysh there.
+    ``beta`` is what separates GASFIR from Keldysh at the field maximum.  For the
+    shipped H, He, Ne and Ar parameter sets at 800 nm it is about 0.4-0.8, i.e.
+    the *same order as* :math:`\gamma` over the usual experimental range -- so
+    GASFIR is not a small perturbation of Keldysh there.
     """
     return params.a1 * params.a2 * omega
 
@@ -328,8 +337,8 @@ def instantaneous_rate(
     omega,
     t,
     params: KernelParams,
-    m_eff=1.0,
-    alpha_pol=0.0,
+    m_eff=None,
+    alpha_pol=None,
     cep=0.0,
     n_newton=12,
     field_cutoff: float = FIELD_CUTOFF,
@@ -346,19 +355,17 @@ def instantaneous_rate(
     value ``i arcsinh(gamma_peak)/omega`` leaves Newton far from the root near the
     zero crossing -- where it converges to the *mirror* root with
     ``Im T_s < 0``.  That root has the wrong sign of the exponent, so the
-    "rate" grows without bound (observed: 6e10 instead of ~1e-9).  The seed
+    "rate" grows without bound, many orders of magnitude too large.  The seed
     here is :func:`sfa_saddle_seed` with ``gamma`` built from ``|E(t)|``.
 
     **Reject the unphysical branch.**  Tunnelling requires ``Im T_s > 0``;
     a saddle with ``Im T_s <= 0`` gives rate 0.  Moments where
     ``|E(t)| <= field_cutoff * |E0|`` also give rate 0.
 
-    ``m_eff`` and ``alpha_pol`` default to 1 and 0 and are not read from
-    ``params``.
-
     Args:
         field_cutoff: Fraction of ``E0`` below which the rate is taken as zero.
     """
+    m_eff, alpha_pol = _medium(params, m_eff, alpha_pol)
     t = jnp.atleast_1d(jnp.asarray(t, dtype=jnp.float64))
     E_inst = jnp.abs(E0 * jnp.cos(omega * t + cep))
     alive = E_inst > field_cutoff * jnp.abs(E0)
@@ -387,8 +394,8 @@ def rate_vs_theta(
     E0,
     omega,
     params: KernelParams,
-    m_eff=1.0,
-    alpha_pol=0.0,
+    m_eff=None,
+    alpha_pol=None,
     n_theta: int = 201,
     theta_max: float = 0.995 * jnp.pi / 2,
     tol: float = 1e-9,
@@ -405,13 +412,15 @@ def rate_vs_theta(
 
     **Continuation, not independent solves.**  :math:`T_s(\theta)` is a smooth
     branch, so each point is seeded from the previous one, starting at the field
-    maximum where the SFA seed is exact.  Solving each :math:`\theta` independently from
-    an instantaneous-field seed fails badly past :math:`\theta\approx 1.1`: the
-    iteration stalls (residual ~1) and returns a bogus, far-too-large rate.
+    maximum where the SFA seed is exact.  Solving each :math:`\theta`
+    independently from an instantaneous-field seed fails far from the field
+    maximum: the iteration stalls short of the root and returns a bogus,
+    far-too-large rate.
 
     Points whose residual exceeds ``tol`` are returned as rate 0 and flagged in
     ``residual``, never silently passed off as a value.
     """
+    m_eff, alpha_pol = _medium(params, m_eff, alpha_pol)
 
     def body(T_prev, th):
         t = th / omega
@@ -449,9 +458,10 @@ def cycle_average_from_theta(theta, rate, residual, tol: float = 1e-9):
     Because the rate decreases monotonically in :math:`\theta`, the discarded
     region contributes at most ``rate(theta*) * (pi/2 - theta*)``.
 
-    **Check ``tail_bound``.**  It is <1e-3 for long wavelengths but reaches ~0.4
-    at 200 nm with fitted Argon parameters, where the cycle average must not be
-    trusted.
+    **Check ``tail_bound``.**  It is negligible at 800 nm (below 1e-3 for
+    ``H_QS`` at 1e14 W/cm^2, asserted in ``tests/test_keldysh.py``) but grows
+    with :math:`\beta = a_1a_2\omega`, i.e. towards short wavelengths; once it
+    is not small the cycle average must not be trusted.
     """
     theta = jnp.asarray(theta)
     rate = jnp.asarray(rate)
@@ -469,7 +479,7 @@ def cycle_average_from_theta(theta, rate, residual, tol: float = 1e-9):
 
 @functools.partial(jax.jit, static_argnames=("n_t",))
 def cycle_averaged_rate(
-    E0, omega, params: KernelParams, m_eff=1.0, alpha_pol=0.0, n_t: int = 201
+    E0, omega, params: KernelParams, m_eff=None, alpha_pol=None, n_t: int = 201
 ):
     r"""Cycle-averaged rate :math:`\bar W = \frac{\omega}{2\pi}\int_0^{2\pi/\omega} r(t)\,dt`.
 
@@ -489,22 +499,23 @@ def cycle_averaged_rate(
 
     Warning:
         The saddle branch terminates at some :math:`\theta^* < \pi/2` -- see
-        :func:`rate_vs_theta` -- and that tail is set to zero.  For fitted
-        atomic parameters at 800 nm and beyond the discarded fraction is
-        <1e-3, but at 200-400 nm it can reach 0.2-0.4, where this average is
-        **not** trustworthy.  Use :func:`cycle_averaged_rate_with_bound` to get
-        the number and its bound together.
+        :func:`rate_vs_theta` -- and that tail is set to zero.  At 800 nm the
+        discarded fraction is negligible, but it grows towards short
+        wavelengths, where it can become a sizeable fraction and this average
+        is **not** trustworthy.  Use :func:`cycle_averaged_rate_with_bound` to
+        get the number and its bound together.
 
     Args:
         n_t: Samples across the quarter cycle in :math:`\theta`.
     """
+    m_eff, alpha_pol = _medium(params, m_eff, alpha_pol)
     mean, _ = cycle_averaged_rate_with_bound(E0, omega, params, m_eff, alpha_pol, n_t)
     return mean
 
 
 @functools.partial(jax.jit, static_argnames=("n_t",))
 def cycle_averaged_rate_with_bound(
-    E0, omega, params: KernelParams, m_eff=1.0, alpha_pol=0.0, n_t: int = 201
+    E0, omega, params: KernelParams, m_eff=None, alpha_pol=None, n_t: int = 201
 ):
     """As :func:`cycle_averaged_rate`, but also returns the discarded-tail bound.
 
@@ -513,6 +524,7 @@ def cycle_averaged_rate_with_bound(
         ``tail_bound`` is not small -- it grows with
         :math:`\\beta = a_1a_2\\omega`, i.e. towards short wavelengths.
     """
+    m_eff, alpha_pol = _medium(params, m_eff, alpha_pol)
     theta, rate, resid = rate_vs_theta(E0, omega, params, m_eff, alpha_pol, n_theta=n_t)
     return cycle_average_from_theta(theta, rate, resid)
 
@@ -522,7 +534,7 @@ def cycle_averaged_rate_with_bound(
 # ---------------------------------------------------------------------------
 
 
-def prefactor_field_power(E0, omega, params: KernelParams, m_eff=1.0, alpha_pol=0.0):
+def prefactor_field_power(E0, omega, params: KernelParams, m_eff=None, alpha_pol=None):
     r"""Effective power of :math:`E_0` carried by GASFIR's pre-exponential.
 
     Splits the rate at the field maximum into exponent and prefactor,
@@ -536,6 +548,7 @@ def prefactor_field_power(E0, omega, params: KernelParams, m_eff=1.0, alpha_pol=
     comparing against :func:`adk_prefactor_field_power` says what ``a4`` would
     have to be for GASFIR to carry an ADK-like Coulomb tail.
     """
+    m_eff, alpha_pol = _medium(params, m_eff, alpha_pol)
 
     def log_rate(lnE):
         return jnp.log(

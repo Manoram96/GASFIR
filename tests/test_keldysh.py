@@ -165,7 +165,7 @@ def test_beta_is_a1_a2_omega():
 
 
 def test_beta_is_order_gamma_for_a_real_parameter_set():
-    """Documented claim: beta ~ 0.4-0.7 at 800 nm, i.e. GASFIR is not a small
+    """Documented claim: beta ~ 0.4-0.8 at 800 nm, i.e. GASFIR is not a small
     perturbation of Keldysh there."""
     omega = float(AU.wavelength_nm_to_omega_au(800.0))
     p = KernelParams(
@@ -311,3 +311,21 @@ def test_adk_matching_a4_grows_with_binding_energy():
     b = float(adk_matching_a4(0.9))
     assert np.isfinite(a) and np.isfinite(b)
     assert a != b
+
+
+def test_medium_parameters_default_to_the_parameter_set():
+    """m_eff / alpha_pol left as None come from params, like the grid kernel."""
+    from gasfir.keldysh import cycle_averaged_rate, gasfir_keldysh_f
+    from gasfir.parameter_sets import get_parameters
+
+    base = get_parameters("H_QS").to_kernel_params()
+    solid_like = base._replace(m_eff=0.5, alpha_pol=2.0)
+    E0, omega = 0.05, 0.057
+    implicit = float(cycle_averaged_rate(E0, omega, solid_like))
+    explicit = float(cycle_averaged_rate(E0, omega, base, m_eff=0.5, alpha_pol=2.0))
+    unit = float(cycle_averaged_rate(E0, omega, base))
+    assert implicit == pytest.approx(explicit, rel=1e-12)
+    assert abs(implicit / unit - 1.0) > 1e-3  # the medium actually matters
+    assert float(gasfir_keldysh_f(E0, omega, solid_like)) == pytest.approx(
+        float(gasfir_keldysh_f(E0, omega, base, 0.5, 2.0)), rel=1e-12
+    )

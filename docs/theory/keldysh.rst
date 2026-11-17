@@ -216,7 +216,7 @@ all factors, the steepest-descent rate at the field maximum is
         \exp\!\left[-\frac{2I_p}{\omega}f(\gamma, \beta)\right].
     \end{aligned}
 
-For fitted atomic parameter sets at 800 nm, :math:`\beta \approx 0.4\text{--}0.7`,
+For fitted atomic parameter sets at 800 nm, :math:`\beta \approx 0.4\text{--}0.8`,
 which is comparable in size to :math:`\gamma` over typical strong-field
 intensities; in this regime GASFIR is not a small perturbation around
 :math:`f_K(\gamma)`.
@@ -393,7 +393,7 @@ Comparison with Keldysh, ADK, PPT, and Tong--Lin
 * **Tong--Lin:** The :math:`O(\beta^2)` term in :math:`f(\gamma, \beta)` has
   the linear-in-:math:`E_0` form of Tong--Lin's empirical suppression, with
   implied coefficient :math:`\alpha_\mathrm{eff} = \frac{1}{2}a_1^2 a_2^2\kappa^6`
-  (for :math:`Z = 1`).  Because :math:`\beta \sim 0.4\text{--}0.7` is not small
+  (for :math:`Z = 1`).  Because :math:`\beta \sim 0.4\text{--}0.8` is not small
   for fitted parameters at 800 nm, this correspondence is structural rather than
   quantitatively equal to fitted Tong--Lin constants.
 
