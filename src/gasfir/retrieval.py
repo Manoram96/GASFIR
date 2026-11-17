@@ -8,9 +8,10 @@ polish, uncertainty quantification -- with the same ``RetrievalConfig`` /
 
 Why this differs from a naive JAX port
 --------------------------------------
-The obvious translation is BFGS on ``jax.grad`` plus NUTS.  Measured on the
-20-pulse Argon set (``benchmarks/profile_hotpath.py``), that is the wrong
-architecture for *this* objective:
+The obvious translation is BFGS on ``jax.grad`` plus NUTS.  For *this*
+objective that is the wrong architecture.  The cost of each derivative, in
+units of one residual evaluation, on the 20-pulse Argon set
+(``benchmarks/RESULTS_argon_step1.md``, section "Exact Jacobian"):
 
 ============================  =========  ==============
 operation                     time       x residual
@@ -21,8 +22,12 @@ residual                      229 ms     1.0
 ``jax.hessian(chi2)``         168 s      735
 ============================  =========  ==============
 
-Reverse mode is 6x *worse* than forward here because it tapes the whole
-``(n_T, n_t)`` kernel, and the parameter vector is only 3-7 long.  Three
+``jacfwd`` is forward-mode differentiation, which carries one derivative
+alongside each value per parameter; ``jax.grad`` is reverse mode, which must
+store every intermediate array of the calculation -- including the whole
+``(n_T, n_t)`` kernel of every pulse -- so that it can run back through it.
+Reverse mode pays off only when there are many parameters, and here there
+are 3-7, so it costs about six times as much as forward mode.  Three
 consequences shape this module:
 
 1. **No reverse mode.**  The only derivative is the Jacobian of the residual
@@ -30,14 +35,16 @@ consequences shape this module:
    it is taken by finite differences (``lm_jacobian_mode="fd"``); forward
    mode (``"columnwise"`` or ``"batched"``, i.e. ``jacfwd``) is optional.
 2. **The Hessian is never formed.**  Least squares gives it for free as
-   ``J^T J``, at 1.14 s against 168 s -- and with the right normalisation:
-   since ``chi2 = sum r^2`` and ``-log L = chi2 / 2``, the Hessian of the
-   negative log-likelihood is ``J^T J``, so ``Cov = (J^T J)^-1`` directly, with
-   no factor of two.
-3. **Sampling is gradient-free.**  A gradient costs 31.8 residuals, so NUTS
-   would spend ~2 h per sample at ``tree_depth=10``.  The affine-invariant
-   ensemble sampler below is emcee's algorithm written in JAX: no gradients,
-   and walkers are evaluated in batches with ``lax.map``.
+   ``J^T J`` (1.14 s against 168 s in the same benchmark) -- and with the
+   right normalisation: since ``chi2 = sum r^2`` and ``-log L = chi2 / 2``,
+   the Hessian of the negative log-likelihood is ``J^T J``, so
+   ``Cov = (J^T J)^-1`` directly, with no factor of two.
+3. **Sampling is gradient-free.**  NUTS needs a gradient at every step of
+   its trajectories, up to ``2**10 = 1024`` of them per sample at
+   ``tree_depth=10``; at 7.3 s per gradient that is about 2 h per sample.
+   The affine-invariant ensemble sampler below is emcee's algorithm written
+   in JAX: no gradients, and walkers are evaluated in batches with
+   ``lax.map`` (a compiled loop over the batches).
 
 On penalties
 ------------
@@ -84,10 +91,11 @@ SOFT_BOUND_WIDTHS = 3.0
 
 #: Plateau rule: stop when the best chi2 improves by less than this fraction
 #: over :func:`default_plateau_window` generations.  v1
-#: used 0.5 % over ``max(20, budget // 100)``; that stopped a Si TBmBJ run at
-#: red-chi2 39 with 67 % of its budget unused, while it was still improving
-#: 1-2 % every few generations (0.41 % over the last 30).  Stricter on both
-#: axes, so the rule only fires on a genuine stall.
+#: used 0.5 % over ``max(20, budget // 100)``, which can stop a run that is
+#: still slowly improving and report the unconverged point as final
+#: (``benchmarks/RESULTS_argon_step1.md``, "Plateau rule truncates
+#: unconverged runs").  Stricter on both axes, so the rule only fires on a
+#: genuine stall.
 PLATEAU_THR = 0.001
 
 
@@ -200,10 +208,11 @@ class Parameter:
 class Parameters(dict):
     """Ordered ``name -> Parameter`` map with vector round-tripping.
 
-    Deliberately a plain ``dict`` subclass rather than a pytree: the *free
-    parameter vector* is what crosses into JAX, and it is a dense array.
-    Keeping the bookkeeping on the host avoids making every traced function
-    depend on a structure whose ``vary`` flags are static anyway.
+    Deliberately a plain ``dict`` subclass rather than a JAX pytree (a nested
+    container JAX can pass into compiled code): only the *free parameter
+    vector*, a dense array, enters compiled code.  Keeping the bookkeeping
+    in ordinary Python means no compiled function depends on the ``vary``
+    flags, which do not change during a fit anyway.
     """
 
     def add(
@@ -311,41 +320,17 @@ class RetrievalConfig:
     cma_plateau_window: Optional[int] = None
     #: Extra CMA-ES runs from fresh starting points, best kept.
     #:
-    #: This is the answer to a wide box, and a *longer* run is not.  Measured
-    #: on a multimodal valley with a 6-decade ``a0`` bound, 8 trials each:
-    #:
-    #: ===========================  ===========  ==========
-    #: strategy                     median chi2  evaluations
-    #: ===========================  ===========  ==========
-    #: one run, 3000 evals          14.72        3000
-    #: one run, 30000 evals (10x)   14.72        30000
-    #: 10 restarts x 3000 (10x)     **0.134**    30000
-    #: ===========================  ===========  ==========
-    #:
-    #: Ten times the budget in one run did not find the better optimum -- it
-    #: only stopped the occasional disastrous run.  The same budget spent on
-    #: restarts moved the *median* onto it.  A wide bound does not blunt
-    #: CMA-ES's resolution (step-size adaptation is scale-invariant, so width
-    #: costs a logarithmic number of generations); what it does is make a
-    #: single run unreliable, and restarts are what buys reliability back.
-    #: How many: measured on the same problem, 12 trials each, where
-    #: "good" means reaching the better basin at all --
-    #:
-    #: ========  ===========  =========  =====
-    #: restarts  median chi2  P(good)    cost
-    #: ========  ===========  =========  =====
-    #: 0         14.72        17%        1.0x
-    #: 1         14.72        25%        2.1x
-    #: 4         14.72        50%        5.5x
-    #: 9         0.134        67%        11.0x
-    #: **15**    **0.134**    **92%**    **16.2x**
-    #: ========  ===========  =========  =====
-    #:
-    #: One restart already removes the catastrophic case (worst chi2 3.2e4 ->
-    #: 14.72); nine is where the *median* flips onto the good basin.  The
-    #: default is 15, which reached the good basin in 92% of trials -- the
-    #: global phase is a small share of a run whose cost is dominated by
-    #: sampling, so paying for reliability here is cheap in context.
+    #: This is the answer to a wide box, and a *longer* run is not.  A wide
+    #: bound does not blunt CMA-ES's resolution: its step size adapts by
+    #: factors, so a box ten times wider costs only a few more generations.
+    #: What a wide box does is make a single run unreliable -- on a valley
+    #: with several minima, one run may settle in the wrong one, and running
+    #: it longer only refines that minimum.  Each restart from a fresh point is
+    #: an independent chance to land in the best basin, so restarts are what
+    #: buys reliability back, and more of them buy more.  The default of 15
+    #: errs on the side of reliability: the global phase is a small share of
+    #: a run whose cost is dominated by sampling, so paying for it here is
+    #: cheap in context.
     #:
     #: **If CMA-ES is taking too long and your bounds are well known, reduce
     #: this.**  Restarts buy coverage of a box you are unsure about; a box you
@@ -354,24 +339,15 @@ class RetrievalConfig:
     #: per-atom box for ``a0`` and the gap at Gamma for ``E_g`` -- is the
     #: cheaper fix, and does more good.
     cma_restarts: int = 15
-    #: Population multiplier per restart, as in IPOP-CMA-ES.
+    #: Population multiplier per restart, as in IPOP-CMA-ES (CMA-ES restarted
+    #: with an increasing population, to make each restart more global).
     #:
-    #: Defaults to ``1.0`` -- no growth -- because growth was measured to
-    #: *hurt* here.  On the problem above, median chi2 and cost:
-    #:
-    #: =========================  ===========  ==========
-    #: factor                     median chi2  evaluations
-    #: =========================  ===========  ==========
-    #: 1.0                        **0.134**    9947
-    #: 1.3                        14.72        21646
-    #: 2.0                        14.72        28979
-    #: =========================  ===========  ==========
-    #:
-    #: The reason is that ``cma_maxfevals`` is a *per-restart* budget, so a
-    #: population twice as large gets half as many generations and each
-    #: restart converges less.  IPOP works when the budget grows with the
-    #: population; it does not work bolted onto a fixed one.  Raise
-    #: ``cma_maxfevals`` alongside this if you want it.
+    #: Defaults to ``1.0`` -- no growth -- because growth hurts with a fixed
+    #: budget.  ``cma_maxfevals`` is a *per-restart* budget, so a population
+    #: twice as large gets half as many generations and each restart
+    #: converges less.  IPOP works when the budget grows with the population;
+    #: it does not work bolted onto a fixed one.  Raise ``cma_maxfevals``
+    #: alongside this if you want it.
     cma_restart_popsize_factor: float = 1.0
     #: Where each restart begins.  ``"sample"`` draws uniformly in the box --
     #: log-uniformly for a parameter listed in ``log_params`` -- which is what
@@ -382,10 +358,9 @@ class RetrievalConfig:
     #: natural unit for an amplitude, and uniform sampling of a 6-decade box
     #: puts 90% of its starts in the top decade.
     #:
-    #: Measured no better than uniform on the test problem above (same median,
-    #: same cost), so this is offered rather than recommended -- it should
-    #: matter more when the optimum sits near the bottom of a wide box, which
-    #: that problem does not test.
+    #: Offered rather than recommended: it is expected to help when the
+    #: optimum sits near the bottom of a wide box, and has shown no advantage
+    #: over uniform sampling otherwise.
     cma_log_params: Sequence[str] = ()
     #: Multiplies CMA-ES's default population ``4 + 3 ln n``.  A larger
     #: population is more global per generation and slower per unit of
@@ -397,44 +372,52 @@ class RetrievalConfig:
     cma_progress_every: Optional[int] = None
     #: Optional evosax strategy *class*.  When given, phase 1 uses it and
     #: evaluates the whole population under one ``vmap``.  Left ``None``, the
-    #: built-in ``cma`` ask/tell driver runs.  Population vectorisation only
-    #: pays on an accelerator; the pulse axis already saturates a CPU.
+    #: built-in ``cma`` ask/tell driver runs.  Evaluating the whole population
+    #: at once only pays on a GPU or TPU: on a CPU, the pulses of a single
+    #: evaluation already keep every core busy.
     evosax_strategy: Optional[object] = field(default=None, repr=False)
 
     # --- phase 2: local polish (Levenberg-Marquardt) ---
-    #: Iteration cap.  From a good CMA-ES start the polish was measured to
-    #: converge at iteration 40 (rel 6.6e-8); from a worse start it was still
-    #: improving 1.6% per iteration at iteration 60.
+    #: Iteration cap.  Set well above what a polish from a good CMA-ES start
+    #: needs, so that a polish from a poorer start is not cut off while it is
+    #: still improving.
     lm_max_iter: int = 120
     lm_lambda0: float = 1e-3
     #: Relative cost improvement below which the polish stops.  1e-8 matches
     #: ``scipy.optimize.least_squares``'s ``ftol`` default, which is what v1
-    #: used.  Reduced chi2 is O(1e3) here because model error dominates, so
-    #: relative improvements below 1e-8 are at the level of floating-point
-    #: noise rather than fit quality.
+    #: used.  Model error, not measurement noise, dominates the misfit here,
+    #: so relative improvements below 1e-8 reflect floating-point noise
+    #: rather than a better fit.
     lm_tol: float = 1e-8
     #: Convergence on the *projected* gradient, relative to ||r||.  Needed
     #: because with an active bound the full gradient never goes to zero.
     lm_gtol: float = 1e-8
-    #: How to evaluate the Jacobian.
+    #: How to evaluate the Jacobian.  Forward-mode differentiation carries,
+    #: for each parameter being differentiated, a derivative array (a
+    #: "tangent") the size of the residual's working arrays alongside the
+    #: ordinary calculation.
     #:
-    #: ``"batched"``     -- ``jacfwd``: all tangents at once, peak memory
-    #:                     ``(1 + n_free)`` x the primal working set.
+    #: ``"batched"``     -- ``jacfwd``: all ``n_free`` tangents at once, so
+    #:                     peak memory is ``1 + n_free`` times that of a
+    #:                     plain residual evaluation.
     #: ``"fd"``          -- 2-point finite differences: ``n_free`` plain
-    #:                     residual evaluations, *no* tangents, so the pulse
-    #:                     chunk stays at full width.  What v1 used.
-    #: ``"columnwise"``  -- one ``jvp`` per parameter: identical FLOP count,
-    #:                     peak ``2`` x the primal, ``n_free`` sequential passes.
+    #:                     residual evaluations and *no* tangents, so the
+    #:                     residual can keep its full batch of pulses in
+    #:                     memory at once.  What v1 used.
+    #: ``"columnwise"``  -- one tangent per pass (``jvp``), ``n_free``
+    #:                     passes in sequence: the same arithmetic as
+    #:                     ``"batched"``, at twice the memory of a plain
+    #:                     residual evaluation.
     #: ``"auto"``        -- ask :func:`gasfir.resources.jacobian_mode`,
     #:                     which compares the batched footprint against the
     #:                     machine's budget.  Requires
     #:                     :attr:`max_grid_elements`; without it, falls back to
     #:                     the conservative columnwise path.
     #:
-    #: Default ``"fd"``, for memory: forward mode holds ``1 + n_tangents``
-    #: copies of a pulse's working set (on a 6.34M-element bucket with 5 free
-    #: parameters, 9.7 GB batched or 3.2 GB columnwise), finite differences
-    #: hold one (1.6 GB).
+    #: Default ``"fd"``, for memory: finite differences hold one copy of the
+    #: working arrays, forward mode ``1 + n_free`` (batched) or two
+    #: (columnwise).  On a large grid with several free parameters that is
+    #: the difference between fitting in memory and not.
     #:
     #: ``"columnwise"`` and ``"batched"`` remain available for a machine where
     #: exact derivatives are wanted and the memory is there.
@@ -442,13 +425,15 @@ class RetrievalConfig:
     #: Relative step for ``lm_jacobian_mode="fd"``.
     #:
     #: **Not** scipy's ``sqrt(eps) ~ 1.5e-8``.  That default assumes a residual
-    #: accurate to machine epsilon, and this one is not: XLA fast-math is on by
-    #: default and was measured at up to 1.4e-6 relative error at a corner of the
-    #: parameter box.  Finite-difference error goes as ``noise/h``, so
-    #: differencing a 1e-6-noisy residual at h = 1.5e-8 would give derivative
-    #: errors of order 100 -- the step has to be chosen against the residual's
-    #: actual noise floor, not against epsilon.  1e-6 is the value at which FD
-    #: was measured to agree with ``jacfwd`` to 2.3e-6.
+    #: accurate to machine precision, and this one is not: XLA fast-math is on
+    #: by default (the compiler may reorder and approximate floating-point
+    #: operations for speed), so the residual carries rounding noise well
+    #: above machine precision.  A finite difference divides that noise by the
+    #: step ``h``, so a step as small as 1.5e-8 would turn it into large
+    #: derivative errors.  The step has to be set against the residual's
+    #: actual noise floor, not against machine precision; hence 1e-6.
+    #: ``benchmarks/compare_jacobian_modes.py`` sweeps the step and compares
+    #: the result with exact forward-mode derivatives.
     lm_fd_step: float = 1e-6
     #: Largest ``n_T * n_t`` in the dataset.  The retrieval module cannot see
     #: inside an opaque ``residual_fn``, so the caller -- which built the
@@ -512,17 +497,17 @@ class RetrievalConfig:
     mcmc_resume: bool = False
     #: Sample without the parameter box.  A bound is a *prior* to a sampler,
     #: not a search constraint: a hard edge asserts the value is impossible
-    #: there, truncates the marginal and understates sigma.  Measured here,
-    #: a1 = 19.06 +/- 1.17 sat 0.8 sigma below a wall at 20.  Where the
-    #: likelihood already falls off -- it does for a1, 2.4x worse by 22 -- the
-    #: box contributes nothing but that artefact.  Tapered-bound penalty rows
-    #: still apply, and non-finite evaluations are still rejected, so
-    #: unevaluable regions remain excluded.
+    #: there, truncates the marginal and understates sigma.  For example, in
+    #: the hydrogen fit recorded in ``benchmarks/scan_retrieval.py`` (the note
+    #: on a1's bound), a1 = 19.06 +/- 1.17 sat 0.8 sigma below a wall at 20.
+    #: Where the likelihood already falls off -- it does for a1, with chi2
+    #: 2.4x worse by 22 -- the box contributes nothing but that truncation.
+    #: Tapered-bound penalty rows still apply, and non-finite evaluations are
+    #: still rejected, so unevaluable regions remain excluded.
     #:
     #: On by default: the bounds steer CMA-ES and the local polish, and the
-    #: posterior is whatever the sampler explores around their optimum.  Si
-    #: TBmBJ's m_eff posterior was cut off at its 0.1 floor and a1's at 30
-    #: when sampled inside the box.  ``False`` rejects every proposal outside
+    #: posterior is whatever the sampler explores around their optimum.
+    #: ``False`` rejects every proposal outside
     #: the search box (:meth:`Parameters.search_bounds`) and clips the initial
     #: walkers into it.
     mcmc_unbounded: bool = True
@@ -532,10 +517,11 @@ class RetrievalConfig:
     #: probability, time per step, ETA) every this many steps.
     mcmc_progress_every: int = 10
     #: Checkpoint the chain every this many steps, when ``output_dir`` is set.
-    #: A chain is small (3.8 MB for 3000 x 32 x 5); checkpointing is so that a
-    #: crash keeps the steps already drawn.
+    #: A chain is small (3000 steps x 32 walkers x 5 parameters in float64 is
+    #: 3.8 MB); checkpointing is so that a crash keeps the steps already drawn.
     mcmc_flush_every: int = 25
-    #: Walkers evaluated per ``lax.map`` chunk.  ``"auto"`` is 1 on a CPU --
+    #: Walkers evaluated together in one batch of the sampler's compiled loop
+    #: (``lax.map``).  ``"auto"`` is 1 on a CPU --
     #: one grid already saturates every core, so batching walkers there costs
     #: memory and buys nothing -- and on an accelerator as many walkers as fit
     #: in the memory budget at :attr:`max_batch_elements` each; 1 if that is
@@ -560,9 +546,11 @@ class RetrievalConfig:
     #: *conditional* uncertainty given those already rounded, re-fitting the
     #: rest after each so they follow the ridge -- see :func:`snap_jointly`.
     #: ``"independent"`` rounds each inside its own marginal 1-sigma interval,
-    #: as v1 did before 1.1.0.  On correlated parameters that walks off the
-    #: joint optimum: v1 measured chi2 12.2 -> 278 on SiO2_TBmBJ, and
-    #: ``a0``/``a4`` here are correlated at 0.98.
+    #: as v1 did before 1.1.0.  On strongly correlated parameters (``a0`` and
+    #: ``a4`` are an example) the marginal intervals are far wider than the
+    #: narrow ridge of good fits, so rounding each one independently can walk
+    #: off the joint optimum and raise chi2 by far more than one sigma's
+    #: worth.
     #: ``"none"`` reports the tidy values without ever substituting them.
     snap_mode: str = "joint"
     #: How much chi2 all the roundings together are allowed to cost, in units
@@ -649,8 +637,10 @@ def bound_penalty_rows(x, lo, hi, taper):
     active = np.isfinite(t) & (t > 0)
     if not np.any(active):
         return jnp.zeros(0)
-    # Static index set, so this composes with jit/vmap: only the arithmetic is
-    # traced.  Using numpy here would call __array__ on a tracer.
+    # The indices come from the taper widths, which are ordinary numbers, so
+    # they are fixed constants when JAX compiles this function and only the
+    # arithmetic on x is compiled.  Calling numpy on x itself would fail under
+    # jit, where x is a symbolic placeholder rather than an array.
     idx = np.flatnonzero(active)
     xi = jnp.asarray(x)[idx]
     over = jnp.maximum(0.0, xi - jnp.asarray(np.asarray(hi, float)[idx]))
@@ -768,9 +758,9 @@ def _global_search_once(
     if len(free) < 2:
         # cma adapts a covariance matrix, which needs at least two directions to
         # mean anything.  At n = 1 its bound-transform initialisation is also
-        # unreliable: 3 of 15 test runs raised "not yet initialized
-        # (dimension needed)" from cma.transformations, intermittently.  An
-        # explicit error is raised instead.
+        # unreliable: it intermittently raises "not yet initialized
+        # (dimension needed)" from cma.transformations.  An explicit error is
+        # raised instead.
         raise ValueError(
             f"CMA-ES needs at least 2 free parameters; got {len(free)} "
             f"({free}).  For a single parameter use phases='local' -- "
@@ -911,7 +901,7 @@ def run_global_search(
     With ``cma_restarts = 0`` this is one CMA-ES run and nothing else.  Above
     zero it runs ``1 + cma_restarts`` searches and keeps the best, which is
     what makes a wide box usable -- see
-    :attr:`RetrievalConfig.cma_restarts` for the measurement.
+    :attr:`RetrievalConfig.cma_restarts` for why.
 
     Each restart gets its own seed, derived from ``cma_seed`` and never zero,
     because ``cma`` reads a seed of 0 as "use the clock".
@@ -1028,9 +1018,10 @@ def run_global_search(
 def _global_search_evosax(chi2, params, config, to_u, to_x):
     """Population-vectorised CMA-ES via an evosax strategy class.
 
-    Kept behind ``config.evosax_strategy`` because the win is accelerator-only:
-    the residual already ``vmap``s over pulses, so on a CPU a vectorised
-    population multiplies peak memory without adding usable parallelism.
+    Kept behind ``config.evosax_strategy`` because the win is on a GPU or TPU
+    only: the residual already evaluates all its pulses in parallel
+    (``vmap``), so on a CPU evaluating the whole population at once multiplies
+    peak memory without adding usable parallelism.
     """
     import evosax  # noqa: F401  (imported for the error message if missing)
 
@@ -1081,9 +1072,10 @@ def make_jacobian(residual_fn: Callable, params: Parameters, config: RetrievalCo
         ``r0`` as the finite-difference base when given; ``res(x)`` is the jitted
         free-parameter residual.
     """
-    # Declare the derivative width *before* anything is traced: chunk sizes
-    # inside the residual are chosen at trace time, and a batched Jacobian
-    # holds 1 + n_free copies of the kernel working set.
+    # Declare how many derivative arrays will ride along *before* the
+    # residual is compiled: it picks its pulse chunk size at compile time,
+    # and a batched Jacobian holds 1 + n_free copies of the kernel's working
+    # arrays.
     from .resources import set_tangent_width
 
     n_free = len(params.free_names)
@@ -1099,8 +1091,9 @@ def make_jacobian(residual_fn: Callable, params: Parameters, config: RetrievalCo
             )
         if config.verbose:
             print(f"    [LM] jacobian {mode}: {why}", flush=True)
-    # Finite differences carry no tangents at all, so the residual's auto chunk
-    # stays at full width; the AD modes narrow it by 1 + tangents.
+    # Finite differences carry no derivative arrays at all, so the residual's
+    # automatic pulse chunk stays at full size; the forward modes shrink it in
+    # proportion to the 1 + n_tangents copies they hold.
     set_tangent_width(0 if mode == "fd" else (1 if mode == "columnwise" else n_free))
 
     # The soft box, so a tapered bound can be crossed; the penalty rows below
@@ -1112,11 +1105,12 @@ def make_jacobian(residual_fn: Callable, params: Parameters, config: RetrievalCo
         # n_free plain residual evaluations, which is what v1 did (lmfit ->
         # scipy least_squares with no `jac`, hence 2-point differences).  Costs
         # n_free units against columnwise forward mode's 2*n_free, and -- the
-        # bigger effect -- needs no tangent memory, so nothing halves the pulse
-        # chunk and jacobian_mode's batched-vs-columnwise question is moot.
+        # bigger effect -- needs no derivative arrays in memory, so nothing
+        # halves the pulse chunk and jacobian_mode's batched-vs-columnwise
+        # question is moot.
         #
-        # At the default relative step (lm_fd_step = 1e-6) FD agrees with
-        # jacfwd to ~2e-6 on this kernel, against a reduced chi2 of O(1e3).
+        # The step is set against the residual's floating-point noise, not
+        # machine precision: see RetrievalConfig.lm_fd_step.
         rel_step = float(config.lm_fd_step)
 
         def jac(x, r0=None):
@@ -1160,9 +1154,9 @@ def make_jacobian(residual_fn: Callable, params: Parameters, config: RetrievalCo
             return np.stack(cols, axis=1)
 
     elif mode == "columnwise":
-        # n sequential JVPs.  Same total arithmetic as jacfwd -- forward mode
-        # costs one pass per parameter either way -- but only ever one tangent
-        # is live, so the peak is 2x the primal instead of (1 + n)x.
+        # n sequential forward-mode passes (JVPs), one per parameter.  Same
+        # total arithmetic as jacfwd, but only one derivative array is held at
+        # a time, so peak memory is 2x a plain residual instead of (1 + n)x.
         _jvp = jax.jit(lambda x, v: jax.jvp(f, (x,), (v,))[1])
         _basis = np.eye(n_free)
 
@@ -1191,10 +1185,10 @@ def run_local_polish(
     The Jacobian comes from :func:`make_jacobian`: 2-point finite differences
     by default (``lm_jacobian_mode="fd"``, relative step ``lm_fd_step``), or
     forward mode (``"columnwise"``/``"batched"``) on request.  Gauss-Newton
-    rather than BFGS on the scalar chi2: a Jacobian costs ``n_free`` residuals
-    by FD or 5.0 by ``jacfwd``, against 31.8 for a reverse-mode scalar
-    gradient, and the same Jacobian yields ``J^T J`` -- the covariance -- at no
-    extra cost.
+    rather than BFGS on the scalar chi2: a Jacobian costs ``n_free`` residual
+    evaluations by FD, or about 5 by ``jacfwd``, against about 32 for one
+    reverse-mode gradient of chi2 (the table in the module docstring), and
+    the same Jacobian yields ``J^T J`` -- the covariance -- at no extra cost.
 
     Each trial step is projected (clipped) into the search box,
     :meth:`Parameters.search_bounds`.  Parameters on a bound whose step points
@@ -1353,8 +1347,9 @@ def laplace_covariance(
     ``-\log L = chi2/2``.  The Hessian of the negative log-likelihood is then
     ``J^T J`` (dropping the second-derivative term, which vanishes at a good
     fit), giving ``Cov = (J^T J)^{-1}`` -- no factor of two.  Taking
-    ``jax.hessian`` of chi2 and inverting it would need that factor, and costs
-    168 s against 1.14 s here.
+    ``jax.hessian`` of chi2 and inverting it would need that factor, and is
+    far slower: 168 s against 1.14 s for ``J^T J`` in
+    ``benchmarks/RESULTS_argon_step1.md``.
 
     Args:
         J: Jacobian of the residual vector, ``(n_data, n_vary)``.
@@ -1398,8 +1393,8 @@ def _stretch_step(log_prob_batch, x, lp, key, a, lo, hi):
     n_acc = jnp.asarray(0, dtype=jnp.int32)  # traced; stays an array
 
     for first in (True, False):
-        # `first` is a Python bool, so these slices are static and only the
-        # active half is ever handed to the model.  Masking a full-ensemble
+        # `first` is a Python bool, so these slices are fixed when the step is
+        # compiled and only the active half is ever handed to the model.  Masking a full-ensemble
         # evaluation instead would double the cost of the whole sampler, which
         # is the dominant term here.
         sl = slice(0, half) if first else slice(half, n)
@@ -1460,10 +1455,12 @@ def run_mcmc(
 ):
     """Affine-invariant ensemble sampling -- emcee's algorithm, in JAX.
 
-    Gradient-free by design: a reverse-mode gradient of this objective costs
-    31.8 residuals, so a NUTS trajectory of even 32 leapfrog steps would be
-    1000x the cost of one ensemble sweep per walker.  Walkers are evaluated
-    with ``jax.lax.map`` in batches of
+    Gradient-free by design.  NUTS takes a gradient at every step of its
+    trajectory, and a reverse-mode gradient of this objective costs about 32
+    residual evaluations (the table in the module docstring), so even a
+    32-step trajectory would cost about 1000 times what one ensemble sweep
+    costs per walker.  Walkers are evaluated with ``jax.lax.map`` (a compiled
+    loop) in batches of
     ``mcmc_walker_chunk`` walkers (1 on a CPU by default; see
     :func:`_walker_chunk`).
 
@@ -1478,8 +1475,9 @@ def run_mcmc(
             the *same* posterior.  With ``scale_covar=True`` the Laplace
             covariance is inflated by reduced chi2; unless the likelihood here
             is widened to match, the two phases report error bars differing by
-            ``sqrt(redchi)`` -- a factor of 24 on the Argon set, which looks
-            like a bug in one of them and is really a mismatch of assumptions.
+            ``sqrt(redchi)`` -- large whenever reduced chi2 is far above 1,
+            which looks like a bug in one of them and is really a mismatch of
+            assumptions.
 
     Returns:
         ``(params, info)`` with ``stderr`` set from the posterior.
@@ -1734,8 +1732,9 @@ def run_mcmc(
         flat_samples=flat,
         lnprob=flat_lnp,
         # Unflattened, for the trace plot: a trace of flattened samples
-        # has no per-walker trajectory and is meaningless.  154 KB for
-        # 120 x 32 x 5, so there is no reason not to carry it.
+        # has no per-walker trajectory and is meaningless.  It is small
+        # (154 KB for 120 steps x 32 walkers x 5 parameters in float64), so
+        # there is no reason not to carry it.
         chain=chain,
         chain_lnprob=lnp,
         covar=np.cov(flat, rowvar=False),
@@ -2165,10 +2164,11 @@ def retrieve(
             if config.verbose:
                 print(f"    [local] optimum saved to {local_path}", flush=True)
         # Every program compiled so far stays loaded on the device, outside
-        # XLA's preallocated pool; after the global and local phases this can
-        # leave too little device memory to load the sampler's kernels
-        # (CUDA_ERROR_OUT_OF_MEMORY on an A100).  Clear the caches first.
-        # Recompiling the objective costs about a second.
+        # the memory pool XLA reserves for arrays; after the global and local
+        # phases this can leave too little GPU memory to load the sampler's
+        # compiled programs, which then fails with an out-of-memory error.
+        # Clear the caches first; recompiling the objective is cheap next to
+        # sampling.
         jax.clear_caches()
         # Same widening the Laplace step applied, so both phases describe one
         # posterior.  redchi >> 1 means the stated sigma is optimistic, and
@@ -2458,24 +2458,23 @@ def cold_start_params(
         # Wide, because without a cell the units of Y are unknown and any
         # narrower box would be a guess about someone else's normalization.
         "a0": (1e-3, 1e3) if cell is None else A0_PER_ATOM_BOUNDS,
-        # Wide boxes for a search from scratch.  a1 up to 50: Si TBmBJ fits
-        # pressed against 30 (28.9-30, and 31-41 from >= 1200 nm alone), and a
-        # large a1 is what turns a very negative a2 or a3 into overflow (below).  a2 and a3 to +-50: SiO2
-        # TBmBJ fits at a3 = -30 (with a1 ~ 1), so a box ending at -5 would
-        # exclude a known optimum, and a2 weights the other damping term the
-        # same way.  The cost: the damping is -a1 * (a2 xi1 + a3 xi2 ...), so a
-        # very negative a2 or a3 with a large a1 turns decay into growth and
-        # exp() overflows.  Those evaluations come back non-finite and the
-        # derivative-free search rejects them; expect more of them in this box.
-        # a1 from 0.01.  Small a1 needs a fine dT (roughly dT <= 0.18 a1): an
-        # SiO2 TBmBJ fit at a1 = 0.34 lowered chi2 from 35.4 to 23.8 with
-        # discretisation error.  DT_MAX resolves a1 down to ~0.35; check a
-        # small-a1 optimum at half dT.
+        # Wide boxes for a search from scratch.  a1 up to 50, so that a large
+        # a1 such as the stored Si TBmBJ value (25.7) sits well inside the
+        # box.  a2 to +-50.  The cost: the damping is
+        # -a1 * (a2 xi1 + a3 xi2 ...), so a very negative a2 or a3 with a
+        # large a1 turns decay into growth and exp() overflows.  Those
+        # evaluations come back non-finite and the derivative-free search
+        # rejects them; expect more of them in this box.
+        # a1 from 0.01.  Small a1 needs a proportionally fine dT (roughly
+        # dT <~ a1/4; benchmarks/RESULTS_argon_step1.md, "a1 has a resolution
+        # floor"), and too coarse a dT can lower chi2 spuriously through
+        # discretisation error, so check a small-a1 optimum at half dT.
         "a1": (0.01, 50.0),
         "a2": (-50.0, 50.0),
-        # a3 >= 0: every SiO2 fit sat on a1*a3 ~ -26, and a negative a3 turns the
-        # damping into growth on long excursions -- the SiO2 kernel diverged
-        # beyond ~2 um at 1.7 V/A (Y ~ -1e26) for every point of that valley.
+        # a3 >= 0: a negative a3 turns the damping into growth on long
+        # excursions, and the kernel then diverges at long wavelengths and
+        # strong fields.  The stored SiO2 TBmBJ set (a3 = -30) lies in that
+        # region and is therefore outside this default box.
         "a3": (0.0, 50.0),
         "a4": (-5.0, 5.0),
     }

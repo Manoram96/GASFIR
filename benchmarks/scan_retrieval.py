@@ -551,10 +551,9 @@ def main() -> None:
         help=(
             "extra CMA-ES runs from fresh starting points, best kept.  This "
             "is what makes a wide bound usable: a single run on a wide box is "
-            "unreliable rather than coarse, and running it ten times LONGER "
-            "does not help (median unchanged in the measurement behind "
-            "RetrievalConfig.cma_restarts) while ten restarts move the median "
-            "onto the better optimum.  Costs roughly (1 + n) times the global "
+            "unreliable rather than coarse; a longer run only refines the "
+            "minimum it is already in, while each restart is an independent "
+            "chance at the best basin.  Costs roughly (1 + n) times the global "
             "phase.  Default: the package default (15).  If CMA-ES is taking "
             "too long and your bounds are well known, reduce it -- or better, "
             "narrow the bounds.  Pass 0 for a single run."

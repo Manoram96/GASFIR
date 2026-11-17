@@ -43,10 +43,12 @@ def test_si_is_the_only_unverified_set_and_says_why():
     assert "UNVERIFIED" in note and "15353.94" in note
 
 
-def test_si_is_outside_the_default_box():
-    """If this ever fails, Si has been refitted and the note is stale."""
+def test_si_is_an_outlier_yet_inside_the_default_box():
+    """Si is ~200x the other solids per atom, but a default retrieval can reach it."""
     lo, hi = A0_PER_ATOM_BOUNDS
-    assert not (lo < PARAMETER_SETS["Si_TBmBJ"].a0_in("per_atom") < hi)
+    si = PARAMETER_SETS["Si_TBmBJ"].a0_in("per_atom")
+    assert si > 100 * 16.4
+    assert lo < si < hi
 
 
 # --- the legacy values are reproduced, not reinvented ----------------------
