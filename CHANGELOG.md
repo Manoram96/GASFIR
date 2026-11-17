@@ -4,7 +4,7 @@ All notable changes to this project are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this project uses
 [semantic versioning](https://semver.org/).
 
-## [2.0.0] - 2026-11-16
+## [2.0.0] - 2026-11-18
 
 GASFIR v2.0 is a complete JAX-native architecture succeeding GASFIR v1.1.1,
 making the strong-field ionization kernel, pulse representations, and
