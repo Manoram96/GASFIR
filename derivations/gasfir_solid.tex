@@ -1,0 +1,660 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2.4cm]{geometry}
+\usepackage{amsmath,amssymb,booktabs,bm,empheq}
+\usepackage[colorlinks=true,linkcolor=blue]{hyperref}
+\allowdisplaybreaks
+\setlength{\parskip}{4pt}
+\newcommand{\ecv}{\varepsilon_{cv}}
+\newcommand{\et}{\tilde\varepsilon}
+\newcommand{\bxi}{\bm{\xi}}
+\newcommand{\bTh}{\bm{\Theta}}
+\newcommand{\bC}{\mathbf C}
+\newcommand{\bM}{\mathbb M}
+\newcommand{\bR}{\mathbf R}
+\newcommand{\bk}{\mathbf k}
+\newcommand{\bA}{\mathbf A}
+\newcommand{\bE}{\mathbf E}
+\newcommand{\bq}{\bm q}
+\newcommand{\bp}{\mathbf p}
+\title{The GASFIR ansatz for a periodic solid\\
+{\large arbitrary band, arbitrary polarization, Berry connections included}}
+\date{\today}
+\begin{document}
+\maketitle
+\begin{abstract}
+\noindent
+The atomic GASFIR kernel is derived in the length gauge, and its momentum
+integral separates \emph{exactly} because the free dispersion is quadratic.
+Neither premise survives in a crystal. This note redoes the derivation in the
+velocity gauge on the Houston basis, for an arbitrary band and arbitrary
+polarization, carrying the interband and intraband Berry connections
+throughout. The momentum integral is kept intact until it is done. Exactly one
+approximation is made --- a second-order expansion of the action in crystal
+momentum, exact for an atom because $\ecv'''\equiv0$ --- and its cost is
+measured. The result replaces the scalar $\Theta=i/(T+ia_1)$ by a
+\emph{tensor} $\bTh$, and the atomic kernel is its isotropic limit. Linear
+polarization along a cubic axis then falls out as a corollary, and it shows that
+the transverse directions are \emph{not} parabolic unless the band is separable.
+\end{abstract}
+\tableofcontents
+\newpage
+
+\section{Velocity gauge and the Houston basis}
+The atomic derivation couples the field as $\bE\cdot\mathbf r$, and the dipole
+is $\langle f|\mathbf r|i\rangle$. In a crystal $\mathbf r$ has no matrix
+elements between extended Bloch states, so that route is closed. The velocity
+gauge
+\begin{equation}
+H(t)=\tfrac12\big[\bp+\bA(t)\big]^2+V(\mathbf r),\qquad \bE=-\partial_t\bA
+\end{equation}
+(atomic units, carrier charge absorbed into $\bA$) keeps lattice periodicity, so
+crystal momentum $\bk$ stays a good quantum number and the problem decouples
+into independent $\bk$ sectors. The instantaneous eigenstates at fixed $\bk$ are
+the Bloch functions at the \emph{accelerated} momentum
+$\bq(t)=\bk+\bA(t)$ --- the Houston basis. Expanding
+$|\psi_{\bk}\rangle=\sum_n c_n|u_{n,\bq(t)}\rangle e^{-i\int^t\varepsilon_n}$ and
+using $\partial_t u_{n,\bq}=-\bE\cdot\nabla_{\bq} u_{n,\bq}$ with the Berry
+connection
+\begin{equation}
+\mathbf d_{nm}(\bq)=i\langle u_{n\bq}|\nabla_{\bq}|u_{m\bq}\rangle
+\end{equation}
+gives the equations of motion
+\begin{equation}
+i\dot c_n=-\bE(t)\cdot\!\sum_m\mathbf d_{nm}\big(\bq(t)\big)c_m\,
+e^{\,i\int^t(\varepsilon_n-\varepsilon_m)} .
+\label{eq:sbe}
+\end{equation}
+\textbf{The field reappears as $\bE$, not $\bA$}, because the Houston basis has
+absorbed the intraband acceleration into $\bq(t)$. That is the only reason the
+atomic $E_+E_-$ structure survives the change of gauge.
+
+\subsection{The dressed band}
+Eq.~\eqref{eq:sbe} contains the \emph{diagonal} connections as well, through
+$\varepsilon_n\to\varepsilon_n+\bE\cdot\mathbf d_{nn}$. They are not optional:
+$\mathbf d_{cv}$ depends on the phase convention chosen for the Bloch functions
+along the path $\bk+\bA(t)$, and it is the diagonal terms that make the
+amplitude invariant under that choice. Carrying them, define the
+\textbf{dressed band}
+\begin{empheq}[box=\fbox]{equation}
+\et(\bq,t')\;=\;\ecv(\bq)\;+\;\bE(t')\cdot\Delta\mathbf d(\bq),
+\qquad \Delta\mathbf d=\mathbf d_{cc}-\mathbf d_{vv},
+\label{eq:dressed}
+\end{empheq}
+and \emph{every} occurrence of $\ecv$ below is really $\et$. The derivatives
+that matter are with respect to $\bq$ at fixed $t'$, so the extra explicit
+$t'$-dependence through $\bE(t')$ costs nothing. Both pieces inherit the lattice
+symmetry,
+\begin{equation}
+\ecv(\bq+\mathbf G)=\ecv(\bq),\quad \ecv(-\bq)=\ecv(\bq);
+\qquad
+\Delta\mathbf d(\bq+\mathbf G)=\Delta\mathbf d(\bq),\quad
+\Delta\mathbf d(-\bq)=-\Delta\mathbf d(\bq),
+\label{eq:periodic}
+\end{equation}
+the band even and the connection odd under time reversal. \textbf{In a
+centrosymmetric crystal --- silicon included --- a real gauge exists in which
+$\Delta\mathbf d\equiv0$ and $\et=\ecv$.} Everything below is written for
+general $\et$ and specialises by dropping $\Delta\mathbf d$.
+
+\section{The kernel, with the momentum integral intact}
+Taking $c_v\simeq1$ (the SFA step) and integrating Eq.~\eqref{eq:sbe} to first
+order,
+\begin{equation}
+c_c(\bk,\infty)=-i\!\int\!\mathrm dt'\;\bE(t')\!\cdot\!\mathbf d_{cv}\big(\bk+\bA(t')\big)
+\exp\Big[i\!\int^{t'}\!\!\et\big(\bk+\bA(t''),t''\big)\mathrm dt''\Big].
+\end{equation}
+Forming $|c_c|^2$, substituting $t'=t\pm T$ (Jacobian $2$) and integrating over
+the zone gives $n_{\mathrm{ex}}=\int\!\mathrm dt\,\Gamma(t)$ with
+\begin{empheq}[box=\fbox]{equation}
+\Gamma(t)=4\,\mathrm{Re}\!\int_0^\infty\!\!\mathrm dT\!\!
+\int_{\mathrm{BZ}}\!\frac{\mathrm d^3k}{(2\pi)^3}
+\big[\bE_+\!\cdot\!\mathbf d_{cv}(\bk{+}\bA_+)\big]
+\big[\bE_-\!\cdot\!\mathbf d_{cv}(\bk{+}\bA_-)\big]^{*}
+e^{\,i\mathcal S(\bk;t,T)},
+\label{eq:gamma}
+\end{empheq}
+\begin{equation}
+\mathcal S(\bk;t,T)=\int_{t-T}^{t+T}\!\et\big(\bk+\bA(t'),t'\big)\,\mathrm dt' ,
+\qquad \bA_\pm=\bA(t\pm T),\ \ \bE_\pm=\bE(t\pm T).
+\label{eq:action}
+\end{equation}
+\textbf{Nothing has been done to the momentum integral yet}; no approximation is
+made to it before \S\ref{sec:general}. No assumption is made about the
+polarization: $\bE$ is an arbitrary vector function of time.
+
+\section{The band as a lattice sum}\label{sec:fourier}
+Eq.~\eqref{eq:periodic} says $\ecv$ is a Fourier series over the \emph{direct}
+lattice, even in $\bq$, so it is a cosine series; $\Delta\mathbf d$ is odd, so it
+is a sine series:
+\begin{equation}
+\ecv(\bq)=E_g+\sum_{\bR}c_{\bR}\big[1-\cos(\bq\!\cdot\!\bR)\big],
+\qquad
+\Delta\mathbf d(\bq)=\sum_{\bR}\bm\beta_{\bR}\,\sin(\bq\!\cdot\!\bR),
+\label{eq:band}
+\end{equation}
+the sums running over direct lattice vectors $\bR$ (one per $\pm$ pair). The
+coefficients are fitted, or read off a band-structure calculation. Expanding at
+small $\bq$ identifies the zone-centre inverse mass,
+\begin{equation}
+\Big(\frac{1}{m^*}\Big)_{ij}\bigg|_{\bq=0}=\sum_{\bR} c_{\bR}\,R_iR_j .
+\label{eq:m0}
+\end{equation}
+
+\paragraph{The four cached integrals.} Every quantity in this derivation is
+built from
+\begin{empheq}[box=\fbox]{align}
+C_{\bR}&=\int_{t-T}^{t+T}\!\big[1-\cos\big(\bA(t')\!\cdot\!\bR\big)\big]\mathrm dt',
+&S_{\bR}&=\int_{t-T}^{t+T}\!\sin\big(\bA(t')\!\cdot\!\bR\big)\,\mathrm dt',
+\label{eq:CS}\\
+C^E_{\bR}&=\int_{t-T}^{t+T}\!\bE(t')\cos\big(\bA\!\cdot\!\bR\big)\mathrm dt',
+&S^E_{\bR}&=\int_{t-T}^{t+T}\!\bE(t')\sin\big(\bA\!\cdot\!\bR\big)\mathrm dt',
+\label{eq:CSE}
+\end{empheq}
+the last two needed only when $\Delta\mathbf d\neq0$. \textbf{They depend on the
+pulse alone}, not on the band coefficients or on anything fitted, so they are
+cumulative integrals computed once per pulse --- exactly as $\int\!A$ and
+$\int\!A^2$ are in the parabolic kernel --- and $c_{\bR}$, $\bm\beta_{\bR}$ contract
+against them afterwards. The reason they suffice is the angle addition
+\begin{equation}
+\cos\big((\bk+\bA)\!\cdot\!\bR\big)=\cos(\bk\!\cdot\!\bR)\cos(\bA\!\cdot\!\bR)
+-\sin(\bk\!\cdot\!\bR)\sin(\bA\!\cdot\!\bR),
+\label{eq:angleadd}
+\end{equation}
+which pulls all of the $\bk$-dependence outside the time integral. Writing
+$y_{\bR}\equiv\bk_s\!\cdot\!\bR$ for the value at the momentum fixed in
+\S\ref{sec:general},
+\begin{align}
+\int_{t-T}^{t+T}\!\cos\big((\bk_s{+}\bA)\!\cdot\!\bR\big)\mathrm dt'
+&=\cos y_{\bR}\,\big(2T-C_{\bR}\big)-\sin y_{\bR}\,S_{\bR} ,
+\label{eq:intcos}\\
+\int_{t-T}^{t+T}\!\sin\big((\bk_s{+}\bA)\!\cdot\!\bR\big)\mathrm dt'
+&=\cos y_{\bR}\,S_{\bR}+\sin y_{\bR}\,\big(2T-C_{\bR}\big).
+\label{eq:intsin}
+\end{align}
+
+\section{Separating the momentum: the parabolic case is exact}\label{sec:exact}
+Before the general case, it is worth being precise about what the atomic
+derivation actually does, because it is \emph{not} a stationary-phase argument.
+Let $\et=E_g+q^2/2\mu$. Then Eq.~\eqref{eq:action} is a quadratic polynomial in
+$\bk$ and separates by completing the square. Define
+\begin{equation}
+\bar\bA=\frac{1}{2T}\int_{t-T}^{t+T}\!\bA\,\mathrm dt'
+\qquad\Longrightarrow\qquad \int_{t-T}^{t+T}\!(\bA-\bar\bA)\,\mathrm dt'=0
+\label{eq:Abar}
+\end{equation}
+\emph{identically}. Substituting $\bk=\bp-\bar\bA$ --- a shift of the
+integration variable, legitimate because the integrand of Eq.~\eqref{eq:gamma}
+is lattice-periodic ---
+\begin{equation}
+\int\!(\bk+\bA)^2\mathrm dt'=2T\,p^2
++2\bp\!\cdot\!\underbrace{\int(\bA-\bar\bA)\mathrm dt'}_{=\,0}
++\int(\bA-\bar\bA)^2\mathrm dt'=2T\,p^2+2T\sigma_A^2 ,
+\label{eq:complete}
+\end{equation}
+with $\sigma_A^2=\overline{A^2}-\bar A^2$, so
+\begin{equation}
+\mathcal S=\underbrace{2TE_g+\frac{T\sigma_A^2}{\mu}}_{\text{no }\bp}+\frac{T}{\mu}p^2 .
+\label{eq:Sparab}
+\end{equation}
+\textbf{Only now} may the first bracket leave the integral; $e^{iTp^2/\mu}$ stays
+inside, to be done against the dipole. No saddle point has been taken. The
+dipole arguments become
+\begin{equation}
+\bk+\bA_\pm=\bp+\big(\bA_\pm-\bar\bA\big)=\bp+\tfrac12\big(\bxi_2\pm\bxi_1\big),
+\label{eq:dipshift}
+\end{equation}
+which \emph{defines}
+\begin{equation}
+\bxi_1=\bA_+-\bA_-,\qquad \bxi_2=\bA_++\bA_--2\bar\bA .
+\end{equation}
+Both are invariant under $\bA\to\bA+\mathbf c$. In an atom that is convenience;
+in a crystal it is a requirement, since a constant $\bA$ is a shift of the zone
+origin.
+
+\section{Separating the momentum: an arbitrary band}\label{sec:general}
+For any $\et$ obeying Eq.~\eqref{eq:periodic} the action is not polynomial in
+$\bk$ and Eq.~\eqref{eq:complete} has no counterpart. Here, and only here, an
+approximation enters.
+
+\subsection{The expansion}
+Change variable to $\bm\delta=\bk-\bk_s$, the generalisation of
+$\bk\to\bp$ above and the \emph{same} variable integrated in
+\S\ref{sec:integral}. Expanding the integrand of Eq.~\eqref{eq:action} at each
+$t'$ and integrating term by term,
+\begin{equation}
+\mathcal S(\bk_s+\bm\delta)=\mathcal S_0+\bm\delta\!\cdot\!\mathbf G_0
++\tfrac12\bm\delta^{\!\top}\bM\bm\delta+\tfrac16 J_3[\bm\delta^3]+\dots
+\label{eq:expand}
+\end{equation}
+with all coefficients the \emph{same} integral of the \emph{same} argument at
+successive orders of differentiation:
+\begin{align}
+\mathcal S_0&=\int_{t-T}^{t+T}\!\et\big(\bk_s{+}\bA,t'\big)\mathrm dt',
+&\mathbf G_0&=\int_{t-T}^{t+T}\!\nabla\et\big(\bk_s{+}\bA,t'\big)\mathrm dt',
+\label{eq:S0G0}\\
+\bM_{ij}&=\int_{t-T}^{t+T}\!\partial_i\partial_j\et\big(\bk_s{+}\bA,t'\big)\mathrm dt',
+&J_3&=\int_{t-T}^{t+T}\!\nabla^3\et\big(\bk_s{+}\bA,t'\big)\mathrm dt' .
+\label{eq:MJ3}
+\end{align}
+$\mathcal S_0$ is no more a known number than $\mathbf G_0$ is: all four are
+functionals of $\bA$ over the excursion, evaluated by
+Eqs.~\eqref{eq:intcos}--\eqref{eq:intsin}.
+
+\paragraph{Parabolic check.} $\nabla\et=\bq/\mu$, $\partial_i\partial_j\et=\delta_{ij}/\mu$,
+$\nabla^3\et\equiv0$: the series \emph{terminates}, $\bM=(2T/\mu)\mathbb 1$, and
+$\bk_s=-\bar\bA$ gives $\mathbf G_0=0$ with
+$\mathcal S_0=2TE_g+T\sigma_A^2/\mu$. Eq.~\eqref{eq:expand} is then
+Eq.~\eqref{eq:Sparab} exactly.
+
+\subsection{Fixing \texorpdfstring{$\bk_s$}{ks}}\label{sec:fixks}
+Choose $\bk_s$ to annihilate the linear term. Using
+Eq.~\eqref{eq:intsin} with $\nabla\ecv=\sum_{\bR} c_{\bR}\bR\sin(\bq\!\cdot\!\bR)$,
+\begin{empheq}[box=\fbox]{equation}
+\mathbf G_0=\sum_{\bR} c_{\bR}\,\bR\Big[\cos y_{\bR}\,S_{\bR}+\sin y_{\bR}\,(2T-C_{\bR})\Big]
+\;+\;\big(\Delta\mathbf d\text{ terms}\big)\;=\;0,
+\qquad y_{\bR}=\bk_s\!\cdot\!\bR .
+\label{eq:saddle}
+\end{empheq}
+Nothing is approximated by this: it is a definition, chosen because it leaves
+the remaining integral Gaussian with the same structure as the atomic one. It is
+three scalar equations for $\bk_s$ in general, one if $\bA$ and the lattice
+confine $\bk_s$ to a line. It is transcendental and \textbf{must be solved
+numerically} at each $(t,T)$ --- a few flops per grid point, measured under
+$3\%$ of a kernel evaluation. When a single $\bR$ dominates it inverts outright,
+\begin{equation}
+y_{\bR}=-\mathrm{atan2}\big(S_{\bR},\,2T-C_{\bR}\big),
+\label{eq:ksclosed}
+\end{equation}
+which lands in the first zone by construction; otherwise four to six Newton
+steps from that seed. Writing $\bA_s\equiv-\bk_s$ and
+$\bxi_2=\bA_++\bA_--2\bA_s$ restores Eq.~\eqref{eq:dipshift} verbatim, and
+$\bxi_{1,2}$ stay shift-invariant because $\bA_s$ shifts with the zone origin.
+As $|\bR|\to0$, $S_{\bR}\to2T\bar\bA\!\cdot\!\bR$ and $C_{\bR}\to0$, so
+$\bA_s\to\bar\bA$: Eq.~\eqref{eq:Abar} is recovered and no solve is needed.
+
+\subsection{What is approximated}
+Dropping $J_3$ and beyond is the \emph{only} approximation made to the momentum
+integral. It is exact for an atom, where the series terminates. Whether it is
+small cannot be decided here, because $\bm\delta$ is an integration variable and
+nothing in Eq.~\eqref{eq:gamma} restricts its range; what restricts it is the
+dipole of \S\ref{sec:gauss}. The criterion is stated and measured in
+\S\ref{sec:cost}, once that width exists.
+
+\paragraph{Caveats peculiar to the solid.} Eq.~\eqref{eq:saddle} is periodic and
+may have several roots; what follows takes the branch continuously connected to
+$-\bar\bA$, and a complete treatment would sum over roots.
+\S\ref{sec:integral} extends $\int_{\mathrm{BZ}}$ to $\int_{\mathbb R^3}$,
+legitimate only while the integrand is confined well inside the zone.
+
+\section{The Gaussian dipole ansatz}\label{sec:gauss}
+Keep the atomic ansatz, now read as an ansatz for the \emph{interband} Berry
+connection:
+\begin{equation}
+\mathbf d_{cv}(\bp)=\mathcal N\sqrt{a_0}\;
+\exp\!\Big(-\frac{a_1p^2}{2m_e}\Big)\,\bp\,P(p^2),
+\qquad P(p^2)=\sum_{n\ge0}\gamma_n\,p^{2n},
+\label{eq:dgauss}
+\end{equation}
+with $\mathcal N$ the atomic normalisation. Three things are assumed here and
+none is derived: that the envelope is Gaussian; that $\mathbf d_{cv}$ is
+\emph{parallel to} $\bp$, exact for an $s\to p$ atomic transition and an
+assumption for a band; and that it is real, which a centrosymmetric crystal
+permits. Note that $a_1$ enters only as $a_1/m_e$, so the band mass already sits
+inside $a_1$ --- which is what lets $T$ and $a_1$ be added. Eq.~\eqref{eq:dgauss}
+is not lattice-periodic, so it is a zone-centre approximation requiring
+\begin{equation}
+\sqrt{m_e/a_1}\;\ll\;|\mathbf G|/2 .
+\label{eq:bzcond}
+\end{equation}
+For silicon $\sqrt{0.104/18.57}=0.075$ against $|\mathbf G|/2=0.612$: the zone
+boundary is $8.2$ standard deviations out, where the Gaussian is
+$3\times10^{-15}$.
+
+\paragraph{What the real dipole does.} Measured from the pseudopotential
+eigenvectors, $\sum_{vc}|p_{vc}|^2/\Delta E^2$ along the drive line falls by
+about $40\times$ over half the zone, and a single Gaussian fitted to its first
+quarter gives $\lambda m_e=10.1$ against the fitted $a_1=18.57$. Fitting the
+amplitude over the whole zone with a sum of Gaussians,
+\begin{center}
+\begin{tabular}{lccc}
+\toprule
+& rms residual & $\lambda_k$ & weights\\
+\midrule
+one Gaussian & $36\%$ & $33.6$ & $0.80$\\
+two Gaussians & $3.9\%$ & $146.1,\ 3.6$ & $0.71,\ 0.27$\\
+three Gaussians & $0.8\%$ & $264.7,\ 62.6,\ 1.9$ & $0.43,\ 0.36,\ 0.21$\\
+\bottomrule
+\end{tabular}
+\end{center}
+and $m_e\lambda_1=15.2$ for the narrow component against the fitted $a_1=18.57$.
+\textbf{So $a_1$ is a genuine dipole width}, matching the core to $22\%$. What a
+single Gaussian misses is the broad component --- a quarter of the amplitude at
+forty times the width --- which is why the one-Gaussian residual is $36\%$ and
+the zone-edge value is $0.024$ rather than $3\times10^{-15}$.
+
+\paragraph{A sum of Gaussians costs nothing.} Writing
+$\mathbf d_{cv}=\sum_k\gamma_k\,\mathbf e\,e^{-\lambda_kp^2/2}$, the product
+$\mathbf d^*(q_+)\mathbf d(q_-)$ becomes a double sum whose $(k,l)$ term is the
+\emph{atomic} integrand with
+\begin{equation}
+a_1\;\longrightarrow\;a_1^{(kl)}=\tfrac12 m_e(\lambda_k+\lambda_l),
+\end{equation}
+so the closed form survives term by term and the kernel becomes a short sum of
+GASFIR-like terms with different $a_1$. For the two-Gaussian fit these are
+$15.2$, $0.37$ and $7.8$. One new structure appears: for $k\neq l$ the linear
+source is
+$\tfrac12[\lambda_k(\bxi_2{+}\bxi_1)+\lambda_l(\bxi_2{-}\bxi_1)]$, which carries
+a term in $\bxi_1$ that the symmetric case does not have.
+
+\paragraph{The factor of $\mathbf p$ has no crystal counterpart.} This is the
+more serious point. Eq.~\eqref{eq:dgauss} has
+$\mathbf d_{cv}\propto\mathbf p$, so the dipole \emph{vanishes} at the zone
+centre --- an atomic $s\to p$ selection rule. In silicon
+$\Gamma_{25'}\to\Gamma_{15}$ is dipole-allowed, so $\mathbf d_{cv}$ is
+\emph{maximal} at $\Gamma$: measured,
+$|d(0.05)|^2/|d(0)|^2=0.713$, where $\mathbf d\propto\mathbf p$ would give
+$2.5\times10^{5}$.
+
+That factor is load-bearing. It is what makes the lowest-order moment
+$\langle p_{+i}p_{-j}\rangle$ rather than $\langle1\rangle$, and hence what
+generates the entire bracket of Eq.~\eqref{eq:final}. With a constant leading
+dipole $\mathbf d_{cv}\simeq d_0\,\mathbf e\,e^{-\lambda p^2/2}$ the bracket
+collapses to $d_0^2\,\mathbf e\!\otimes\!\mathbf e$, every $\bxi$-dependence
+moves into the exponent, and the leading power of $\Theta$ drops by one:
+\begin{equation}
+\Theta^{3/2+a_4}\big[2i\Theta+\dots\big]\;\longrightarrow\;\Theta^{3/2+a_4},
+\end{equation}
+i.e.\ the solid should sit at $a_4+1$ where the atom sits at $a_4$. Both stored
+silicon parameter sets hold $a_4=0$, so this is directly testable: refit with
+the bracket replaced by a constant and see whether the fit improves, and whether
+$a_4$ then wants to move. If $\mathbf d_{cv}$ is maximal at $\Gamma$, the
+$a_5,a_6$ terms are describing structure the crystal does not have --- which may
+be why both are held at $1$ and never fitted in any solid parameter set.
+
+\section{The momentum integral}\label{sec:integral}
+\subsection{\texorpdfstring{$\bM$ is an inverse mass}{M is an inverse mass}}
+The second derivative of a dispersion \emph{is} an inverse mass, so
+Eq.~\eqref{eq:MJ3} reads
+\begin{equation}
+\bM_{ij}=\int_{t-T}^{t+T}\!\Big(\frac{1}{m^*}\Big)_{ij}\!\big(\bk_s{+}\bA(t')\big)\mathrm dt'
+=2T\Big\langle\frac{1}{m^*}\Big\rangle_{ij},
+\qquad
+\Big(\frac{1}{m^*}\Big)_{ij}=\partial_i\partial_j\et ,
+\label{eq:Minv}
+\end{equation}
+the inverse-mass tensor \emph{accumulated over the excursion}; nothing in it is
+a mass. By Eq.~\eqref{eq:intcos}, with
+$\partial_i\partial_j\ecv=\sum_{\bR} c_{\bR} R_iR_j\cos(\bq\!\cdot\!\bR)$,
+\begin{empheq}[box=\fbox]{equation}
+\bM_{ij}=\sum_{\bR} c_{\bR} R_iR_j\Big[\cos y_{\bR}\,(2T-C_{\bR})-\sin y_{\bR}\,S_{\bR}\Big]
+\;+\;\big(\Delta\mathbf d\text{ terms}\big).
+\label{eq:Mfourier}
+\end{empheq}
+For a parabolic band $1/m^*=\mathbb 1/\mu$ and $\bM=(2T/\mu)\mathbb 1$.
+
+\subsection{The Gaussian integral, in tensor form}
+Insert Eqs.~\eqref{eq:expand} and \eqref{eq:dgauss} into Eq.~\eqref{eq:gamma}.
+The $\xi_1^2+\xi_2^2$ part of the two dipole Gaussians factors out and what
+remains is a Gaussian integral with a linear source, now with a \emph{full
+quadratic form} rather than three separate coefficients:
+\begin{equation}
+f=\frac{4a_0}{m_e^{7/2}}e^{-\frac{a_1}{4m_e}(\xi_1^2+\xi_2^2)}\!
+\int\!\mathrm d^3p\;
+\exp\Big[-\frac{\bp\!\cdot\!\mathbb W\!\cdot\!\bp+a_1\bxi_2\!\cdot\!\bp}{m_e}\Big]\,
+h\big(\bp,\bxi_1\!\pm\!\bxi_2\big),
+\qquad
+\mathbb W=a_1\mathbb 1-\tfrac{i}{2}m_e\bM .
+\label{eq:gaussint}
+\end{equation}
+Using $\int\!\mathrm d^3p\,e^{-(\bp\mathbb W\bp+\mathbf b\cdot\bp)/m_e}
+=(\pi m_e)^{3/2}(\det\mathbb W)^{-1/2}e^{\,\mathbf b\mathbb W^{-1}\mathbf b/4m_e}$
+and defining
+\begin{empheq}[box=\fbox]{equation}
+\bTh\;\equiv\;\mathbb W^{-1}=\Big[a_1\mathbb 1-\tfrac{i}{2}m_e\bM\Big]^{-1},
+\qquad
+\bC\;\equiv\;\tfrac{i}{2}m_e\,\bTh\,\bM\;=\;\mathbb 1-a_1\bTh ,
+\label{eq:ThetaC}
+\end{empheq}
+every ingredient follows:
+\begin{align}
+\text{normalisation}&: &(\det\mathbb W)^{-1/2}&=\prod_i\Theta_i^{1/2},\label{eq:det}\\
+\text{covariance}&: &\langle p_ip_j\rangle&=\tfrac12 m_e\,\bTh_{ij},\label{eq:cov}\\
+\text{mean shift}&: &\langle\bp\rangle&=-\tfrac12 a_1\bTh\,\bxi_2 .\label{eq:shift}
+\end{align}
+\textbf{$\bTh$ is the tensor that replaces the scalar
+$\Theta=i/(T+ia_1)$}, and $\bC$ is the tensor that replaces $c=i\Theta T$.
+Nothing has been assumed about direction.
+
+\paragraph{A branch, not a determinant.} Eq.~\eqref{eq:det} is a product over
+the eigenvalues $\Theta_i$ of $\bTh$ and \emph{not} $(\det\bTh)^{1/2}$. Each
+$\Theta_i$ has positive real part, since $\mathrm{Re}\,\mathbb W=a_1\mathbb 1$
+and $\bM$ is real, so each $\Theta_i^{1/2}$ is unambiguous on the principal
+branch; their product can have $|\arg|$ up to $3\pi/2$, crossing the cut, so
+$(\det\bTh)^{1/2}$ is \emph{not} the analytic continuation. The two agree in the
+isotropic limit and need not agree otherwise. The same positivity of
+$\mathrm{Re}\,\mathbb W$ is what makes Eq.~\eqref{eq:gaussint} converge at all
+--- the action alone would not.
+
+\paragraph{Reduction.} For $\bM=(2T/m_e)\mathbb 1$ one has
+$\mathbb W=(a_1-iT)\mathbb 1$, so $\bTh=\Theta\mathbb 1$ with
+$\Theta=1/(a_1-iT)=i/(T+ia_1)$, $\det\bTh=\Theta^3$, and $\bC=i\Theta T\,\mathbb 1$
+--- the factorisation $-(\xi_{1i}-c\xi_{2i})(\xi_{1j}+c\xi_{2j})$ of the atomic
+kernel, with $c=i\Theta T$.
+
+\subsection{Completing the square}
+With $\mathbf b=a_1\bxi_2$, Eq.~\eqref{eq:gaussint} returns
+$\tfrac14 a_1^2\,\bxi_2\!\cdot\!\bTh\!\cdot\!\bxi_2/m_e$, which combines with
+the $\xi_2^2$ term already present:
+\begin{equation}
+-\frac{a_1}{4m_e}\bxi_2\!\cdot\!\big[\mathbb 1-a_1\bTh\big]\!\cdot\!\bxi_2
+=-\frac{a_1}{4m_e}\;\bxi_2\!\cdot\!\bC\!\cdot\!\bxi_2 .
+\label{eq:a3}
+\end{equation}
+At $\bC=i\Theta T$ this is $-\frac{a_1}{4m_e}\xi_2^2\,T/(T+ia_1)$, the atomic
+factor. Both terms came from a \emph{single} Gaussian with a single $\lambda$,
+so giving them independent weights $a_2\neq a_3$ --- as the atomic kernel does
+--- takes the expression outside the family of things this integral can produce.
+The same holds for $a_5\neq a_6$ in the bracket below, which is why its
+factorisation then has to be repaired by hand with $\sqrt{a_5a_6}$. Past that
+point the kernel is a fitting form suggested by the derivation, not the lowest
+order of a controlled series. With that said, and following the atomic case,
+\begin{equation}
+\exp\Big\{-\frac{a_1}{4m_e}\Big(a_2\,\xi_1^2+a_3\,\bxi_2\!\cdot\!\bC\!\cdot\!\bxi_2\Big)\Big\}.
+\label{eq:exponent}
+\end{equation}
+
+\subsection{What the truncation costs}\label{sec:cost}
+Only now does $\bm\delta$ have a scale: by Eq.~\eqref{eq:cov},
+\begin{equation}
+\sigma^2=\tfrac12 m_e\,\big\|\bTh\big\| .
+\label{eq:width}
+\end{equation}
+Note which factor does the work. The action contributes
+$e^{\,i\bp\bM\bp/2}$, purely oscillatory, which localises nothing;
+\textbf{it is the dipole that makes the integral converge}, and the band only
+narrows it further as $\bM$ grows. For silicon, $\sigma=0.053$ at $T=0$ falling
+to $0.029$. The cubic term is negligible when
+\begin{equation}
+\boxed{\;\tfrac16\,|J_3|\,\sigma^3\ll1\;}
+\label{eq:control}
+\end{equation}
+($\sigma^3$, the scale of $\bm\delta$ --- not $\langle\delta^3\rangle$, which
+vanishes for a Gaussian). This is strongly suppressed by
+Eq.~\eqref{eq:saddle}, because $\mathbf G_0$ and $J_3$ are built from the same
+bracket:
+\begin{equation}
+\mathbf G_0\propto\sum_{\bR} c_{\bR}\,\bR\,B_{\bR}=0,
+\qquad
+J_3=-\sum_{\bR} c_{\bR}\,\bR^{\otimes3}B_{\bR},
+\qquad B_{\bR}=\cos y_{\bR} S_{\bR}+\sin y_{\bR}(2T{-}C_{\bR}).
+\label{eq:cubic}
+\end{equation}
+\textbf{If one $\bR$ dominates, the two are proportional and $J_3$ vanishes
+identically at the saddle} --- the truncation is then exact for the same reason
+it is for an atom, although the band is not parabolic. With several $\bR$ only
+the spread of $|\bR|^2$ survives. Measured for silicon at $0.3$\,V/\AA\ and
+$950$\,nm with six harmonics, Eq.~\eqref{eq:control} has median
+$3\times10^{-10}$ and maximum $8\times10^{-4}$.
+
+\section{The series and the kernel}\label{sec:series}
+With $\mathbf w=\bp-\langle\bp\rangle$ the dipole arguments are
+$\mathbf R_\pm+\mathbf w$,
+\begin{equation}
+\mathbf R_\pm=\tfrac12\big(\pm\bxi_1-\bC\,\bxi_2\big),
+\qquad \langle w_iw_j\rangle=\tfrac12 m_e\bTh_{ij},
+\end{equation}
+so each term of $P$ in Eq.~\eqref{eq:dgauss} gives a finite polynomial in
+$\bxi_{1,2}$, $\bTh$ and $\bC$.
+
+\paragraph{The combinatorics do \emph{not} simply carry over.} It is tempting to
+say the atomic $D^{(2q)}_k$ survive because they come from the polynomial and
+the Gaussian moments, neither of which knows about the band. That is false
+beyond lowest order. The atomic series collects powers $\Theta^l$ because
+$\langle|w|^{2l}\rangle=(2l-1)!!\,\sigma^{2l}$ with a single $\sigma$; with
+$\langle w_iw_j\rangle=\tfrac12m_e\bTh_{ij}$ anisotropic, Wick contraction of
+$|w|^{2l}$ gives a sum of invariants
+$(\mathrm{tr}\,\bTh)^{\alpha}(\mathrm{tr}\,\bTh^2)^{\beta}\cdots$ with
+$\alpha+2\beta+\dots=l$, collapsing to $\Theta^l$ only for isotropic $\bTh$. The
+$D^{(2q)}_k$ must be re-derived for $q>0$. The \emph{lowest} order, which is
+what GASFIR retains, is untouched: it uses $\langle w_iw_j\rangle$ and no higher
+moment. The ansatz's dependence on $|\bp|^2$ alone also sits awkwardly with an
+anisotropic $\bTh$.
+
+\paragraph{Lowest order.} For $P=\gamma_0$ the bracket is one second moment,
+$\langle p_{+i}p_{-j}\rangle=R_{+i}R_{-j}+\tfrac12 m_e\bTh_{ij}$, giving the
+polarization bilinear
+\begin{empheq}[box=\fbox]{align}
+f^{\,\mathrm{solid}}_{\mathrm{GASFIR}}=\;&\pi^{3/2}a_0\,
+\Big(\prod_i\Theta_i^{\frac12+\frac{a_4}{3}}\Big)\;
+\bE_+\!\cdot\!\Big[2m_e\bTh
+-a_6\,\bxi_1\!\otimes\!\bxi_1
++a_5\,(\bC\bxi_2)\!\otimes\!(\bC\bxi_2)\nonumber\\
+&\hspace{3.1cm}-\sqrt{a_5a_6}\big(\bxi_1\!\otimes\!\bC\bxi_2-\bC\bxi_2\!\otimes\!\bxi_1\big)\Big]\!\cdot\!\bE_-
+\nonumber\\[3pt]
+&\times\exp\Big\{-\frac{a_1}{4m_e}\Big(a_2\xi_1^2+a_3\,\bxi_2\!\cdot\!\bC\!\cdot\!\bxi_2\Big)\Big\},
+\label{eq:final}
+\end{empheq}
+used in Eq.~\eqref{eq:gamma} with the phase $e^{i\mathcal S_0}$ of
+Eq.~\eqref{eq:S0G0}. The weights $a_5,a_6$ are the free versions of the Gaussian
+values $a_5=a_6=1$; at those values the bracket is the exact factorisation
+$-(\bxi_1-\bC\bxi_2)\otimes(\bxi_1+\bC\bxi_2)+2m_e\bTh$, and the antisymmetric
+term --- which carries the helicity and vanishes identically for linear
+polarization --- is not an extra model but the off-diagonal part of that single
+outer product. $a_4$ is phenomenological; writing it as
+$(\det\bTh)^{a_4/3}$ reproduces $\Theta^{a_4}$ in the isotropic limit.
+
+\section{Corollary: linear polarization along a cubic axis}
+Let the crystal be cubic, $\bE\parallel\hat z$, so $\bA$ and $\bk_s$ are along
+$\hat z$ and $y_{\bR}$ depends only on $R_z$. In Eq.~\eqref{eq:Mfourier} the
+bracket is then a function of $R_z$ alone, and the sum over $\bR$ is invariant
+under $R_x\to-R_x$ and $R_x\leftrightarrow R_y$ at fixed $R_z$. Hence
+\begin{equation}
+\bM_{xy}=\bM_{xz}=\bM_{yz}=0,\qquad \bM_{xx}=\bM_{yy},
+\end{equation}
+so $\bM=\mathrm{diag}(M_\perp,M_\perp,M_\parallel)$, $\bTh$ and $\bC$ are
+diagonal in the same frame, $\det\bTh=\Theta_\parallel\Theta_\perp^2$, and
+Eq.~\eqref{eq:final} collapses to the scalar form with
+\begin{equation}
+\Theta_\parallel=\frac{i}{\kappa_\parallel T+ia_1},\quad
+\Theta_\perp=\frac{i}{\kappa_\perp T+ia_1},\qquad
+\kappa_{\parallel,\perp}\equiv m_e\Big\langle\frac{1}{m^*}\Big\rangle_{\parallel,\perp}
+=\frac{m_e}{m^*_{\parallel,\perp}} .
+\end{equation}
+$\kappa$ is a \textbf{ratio of masses}: the zone-centre mass the kernel was
+fitted with, over the harmonic mean of the true mass along the excursion. It is
+$1$ for a parabolic band, $<1$ where the band flattens, $<0$ past the
+inflection.
+
+\paragraph{$\kappa_\perp\neq1$ in general.} The transverse bracket in
+Eq.~\eqref{eq:Mfourier} still depends on $y_{\bR}$, i.e.\ on the \emph{longitudinal}
+excursion, through every $\bR$ with $R_x\neq0$ \emph{and} $R_z\neq0$. So driving
+the carrier along $z$ changes its transverse mass. The exception is a
+\emph{separable} band, $\ecv=\sum_i g(q_i)$, for which
+$\partial^2_x\ecv=g''(q_x)$ is evaluated at $q_x=0$ throughout, so
+$\bM_{xx}=2Tg''(0)$ and $\kappa_\perp$ is \emph{constant}:
+\begin{equation}
+\kappa_\perp\big|_{\mathrm{separable}}=\frac{m_e}{m^*_\perp(0)}
+=\frac{m^*_\parallel(0)}{m^*_\perp(0)} ,
+\end{equation}
+the zone-centre mass anisotropy --- equal to $1$ only for an \emph{isotropic}
+band, a stronger condition than separability. For silicon's dipole-weighted
+joint band $m^*_\parallel(0)=0.085$ and $m^*_\perp(0)=0.128$, so even that
+constant is $0.66$; the measured $\kappa_\perp$ at $T\to0$ is $0.69$. Setting
+$\kappa_\perp=1$ is thus wrong twice over: it ignores the zone-centre
+anisotropy, and it ignores the modulation by the longitudinal excursion, which
+carries $\kappa_\perp$ down to $-0.76$.
+
+\paragraph{Two channels.} The band acts through $\mathcal S_0$ --- the whole
+band, no expansion, in the phase --- and through $\bM$ --- its second derivative
+only, in the Gaussian width. Neither contains the other, and $\kappa$ never
+enters $\mathcal S_0$. For a parabolic band $\kappa\equiv1$ and the second
+channel is invisible, which is why the atomic kernel has no analogue of it.
+
+\section{Everything that is approximated}\label{sec:approx}
+\begin{enumerate}
+\item \textbf{No depletion} ($c_v\simeq1$): the SFA step, as in the atomic case.
+\item \textbf{No dephasing.} Eq.~\eqref{eq:sbe} carries no $T_2$, so interband
+coherence never decays. Semiconductor Bloch calculations need one and it has no
+atomic analogue; whatever role it plays is being absorbed by $a_1$ and the
+$a_2,a_3$ damping.
+\item \textbf{Second-order truncation of $\mathcal S$}, Eq.~\eqref{eq:expand}:
+exact for an atom, exact for a one-$\bR$ band at the saddle, and controlled by
+Eq.~\eqref{eq:control} otherwise. The only approximation to the momentum
+integral.
+\item \textbf{One saddle} of Eq.~\eqref{eq:saddle} retained where periodicity
+permits several.
+\item \textbf{Zone extended to $\mathbb R^3$} and \textbf{non-periodic,
+$\bp$-parallel, real dipole}, Eqs.~\eqref{eq:dgauss}--\eqref{eq:bzcond}.
+\item The $T$-integral is untouched; since the band changes the phase, any
+Keldysh-like closed form derived from its saddle moves.
+\item $a_2\ldots a_6$ are free weights on terms whose Gaussian values are
+$a_5=a_6=1$; $a_4$ is phenomenological.
+\end{enumerate}
+Not approximated, in contrast to the previous version of this note:
+polarization, which is arbitrary throughout; the Berry connections, carried in
+Eq.~\eqref{eq:dressed}; and the transverse band, which is no longer set
+parabolic by hand.
+
+\section{Numerical checks}\label{sec:checks}
+Implemented for linear polarization on the \texttt{gasfir\_jax} kernel.
+\begin{itemize}
+\item \textbf{Parabolic limit.} One harmonic with $c_1=1/(m_ea^2)$ and
+$a\to0$ reproduces the stock kernel with residual $O(a^2)$ --- measured
+$-1.7\times10^{-4},-4.2\times10^{-5},-1.1\times10^{-5}$ as $a$ halves, separately
+for the phase, for $\bxi_2$ at Eq.~\eqref{eq:saddle}, and for $\bTh$.
+\item \textbf{Saddle solver.} Newton on Eq.~\eqref{eq:saddle} matches
+Eq.~\eqref{eq:ksclosed} to ten digits when one $\bR$ is retained, is unchanged
+by padding with vanishing coefficients, and reaches residual
+$<2\times10^{-15}$ for the six-harmonic silicon band.
+\item \textbf{Cubic term negligible}, Eq.~\eqref{eq:control}: median
+$3\times10^{-10}$, maximum $8\times10^{-4}$, momentum width
+$\sigma=0.029\ldots0.053$.
+\item \textbf{$\bTh$ well behaved.} $\kappa_\parallel\in[0.564,1.000]$ over the
+region carrying the integrand, never negative, so $(\det\bTh)^{1/2}$ needs no
+branch tracking.
+\item \textbf{Physical effect, and what it does not settle.} With $\ecv$ from an
+empirical pseudopotential calculation of silicon, dipole-weighted over the
+conduction manifold and decomposed by Eq.~\eqref{eq:band}, the differential
+two-colour response at zero delay is, in units of yield per atomic unit of probe
+field:
+\begin{center}
+\begin{tabular}{lrrrrrrr}
+\toprule
+$\lambda_p$/nm & 1000 & 1500 & 2000 & 3000 & 6000 & 8000 & DC\\
+\midrule
+parabolic & $+2.2$ & $+1.6$ & $+1.0$ & $+0.4$ & $-0.1$ & $-0.2$ & $-0.3$\\
+band, $\kappa_\perp=1$ & $+2.3$ & $+1.9$ & $+1.4$ & $+0.8$ & $+0.3$ & $+0.2$ & $+0.1$\\
+band, full $\bTh$ & $-1.3$ & $-1.5$ & $+0.3$ & $+2.2$ & $+3.5$ & $+3.7$ & $+4.0$\\
+\bottomrule
+\end{tabular}
+\end{center}
+The parabolic kernel inverts sign near $5\,\mu$m. Setting $\kappa_\perp=1$
+removes the inversion. Using the true transverse band \emph{reinstates} it at
+the opposite end, near $1.8\,\mu$m, with the wavelength trend reversed. So the
+non-parabolic band does not simply cure the anomaly; which of these the data
+prefers is not settled here, and the $\lambda_p<2\,\mu$m region --- where the
+three differ most and where TDDFT is cheapest --- is the discriminating
+measurement. Converged in harmonic count: 12, 24 and 40 transverse harmonics
+agree to $8\%$.
+\end{itemize}
+\end{document}

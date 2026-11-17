@@ -1,207 +1,126 @@
 # Changelog
 
-All notable changes to this project will be documented in this file.
+All notable changes to this project are documented here. Format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this project uses
+[semantic versioning](https://semver.org/).
 
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
-and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+## [2.0.0] - 2026-11-16
 
-## [Unreleased]
+GASFIR v2.0 is a complete JAX-native architecture succeeding GASFIR v1.1.1,
+making the strong-field ionization kernel, pulse representations, and
+quasi-static / Keldysh models end-to-end differentiable and vectorised across
+CPUs and GPUs.
 
-## [1.1.1] - 2026-10-13
+### Added
+
+- **JAX-native architecture (`gasfir` v2.0.0)**: end-to-end differentiable and
+  vectorised kernel, layered field precomputation (`PulseFields`,
+  `ContractedFields`), and batch execution across CPUs and GPUs.
+- **Published parameter store (`gasfir.parameter_sets`)**: 10 atomic and 4
+  crystalline solid parameter sets with per-atom `a0`, crystal `Cell` metadata,
+  standard aliases (`PARAMETER_ALIASES`), and direct conversion to
+  `KernelParams` via `ParameterSet.to_kernel_params()`.
+- **NIST atomic database (`gasfir.atomic_data`) & unit helpers (`gasfir.units`)**:
+  ground-state ionization potentials for all 118 elements, static dipole
+  polarizabilities, `get_ionization_potential`, and `AtomicUnits` conversion
+  helpers between atomic and laboratory units (length, time, energy, electric
+  field, and intensity).
+- **Expanded pulse suite & diagnostics (`gasfir.pulses`)**:
+  - `FlatTopPulse` (`create_flattop_pulse`) with smooth cubic Hermite ramps.
+  - `FlatFrequencyPulse` (`SincPulse` alias) for Tukey-windowed sinc pulses.
+  - `PolarizedPulse` for embedding 1-D pulses along arbitrary 2-D/3-D
+    crystallographic or Cartesian directions.
+  - Pulse diagnostic helpers (`keldysh_parameter`, `ponderomotive_energy`,
+    `peak_field_au`, `peak_intensity_Wcm2`, `central_wavelength_nm`,
+    `get_electric_field`, `get_vector_potential`).
+- **Vectorised `PumpProbe`, `TIPTOE`, and `NPS` (`gasfir.pulses`)**:
+  - Nyquist delay grid generation (`return_delay_array`).  `TIPTOE` and `NPS`
+    default to `fast=True`, which spaces the delays by the probe frequency
+    alone, six per probe period: a weak probe enters their signals linearly,
+    so the signals hold the probe's frequencies and a weak second harmonic.
+    For an 800 nm pump and 700 nm probe this is 5.1× fewer delays and a
+    5.7× faster signal, with the full signal rebuilt to 1.4e-4 of its peak
+    (`benchmarks/RESULTS_tiptoe_fast.md`).  `fast=False` (the default for `PumpProbe` in
+    `"general"` mode) uses
+    $\omega_{\max} = \max(\omega_{\mathrm{pump}}, \omega_{\mathrm{probe}}, E_g)$,
+    for strong probes.
+  - Vectorised `precompute` across all delays into a `PumpProbeBatch`.
+  - Time window from the pulse durations (`PumpProbe.time_window`): the pump's
+    interval plus `PUMP_PROBE_MARGIN_AU` (20 a.u.) on each side when
+    `fast=True`, the union of pump and probe at every delay when `fast=False`.
+    It replaces the `window_scale` factor (the pump's interval doubled), and
+    is 4.2× faster per TIPTOE evaluation for an 800 nm pump and 700 nm probe
+    at a smaller largest error (`benchmarks/RESULTS_tiptoe_window.md`).
+  - `TIPTOE`: collinear pump–probe differential ionization yield
+    $\Delta P(\tau) = P(\text{pump} + \text{probe}(\tau)) - P(\text{pump})$.
+  - `NPS`: orthogonal 2-D pump–probe residual drift current
+    $J_i(\tau) = \int \Gamma(t; \tau) \sum_j (M^{-1})_{ij} A_j(t; \tau)\,\mathrm{d}t$,
+    supporting isotropic $m_{\mathrm{eff}}$ or custom anisotropic `inv_mass`
+    tensors and an impulsive `gate_only=True` mode.
+- **Three-phase retrieval pipeline (`gasfir.retrieval`)**: global CMA-ES search
+  with multi-start restarts $\to$ Levenberg–Marquardt local polish (using
+  calibrated finite-difference Jacobians by default, with forward-mode AD
+  selectable via `lm_jacobian_mode`) $\to$ Goodman–Weare ensemble MCMC
+  sampling.  It keeps v1.1's sampling fixes: one chain, extended until it is
+  50 autocorrelation times long and resumable from its checkpoint, and
+  optional joint rounding of correlated parameters (`snap_jointly`), started
+  from the best point found rather than from the posterior medians.
+- **Stratified validation & LaTeX reporting (`generate_latex_report`)**:
+  cross-tabulation of held-out residuals by duration, Keldysh regime,
+  wavelength, and photon order, rendered as aligned text tables, LaTeX
+  `tabular` files, heatmaps, and a standalone compilable report.
+- **MCMC chain checkpointing (`ChainWriter`)**: incremental HDF5/`.npz`
+  checkpointing and `post_process_mcmc` with `burn_fraction` re-slicing.
+- **Configurable soft parameter bounds (`Parameter.taper`)**: smooth Gaussian
+  bound penalties for bounded optimization.
+- **Execution planner & cluster resource detection (`gasfir.resources`)**:
+  automatic memory-budget chunking, per-element memory calibration
+  (`calibrate_bytes_per_element`), SLURM/cgroup memory limit detection, and
+  opt-in LRU-bounded persistent XLA compilation caching (`GASFIR_CACHE=1`,
+  `GASFIR_CACHE_MAX_BYTES`).
+- **Spectral `dT` selection (`gasfir.grids.dT_for_pulses`)**: automatic
+  excursion-step selection from the 90th percentile of the pulse power
+  spectrum, per duration bucket, capped at `DT_MAX` = 0.0625 a.u. so that a
+  small `a1` stays resolved.  At the default accuracy target the cap applies
+  above about 150 nm.
+- **Anisotropic media & arbitrary polarization**: unified bilinear-form kernel
+  supporting 1-D, 2-D, and 3-D fields, automatic polarization-subspace
+  reduction, and full $(3, 3)$ crystal inverse-mass and Stark polarizability
+  tensors in `contract_medium`.
+- **Quasi-static & Keldysh analysis (`gasfir.quasistatic`, `gasfir.keldysh`)**:
+  Newton saddle-point solver on the exact kernel phase, closed-form
+  non-adiabatic GASFIR Keldysh exponent $f(\gamma, \beta)$, and cycle-averaged
+  saddle-point rates with truncation bounds.
+
+### Changed
+
+- **Unified polarization kernel**: linear, elliptical/circular, and 3-D
+  polarizations share a single bilinear-form implementation rather than
+  separate scalar and circular kernels.
+- **Quadrature-based pulse field integrals**: pulse vector-potential moments
+  ($\int A\,\mathrm{d}t$, $\int A_i A_j\,\mathrm{d}t$,
+  $\int E_i E_j\,\mathrm{d}t$) are computed via mean-detrended cumulative
+  Simpson quadrature with $E(t) = -\mathrm{d}A/\mathrm{d}t$ via `jax.jacfwd`,
+  replacing hand-derived $\cos^N$ closed-form antiderivatives.
+- **Per-atom `a0` normalization for crystalline solids**: all solid parameter
+  sets store `a0` per atom alongside explicit unit-cell metadata
+  (`gasfir.normalization.Cell`), with conversion across `"per_atom"`,
+  `"per_cell"`, `"per_bohr3"`, and `"per_cm3"`.
+- **Performance**: XLA fast-math enabled by default on CPU
+  (`GASFIR_NO_FAST_MATH=1` opts out), 1.56× on its own.  On the same grid, v2
+  evaluates about 1.5× faster than GASFIR v1.x on CPU (51-pulse Argon scan:
+  1093 vs. 1652 ms at `dT = 0.125`; `benchmarks/RESULTS_v1_speedup.md`), and an
+  NVIDIA A100 GPU is 444× faster than a single CPU core on 100-pulse batches.
+  The default `dT` is twice as fine as v1's, so a default evaluation costs
+  more than v1's did.
 
 ### Fixed
-- Kernel: in the GASFIR kernel loop `EF[tp]`, `EF[tm]` were read before the
-  bounds check; Numba does not check bounds, so near the grid ends this read
-  past the array (undefined behaviour; values unused, results unchanged).
-  Found by running the tests with `NUMBA_DISABLE_JIT=1`.
 
-### Changed
-- CI: coverage moved from `test` to a new `coverage` job that runs with
-  `NUMBA_JIT_COVERAGE=1` and an empty Numba cache, so `@njit` kernels are no
-  longer counted as untested (lines counted when compiled).  Local run: 34 %
-  → 42 %, 97 tests pass in ~5 min.
-- `.gitattributes`: data, plot exports (`*.html`), notebooks and scratch /
-  retrieval-run folders excluded from the repository language statistics
-  (the Data/withFit plotly HTML files made the project show as ~93 % HTML).
-
-## [1.1.0] - 2026-10-13
-
-### Fixed
-- Retrieval: after MCMC each parameter was rounded on its own within its
-  marginal 1-σ interval (`get_cleanest_value` on the median).  For
-  correlated parameters this leaves the joint optimum (SiO2_TBmBJ: χ² 12.2 at
-  the least-squares optimum, 278 after rounding).  New
-  `snap_parameters_jointly`: starts from the best point (maximum-posterior
-  sample or least-squares input), rounds one parameter at a time within its
-  *conditional* σ (given those already rounded), re-optimises the rest with
-  least squares, and checks the total χ² increase (budget
-  `emcee_snap_dchi2`, default 1; falls back to unrounded values).
-- emcee chain too short and repeatedly discarded: after each `emcee_nsteps`
-  the drift check compared the posterior with the reference values (for cold
-  starts the generic defaults, so it always "drifted"), then reset the HDF5
-  chain and restarted from a 1e-4 ball at the rounded medians.  Now one chain
-  is extended in `emcee_nsteps` segments until it is `emcee_n_tau` (50)
-  autocorrelation times long and τ changed < 5 % over a segment (at most
-  `emcee_max_autocorr_loops` segments).  The chain is never reset; an existing
-  HDF5 chain is continued, so an unconverged run can simply be rerun.
-  `emcee_extend_chain=False` restores the old loop (restarts now from the
-  best point).
-- Rounding after MCMC prefers parameter-store values only (not cold-start
-  defaults or a user's starting point, which would be kept unrounded).
-
-### Changed
-- Default MCMC behaviour of the retrieval (results differ from 1.0.2): one
-  chain extended to convergence instead of drift restarts, and joint instead
-  of per-parameter rounding.  Set `emcee_extend_chain=False` and
-  `emcee_snap="independent"` to reproduce 1.0.2.
-
-### Added
-- Parameter set `SiO2_TBmBJ` (alpha-quartz, retrieved from SALMON TBmBJ
-  TDDFT excitation data with the 1.1.0 retrieval; a0 = 60 per 18-atom cell of
-  1525.2 bohr^3, stored per bohr^3 with lattice constant 1 like
-  `SiO2_Ulmic`).
-- `RetrievalConfig.emcee_snap` / `run_mcmc(snap=...)` /
-  `post_process_mcmc(snap=...)`: `"joint"` (default), `"independent"`
-  (previous behaviour) or `"none"`.  `post_process_mcmc` uses the Gaussian
-  (chain-covariance) variant, as no model is evaluated there.
-- `RetrievalConfig.emcee_extend_chain`, `emcee_n_tau`; `run_mcmc(extend_chain=,
-  n_tau=)`.
-- tests/test_retrieval_snap.py (joint rounding; chain extended to 50 τ and
-  resumed from HDF5).
-
-## [1.0.2] - 2026-06-10
-
-### Fixed
-- README: use an absolute URL for the changelog link so it renders as a
-  working link on the PyPI project page (relative links 404 there).
-
-## [1.0.1] - 2026-06-10
-
-### Changed
-- Updated crystal reference parameters in the parameter store (Si_TBmBJ,
-  SiO2_Ulmic) to the latest retrieved values.
-
-### Added
-- Pre-commit hooks (black/isort auto-format on commit, test reminder on push)
-  and pinned linter versions for reproducible CI.
-
-### Fixed
-- Documentation: corrected exact-SFA invocation (`kernel_type="exact_SFA"`)
-  and removed references to non-existent functions.
-
-## [1.0.0] - 2026-06-01
-
-First stable release, accompanying the published paper
-(Agarwal, Scrinzi & Yakovlev, *Phys. Rev. A* **113**, L021101, 2026).
-
-### Added
-- Comprehensive test suite with unit, integration, and performance tests
-- GitLab CI/CD pipeline for automated testing, building, and publishing
-- Sphinx-based documentation with auto-generated API docs
-- Development scripts for setup, release management, and documentation generation
-- TestPyPI publishing strategy for development and testing
-- Manual PyPI publishing for stable releases only
-- Code quality tools (black, isort, flake8, mypy)
-- Security scanning with safety and bandit
-- Performance testing framework
-- Development environment setup script
-- Installation script for development versions from TestPyPI
-
-### Changed
-- Refactored test structure into organized test classes
-- Updated all documentation to reflect current API
-- Improved error handling and validation in tests
-- Enhanced README with comprehensive development guidelines
-- Updated installation instructions for TestPyPI development versions
-
-### Removed
-- Legacy `LaserField` class (replaced with `Pulse` and `CosNPulse` classes)
-- Old test files and legacy code references
-
-## [0.6.0] - 2024-01-01
-
-### Added
-- Core ionization rate calculation functions
-- Pulse creation and management utilities
-- Parameter store for different atomic/molecular systems
-- Fitting functions for parameter optimization
-- Basic test framework
-
-### Technical Details
-- Implemented GASFIR, exact SFA, and quasi-static methods
-- Added support for multiple pulse types (CosNPulse, SumOfPulses)
-- Integrated Numba for performance optimization
-- Added parameter fitting capabilities with lmfit
-
-## [0.5.0] - 2023-12-01
-
-### Added
-- Beta version with core functionality
-- Basic ionization rate calculations
-- Laser field modeling capabilities
-
-### Changed
-- Improved performance with Numba optimization
-- Enhanced parameter handling
-
-## [0.4.0] - 2023-11-01
-
-### Added
-- Alpha version with experimental features
-- Initial implementation of GASFIR algorithm
-- Basic API structure
-
-### Changed
-- Refactored code structure
-- Improved documentation
-
-## [0.3.0] - 2023-10-01
-
-### Added
-- Early development version
-- Core mathematical implementations
-- Basic testing framework
-
-## [0.2.0] - 2023-09-01
-
-### Added
-- Initial prototype
-- Basic ionization calculations
-- Simple laser field models
-
-## [0.1.0] - 2023-08-01
-
-### Added
-- Project initialization
-- Basic project structure
-- Initial documentation
-
----
-
-## Release Notes
-
-### Version 0.6.0
-This is the first stable release of GASFIR, providing a comprehensive toolkit for strong field ionization calculations. The package includes:
-
-- **Three ionization methods**: GASFIR, exact SFA, and quasi-static
-- **Flexible laser modeling**: Support for single and multiple laser pulses
-- **High performance**: Numba-optimized calculations
-- **Extensive parameter sets**: Pre-built parameters for common atoms and molecules
-- **Comprehensive API**: Easy-to-use functions for all calculations
-- **Parameter fitting**: Tools for optimizing parameters to experimental data
-
-### Breaking Changes
-- None (first release)
-
-### Migration Guide
-- Not applicable (first release)
-
-### Known Issues
-- None reported
-
-### Future Plans
-- Additional parameter sets for more materials
-- Enhanced visualization tools
-- Integration with experimental data analysis
-- GPU acceleration support
-- Extended documentation and tutorials 
+- **Oscillatory-integral Taylor branch coefficient**: corrected the
+  small-$\Delta\phi$ Taylor coefficient in `integrate_oscillating` from `1/8`
+  (first-order) to `1/12` (second-order).
+- **Stark phase $T$-scaling**: unified the static-polarizability phase term
+  across the grid and quasi-static kernels so the Stark shift scales linearly
+  with excursion half-time $T$.
+- **Grid window index rounding**: fixed integer index truncation on
+  `t_min / dt` ratios landing just below an integer boundary in `Grid`.

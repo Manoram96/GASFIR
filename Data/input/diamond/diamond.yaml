@@ -1,0 +1,163 @@
+system:
+  name: "diamond"
+  periodic: "y"
+  al: [
+    [6.72, 0.0, 0.0],
+    [0.0, 6.72, 0.0],
+    [0.0, 0.0, 6.72]
+  ]
+  nstate: 32
+  nelec: 32
+  nelem: 1  # Only one element type (Carbon)
+  natom: 8
+
+# Pseudopotential information for each element type
+pseudo:
+  - file_pseudo: "C_rps.dat"  # Just the filename - path will be constructed automatically
+    izatom: 6
+    lloc_ps: 1
+    index: 1  # This index is referenced in atomic_structure
+
+# Atomic positions in reduced coordinates
+atomic_structure:
+  coordinate_type: "reduced"  # can be "reduced" or "cartesian"
+  atoms:
+    - symbol: "C"
+      position: [0.0, 0.0, 0.0]
+      element_idx: 1  # References the pseudo index
+    - symbol: "C"
+      position: [0.25, 0.25, 0.25]
+      element_idx: 1
+    - symbol: "C"
+      position: [0.5, 0.0, 0.5]
+      element_idx: 1
+    - symbol: "C"
+      position: [0.0, 0.5, 0.5]
+      element_idx: 1
+    - symbol: "C"
+      position: [0.5, 0.5, 0.0]
+      element_idx: 1
+    - symbol: "C"
+      position: [0.75, 0.25, 0.75]
+      element_idx: 1
+    - symbol: "C"
+      position: [0.25, 0.75, 0.75]
+      element_idx: 1
+    - symbol: "C"
+      position: [0.75, 0.75, 0.25]
+      element_idx: 1
+
+dft:
+  xc_functional_variations: [
+    #"PZ",
+    "TBmBJ"  # TB09 meta-GGA
+  ]
+  tbmbj_param: 1.22  # cval parameter for TBmBJ
+  convergence:
+    nscf: 120
+    ncg: 4  # Number of conjugate-gradient iterations
+    threshold: 1.0e-9
+  kgrid_variations: [
+    [16, 16, 16]  # Final k-grid from your input
+  ]
+  rgrid:
+    num_rgrid: [16, 16, 16]  # From your input
+  restart: false  # corresponds to yn_restart='n'
+
+# Analysis settings
+analysis:
+  output_tm: true  # corresponds to yn_out_tm = "y"
+
+# Time-dependent calculation parameters
+tddft:
+  dt: 0.05  # around 1.25 attoseconds
+  use_electric_field: "electric_field"  # Reference to shared configuration
+
+# Slurm resource planning for TDDFT (scripts/walltime.py). Per run, from nt and the k-grid.
+# UNMEASURED for diamond: steps_per_hour_per_node is the SiO2 measurement (412 steps/h/node at
+# 512 k-points) scaled by 512/nk. diamond has far fewer orbitals and grid points per k-point than
+# SiO2, so this over-estimates the time (safe). Replace by a measured value after a first run.
+cluster:
+  ptmp_root: /ptmp/gaf             # scratch for TDDFT/SBE runs (or set $SALMON_PTMP)
+  steps_per_hour_per_node: 1197.0
+  steps_reference_nk: 4096          # k-points at which the rate above was measured
+  init_minutes: 10.0
+  safety: 1.3
+  shutdown_margin_min: 15.0
+  ranks_per_node: 16
+  hw_threads_per_node: 256
+  max_hours: 24.0
+  target_hours: 12.0
+  min_nodes: 1                     # small system (16 occupied orbitals, 16^3 grid)
+  max_nodes: 32                    # nproc_k = 16 * nodes must divide nk (4096: 1,2,4,8,16,32 nodes)
+
+# scripts/nps_scan.py: physics settings (no built-in defaults; command-line flags override).
+# Estimated from the single-pulse TBmBJ table (csv_outputs/diamond_xc_TBmBJ.csv); no NPS run yet.
+pumpprobe:
+  xc: TBmBJ
+  dt: 0.05                         # = tddft.dt
+  shape_n: 8
+  cubic_axes: true                 # cubic cell + grids: x, y, z equivalent before the pump (probe-only reuse)
+  pump:
+    wavelength_nm: 800.0           # n_ex ~ E^6-7 (0.3-0.9 V/A): three-photon-like gate
+    fwhm_cycles: 1.0
+    E0_V_A: [0.9]                  # n_ex 5.7e-3 per 8-atom cell (0.02 % of 32 valence e); 0.7 V/A gives 1.2e-3
+    cep: [0.0]
+    pol: [0.0, 0.0, 1.0]
+  probe:
+    wavelength_nm: 1200.0          # same probe as Si for comparison
+    fwhm_cycles: 1.0
+    E0_V_A: [0.02]                 # ~2 % of the pump; probe alone excites nothing (n_ex < 1e-11 at 0.01 V/A)
+    cep: [0.0]
+    pol_nps: [1.0, 0.0, 0.0]
+
+sbe:
+  dt: 0.02  # around 0.5 attoseconds
+  use_electric_field: "electric_field"  # Reference to shared configuration
+  # Bands 1..nstate_sbe enter the SBE density matrix; must be > nelec/2 (=16 occupied)
+  # and <= nstate. (The old num_sbe_state: 4 / sbe_band_min/max were never passed to SALMON;
+  # 4 bands would have been valence-only, i.e. no excitation.)
+  nstate_sbe: 32
+
+# Shared electric field configuration for both TDDFT and SBE
+electric_field:
+  pulse:
+    shape: "Acos8"
+    polarization: [0.0, 0.0, 1.0]
+    variations:
+      #wavelengths: [600, 700, 800, 900, 1000]   # in nm
+      wavelengths: [400, 800, 1000, 1200]
+      # [ 600.,  625.,  650.,  675.,  700.,  725.,  750.,  775.,  800.,
+      #   825.,  850.,  875.,  900.,  925.,  950.,  975., 1000., 1025.,
+      #  1050., 1075., 1100., 1125., 1150., 1175., 1200., 1225., 1250.,
+      #  1275., 1300., 1325., 1350., 1375., 1400., 1425., 1450., 1475.,
+      #  1500., 1525., 1550., 1575., 1600.]
+      #wavelengths: [600]
+      # intensities: [1.0e12, 1.0e13, 1.0e14]  # in W/cm^2
+      field_strengths:
+        - value: 0.7
+          unit: "V/A"
+        - value: 0.9
+          unit: "V/A"
+        - value: 0.01
+          unit: "V/A"
+        - value: 0.005
+          unit: "V/A"
+        # - value: 0.1
+        #   unit: "V/A"
+        # - value: 0.2
+        #   unit: "V/A"
+        # - value: 0.3
+        #   unit: "V/A"
+        # - value: 0.4
+        #   unit: "V/A"
+      durations: 
+        - type: "fwhm"
+          value: 1
+          unit: "optical_cycle"
+        # - type: "fwhm" 
+        #   value: 2
+        #   unit: "optical_cycle"
+        # - type: "fwhm"
+        #   value: 3
+        #   unit: "optical_cycle"

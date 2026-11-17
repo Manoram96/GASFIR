@@ -1,81 +1,19 @@
 name: gasfir
 channels:
-  - defaults
+  - conda-forge
 dependencies:
-  - bzip2=1.0.8
-  - ca-certificates=2026.5.14
-  - libcxx=22.1.2
-  - libexpat=2.8.1
-  - libffi=3.4.8
-  - libzlib=1.3.1
-  - ncurses=6.5
-  - openssl=3.5.6
-  - packaging=26.0
-  - pip=26.1.1
-  - python=3.11.15
-  - readline=8.3
-  - setuptools=82.0.1
-  - sqlite=3.51.2
-  - tk=8.6.15
-  - tzdata=2026b
-  - wheel=0.46.3
-  - xz=5.8.2
-  - zlib=1.3.1
+  - python=3.12
+  - numpy>=1.26,<3
+  - scipy>=1.15        # tests only (quadrature reference), not a runtime dep
+  - pytest>=7
+  - pip
   - pip:
-      - alabaster==1.0.0
-      - ast-serialize==0.5.0
-      - asteval==1.0.8
-      - babel==2.18.0
-      - black==26.5.1
-      - certifi==2026.5.20
-      - charset-normalizer==3.4.7
-      - click==8.4.1
-      - coverage==7.14.1
-      - dill==0.4.1
-      - docutils==0.22.4
-      - flake8==7.3.0
-      - gasfir==0.8.0
-      - idna==3.17
-      - imagesize==2.0.0
-      - iniconfig==2.3.0
-      - isort==8.0.1
-      - jinja2==3.1.6
-      - librt==0.11.0
-      - llvmlite==0.47.0
-      - lmfit==1.3.4
-      - markupsafe==3.0.3
-      - mccabe==0.7.0
-      - mypy==2.1.0
-      - mypy-extensions==1.1.0
-      - numba==0.65.1
-      - numpy==2.4.6
-      - pandas==3.0.3
-      - pathspec==1.1.1
-      - platformdirs==4.10.0
-      - pluggy==1.6.0
-      - pycodestyle==2.14.0
-      - pyflakes==3.4.0
-      - pygments==2.20.0
-      - pytest==9.0.3
-      - pytest-cov==7.1.0
-      - python-dateutil==2.9.0.post0
-      - pytokens==0.4.1
-      - requests==2.34.2
-      - roman-numerals==4.1.0
-      - scipy==1.17.1
-      - six==1.17.0
-      - snowballstemmer==3.1.0
-      - sphinx==9.0.4
-      - sphinx-autodoc-typehints==3.6.1
-      - sphinx-rtd-theme==3.1.0
-      - sphinxcontrib-applehelp==2.0.0
-      - sphinxcontrib-devhelp==2.0.0
-      - sphinxcontrib-htmlhelp==2.1.0
-      - sphinxcontrib-jquery==4.1
-      - sphinxcontrib-jsmath==1.0.1
-      - sphinxcontrib-qthelp==2.0.0
-      - sphinxcontrib-serializinghtml==2.0.0
-      - tabulate==0.10.0
-      - typing-extensions==4.15.0
-      - uncertainties==3.2.3
-      - urllib3==2.7.0
+      # JAX ships faster on PyPI than conda-forge, and the CUDA extra is
+      # pip-only.  On an Apple-silicon laptop this is CPU-only; on a CUDA node
+      # swap for `jax[cuda12]`.
+      #
+      # Do NOT install jax-metal: it cannot do float64, which this code
+      # requires (the kernel differences large cumulative integrals by a small
+      # T), and it fails quietly rather than loudly.
+      - jax>=0.4.35
+      - -e .

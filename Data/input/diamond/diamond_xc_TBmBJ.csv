@@ -1,0 +1,81 @@
+# diamond xc_TBmBJ: single-pulse TDDFT runs, n_ex from <sys>_nex.data, J/A/E from <sys>_rt.data | created 2026-10-08T13:53:22, git 58e16e3
+# n_e_final: linear fit of the last 10 n_ex points at t_end_au (final_fit_dev = rel. deviation from the last point); rt series every 1 a.u.
+# columns: shape = ae_shape1, fwhm_optcyc = FWHM in optical cycles, cep = phi_cep1 (x 2pi), pol = epdir_re1; status: complete / incomplete (stopped after the pulse) / unknown
+# path: absolute run directory = run ID (its input_tddft.inp has every setting)
+# units: time_au, dt_au, Jm, Ac_ext, E_ext a.u.; n_e, n_h per unit cell; wavelength_nm nm; E0_V_A V/A
+# conversion: 1 a.u. time = 0.02418884 fs; 1 a.u. field = 51.42207 V/A
+# series: diamond_xc_TBmBJ_nex.csv.gz, diamond_xc_TBmBJ_rt.csv.gz
+# how to read (pandas only; the indented lines are python; 'path' links the files):
+#   import pandas as pd
+#   s  = pd.read_csv('diamond_xc_TBmBJ.csv', comment='#')         # this file: one row per run
+#   T = {'time_au': float}
+#   ne = pd.read_csv('diamond_xc_TBmBJ_nex.csv.gz', comment='#', dtype=T)  # one row per (path, time_au)
+#   rt = pd.read_csv('diamond_xc_TBmBJ_rt.csv.gz', comment='#', dtype=T)   # J, A, E vs time
+#   ne = ne.merge(s, on='path')                       # attach wavelength, E0, ... to every row
+#   one = ne[(ne.wavelength_nm == 800) & (ne.E0_V_A == 0.3)]   # one run
+#   wide = ne.pivot_table(index='time_au', columns=['wavelength_nm', 'E0_V_A'], values='n_e')
+#   # single dataframe: rt rows, n_e/n_h where a projection sample exists, per-run scalars
+#   d = pd.merge_asof(rt.sort_values('time_au'),
+#                     ne[['path', 'time_au', 'n_e', 'n_h']].sort_values('time_au'),
+#                     on='time_au', by='path', direction='nearest', tolerance=1e-6)
+#   d = d.merge(s, on='path')
+wavelength_nm,E0_V_A,n_e_final,n_h_final,shape,fwhm_optcyc,cep,pol,kgrid,dt_au,status,t_end_au,final_fit_dev,source,note,path
+200,0.03,0.0002091221076,0.0002091532605,Acos8,1,0,z,16x16x16,0.05,complete,248.25,1.917313728e-05,results,,/viper/u1/gaf/SALMON_data/results/diamond/tddft/xc_TBmBJ/kgrid_16x16x16/dt0.05/w200_E0.03V_per_A_fwhm1optical_cycle
+300,0.03,7.158142687e-07,7.551681023e-07,Acos8,1,0,z,16x16x16,0.05,complete,322.4,3.452287207e-05,results,,/viper/u1/gaf/SALMON_data/results/diamond/tddft/xc_TBmBJ/kgrid_16x16x16/dt0.05/w300_E0.03V_per_A_fwhm1optical_cycle
+300,0.3,0.0004927366248,0.0004927811633,Acos8,1,0,z,16x16x16,0.05,complete,322.4,6.916020807e-06,results,,/viper/u1/gaf/SALMON_data/results/diamond/tddft/xc_TBmBJ/kgrid_16x16x16/dt0.05/w300_E0.3V_per_A_fwhm1optical_cycle
+300,0.4,0.001466193574,0.001466243812,Acos8,1,0,z,16x16x16,0.05,complete,322.4,8.682828421e-06,results,,/viper/u1/gaf/SALMON_data/results/diamond/tddft/xc_TBmBJ/kgrid_16x16x16/dt0.05/w300_E0.4V_per_A_fwhm1optical_cycle
+300,0.5,0.00346378046,0.003463851247,Acos8,1,0,z,16x16x16,0.05,complete,322.4,1.180262972e-05,results,,/viper/u1/gaf/SALMON_data/results/diamond/tddft/xc_TBmBJ/kgrid_16x16x16/dt0.05/w300_E0.5V_per_A_fwhm1optical_cycle
+400,0.01,2.574841267e-10,4.923746797e-08,Acos8,1,0,z,16x16x16,0.05,complete,396.5,9.206804614e-08,results,,/viper/u1/gaf/SALMON_data/results/diamond/tddft/xc_TBmBJ/kgrid_16x16x16/dt0.05/w400_E0.01V_per_A_fwhm1optical_cycle
+400,0.03,2.14101541e-08,7.912301219e-08,Acos8,1,0,z,16x16x16,0.05,complete,396.5,3.895755987e-07,results,,/viper/u1/gaf/SALMON_data/results/diamond/tddft/xc_TBmBJ/kgrid_16x16x16/dt0.05/w400_E0.03V_per_A_fwhm1optical_cycle
+400,0.3,0.0001952922694,0.0001953445292,Acos8,1,0,z,16x16x16,0.05,complete,396.5,9.791583338e-06,results,,/viper/u1/gaf/SALMON_data/results/diamond/tddft/xc_TBmBJ/kgrid_16x16x16/dt0.05/w400_E0.3V_per_A_fwhm1optical_cycle
+400,0.4,0.0005668525151,0.0005669075468,Acos8,1,0,z,16x16x16,0.05,complete,396.5,1.859716714e-05,results,,/viper/u1/gaf/SALMON_data/results/diamond/tddft/xc_TBmBJ/kgrid_16x16x16/dt0.05/w400_E0.4V_per_A_fwhm1optical_cycle
+400,0.5,0.001255046379,0.001255106326,Acos8,1,0,z,16x16x16,0.05,complete,396.5,3.151647902e-05,results,,/viper/u1/gaf/SALMON_data/results/diamond/tddft/xc_TBmBJ/kgrid_16x16x16/dt0.05/w400_E0.5V_per_A_fwhm1optical_cycle
+400,0.7,0.004053856539,0.004053976385,Acos8,1,0,z,16x16x16,0.05,complete,396.5,6.394168923e-05,results,,/viper/u1/gaf/SALMON_data/results/diamond/tddft/xc_TBmBJ/kgrid_16x16x16/dt0.05/w400_E0.7V_per_A_fwhm1optical_cycle
+400,0.9,0.01066291007,0.01066399872,Acos8,1,0,z,16x16x16,0.05,complete,396.5,6.719142516e-05,results,,/viper/u1/gaf/SALMON_data/results/diamond/tddft/xc_TBmBJ/kgrid_16x16x16/dt0.05/w400_E0.9V_per_A_fwhm1optical_cycle
+500,0.03,6.645603464e-10,5.953615167e-08,Acos8,1,0,z,16x16x16,0.05,complete,470.65,2.583565239e-08,results,,/viper/u1/gaf/SALMON_data/results/diamond/tddft/xc_TBmBJ/kgrid_16x16x16/dt0.05/w500_E0.03V_per_A_fwhm1optical_cycle
+500,0.3,3.268458937e-05,3.274575214e-05,Acos8,1,0,z,16x16x16,0.05,complete,470.65,1.520013225e-05,results,,/viper/u1/gaf/SALMON_data/results/diamond/tddft/xc_TBmBJ/kgrid_16x16x16/dt0.05/w500_E0.3V_per_A_fwhm1optical_cycle
+500,0.4,0.0001606170525,0.000160680618,Acos8,1,0,z,16x16x16,0.05,complete,470.65,1.666438215e-05,results,,/viper/u1/gaf/SALMON_data/results/diamond/tddft/xc_TBmBJ/kgrid_16x16x16/dt0.05/w500_E0.4V_per_A_fwhm1optical_cycle
+500,0.5,0.0005379112516,0.0005379784656,Acos8,1,0,z,16x16x16,0.05,complete,470.65,1.656359404e-05,results,,/viper/u1/gaf/SALMON_data/results/diamond/tddft/xc_TBmBJ/kgrid_16x16x16/dt0.05/w500_E0.5V_per_A_fwhm1optical_cycle
+600,0.03,7.382008556e-11,6.737792104e-08,Acos8,1,0,z,16x16x16,0.05,complete,544.75,7.334193636e-09,results,,/viper/u1/gaf/SALMON_data/results/diamond/tddft/xc_TBmBJ/kgrid_16x16x16/dt0.05/w600_E0.03V_per_A_fwhm1optical_cycle
+600,0.3,2.140947873e-05,2.147993462e-05,Acos8,1,0,z,16x16x16,0.05,complete,544.75,2.071608361e-06,results,,/viper/u1/gaf/SALMON_data/results/diamond/tddft/xc_TBmBJ/kgrid_16x16x16/dt0.05/w600_E0.3V_per_A_fwhm1optical_cycle
+600,0.4,9.458095875e-05,9.465399973e-05,Acos8,1,0,z,16x16x16,0.05,complete,544.75,3.722152289e-06,results,,/viper/u1/gaf/SALMON_data/results/diamond/tddft/xc_TBmBJ/kgrid_16x16x16/dt0.05/w600_E0.4V_per_A_fwhm1optical_cycle
+600,0.5,0.0002890676472,0.000289143872,Acos8,1,0,z,16x16x16,0.05,complete,544.75,4.68301631e-06,results,,/viper/u1/gaf/SALMON_data/results/diamond/tddft/xc_TBmBJ/kgrid_16x16x16/dt0.05/w600_E0.5V_per_A_fwhm1optical_cycle
+650,0.3,1.15594609e-05,1.163475801e-05,Acos8,1,0,z,16x16x16,0.05,complete,581.85,2.04669639e-06,results,,/viper/u1/gaf/SALMON_data/results/diamond/tddft/xc_TBmBJ/kgrid_16x16x16/dt0.05/w650_E0.3V_per_A_fwhm1optical_cycle
+650,0.4,6.399011233e-05,6.406770646e-05,Acos8,1,0,z,16x16x16,0.05,complete,581.85,7.132419078e-06,results,,/viper/u1/gaf/SALMON_data/results/diamond/tddft/xc_TBmBJ/kgrid_16x16x16/dt0.05/w650_E0.4V_per_A_fwhm1optical_cycle
+650,0.5,0.0002606726301,0.0002607536475,Acos8,1,0,z,16x16x16,0.05,complete,581.85,4.633987934e-06,results,,/viper/u1/gaf/SALMON_data/results/diamond/tddft/xc_TBmBJ/kgrid_16x16x16/dt0.05/w650_E0.5V_per_A_fwhm1optical_cycle
+700,0.03,3.498177864e-11,7.649148557e-08,Acos8,1,0,z,16x16x16,0.05,complete,618.9,2.131766402e-08,results,,/viper/u1/gaf/SALMON_data/results/diamond/tddft/xc_TBmBJ/kgrid_16x16x16/dt0.05/w700_E0.03V_per_A_fwhm1optical_cycle
+700,0.3,9.174600423e-06,9.25455545e-06,Acos8,1,0,z,16x16x16,0.05,complete,618.9,4.741962728e-06,results,,/viper/u1/gaf/SALMON_data/results/diamond/tddft/xc_TBmBJ/kgrid_16x16x16/dt0.05/w700_E0.3V_per_A_fwhm1optical_cycle
+700,0.4,6.352155891e-05,6.360412291e-05,Acos8,1,0,z,16x16x16,0.05,complete,618.9,3.45939527e-06,results,,/viper/u1/gaf/SALMON_data/results/diamond/tddft/xc_TBmBJ/kgrid_16x16x16/dt0.05/w700_E0.4V_per_A_fwhm1optical_cycle
+700,0.5,0.0002430258305,0.0002431119281,Acos8,1,0,z,16x16x16,0.05,complete,618.9,1.080689594e-06,results,,/viper/u1/gaf/SALMON_data/results/diamond/tddft/xc_TBmBJ/kgrid_16x16x16/dt0.05/w700_E0.5V_per_A_fwhm1optical_cycle
+750,0.3,8.341216469e-06,8.425775928e-06,Acos8,1,0,z,16x16x16,0.05,complete,655.95,3.55173106e-06,results,,/viper/u1/gaf/SALMON_data/results/diamond/tddft/xc_TBmBJ/kgrid_16x16x16/dt0.05/w750_E0.3V_per_A_fwhm1optical_cycle
+750,0.4,5.051893362e-05,5.060625419e-05,Acos8,1,0,z,16x16x16,0.05,complete,655.95,2.575899979e-06,results,,/viper/u1/gaf/SALMON_data/results/diamond/tddft/xc_TBmBJ/kgrid_16x16x16/dt0.05/w750_E0.4V_per_A_fwhm1optical_cycle
+750,0.5,0.0001877364324,0.0001878274394,Acos8,1,0,z,16x16x16,0.05,complete,655.95,7.61528131e-06,results,,/viper/u1/gaf/SALMON_data/results/diamond/tddft/xc_TBmBJ/kgrid_16x16x16/dt0.05/w750_E0.5V_per_A_fwhm1optical_cycle
+800,0.01,2.605687268e-12,8.55768393e-08,Acos8,1,0,z,16x16x16,0.05,complete,693,2.097673149e-09,results,,/viper/u1/gaf/SALMON_data/results/diamond/tddft/xc_TBmBJ/kgrid_16x16x16/dt0.05/w800_E0.01V_per_A_fwhm1optical_cycle
+800,0.03,2.327870764e-11,8.562624343e-08,Acos8,1,0,z,16x16x16,0.05,complete,693,2.042987377e-08,results,,/viper/u1/gaf/SALMON_data/results/diamond/tddft/xc_TBmBJ/kgrid_16x16x16/dt0.05/w800_E0.03V_per_A_fwhm1optical_cycle
+800,0.3,5.776432185e-06,5.865707776e-06,Acos8,1,0,z,16x16x16,0.05,complete,693,1.698339466e-05,results,,/viper/u1/gaf/SALMON_data/results/diamond/tddft/xc_TBmBJ/kgrid_16x16x16/dt0.05/w800_E0.3V_per_A_fwhm1optical_cycle
+800,0.4,3.934562296e-05,3.943781015e-05,Acos8,1,0,z,16x16x16,0.05,complete,693,1.054303613e-05,results,,/viper/u1/gaf/SALMON_data/results/diamond/tddft/xc_TBmBJ/kgrid_16x16x16/dt0.05/w800_E0.4V_per_A_fwhm1optical_cycle
+800,0.5,0.0001841652424,0.0001842612058,Acos8,1,0,z,16x16x16,0.05,complete,693,3.550960097e-05,results,,/viper/u1/gaf/SALMON_data/results/diamond/tddft/xc_TBmBJ/kgrid_16x16x16/dt0.05/w800_E0.5V_per_A_fwhm1optical_cycle
+800,0.7,0.001237968296,0.001238101446,Acos8,1,0,z,16x16x16,0.05,complete,693,9.966825459e-06,results,,/viper/u1/gaf/SALMON_data/results/diamond/tddft/xc_TBmBJ/kgrid_16x16x16/dt0.05/w800_E0.7V_per_A_fwhm1optical_cycle
+800,0.9,0.00569798756,0.005699547205,Acos8,1,0,z,16x16x16,0.05,complete,693,2.364168546e-05,results,,/viper/u1/gaf/SALMON_data/results/diamond/tddft/xc_TBmBJ/kgrid_16x16x16/dt0.05/w800_E0.9V_per_A_fwhm1optical_cycle
+850,0.3,4.151916855e-06,4.245964997e-06,Acos8,1,0,z,16x16x16,0.05,complete,730.1,6.098867055e-06,results,,/viper/u1/gaf/SALMON_data/results/diamond/tddft/xc_TBmBJ/kgrid_16x16x16/dt0.05/w850_E0.3V_per_A_fwhm1optical_cycle
+850,0.4,3.455612301e-05,3.465317309e-05,Acos8,1,0,z,16x16x16,0.05,complete,730.1,1.265556818e-05,results,,/viper/u1/gaf/SALMON_data/results/diamond/tddft/xc_TBmBJ/kgrid_16x16x16/dt0.05/w850_E0.4V_per_A_fwhm1optical_cycle
+850,0.5,0.0001424706865,0.0001425717491,Acos8,1,0,z,16x16x16,0.05,complete,730.1,1.300233482e-06,results,,/viper/u1/gaf/SALMON_data/results/diamond/tddft/xc_TBmBJ/kgrid_16x16x16/dt0.05/w850_E0.5V_per_A_fwhm1optical_cycle
+900,0.03,1.764302902e-11,9.477669624e-08,Acos8,1,0,z,16x16x16,0.05,complete,767.15,4.275261463e-08,results,,/viper/u1/gaf/SALMON_data/results/diamond/tddft/xc_TBmBJ/kgrid_16x16x16/dt0.05/w900_E0.03V_per_A_fwhm1optical_cycle
+900,0.3,3.200298141e-06,3.299282288e-06,Acos8,1,0,z,16x16x16,0.05,complete,767.15,3.090211646e-06,results,,/viper/u1/gaf/SALMON_data/results/diamond/tddft/xc_TBmBJ/kgrid_16x16x16/dt0.05/w900_E0.3V_per_A_fwhm1optical_cycle
+900,0.4,2.575153098e-05,2.585348554e-05,Acos8,1,0,z,16x16x16,0.05,complete,767.15,1.305455235e-05,results,,/viper/u1/gaf/SALMON_data/results/diamond/tddft/xc_TBmBJ/kgrid_16x16x16/dt0.05/w900_E0.4V_per_A_fwhm1optical_cycle
+900,0.5,0.0001400386279,0.0001401448427,Acos8,1,0,z,16x16x16,0.05,complete,767.15,1.374736831e-05,results,,/viper/u1/gaf/SALMON_data/results/diamond/tddft/xc_TBmBJ/kgrid_16x16x16/dt0.05/w900_E0.5V_per_A_fwhm1optical_cycle
+900,0.7,0.001243644594,0.001243798327,Acos8,1,0,z,16x16x16,0.05,complete,767.15,3.78719899e-05,results,,/viper/u1/gaf/SALMON_data/results/diamond/tddft/xc_TBmBJ/kgrid_16x16x16/dt0.05/w900_E0.7V_per_A_fwhm1optical_cycle
+900,0.9,0.005170674671,0.005172950615,Acos8,1,0,z,16x16x16,0.05,complete,767.15,3.855868977e-06,results,,/viper/u1/gaf/SALMON_data/results/diamond/tddft/xc_TBmBJ/kgrid_16x16x16/dt0.05/w900_E0.9V_per_A_fwhm1optical_cycle
+950,0.3,2.395489087e-06,2.499127534e-06,Acos8,1,0,z,16x16x16,0.05,complete,804.2,8.37596438e-06,results,,/viper/u1/gaf/SALMON_data/results/diamond/tddft/xc_TBmBJ/kgrid_16x16x16/dt0.05/w950_E0.3V_per_A_fwhm1optical_cycle
+950,0.4,2.726594037e-05,2.737280054e-05,Acos8,1,0,z,16x16x16,0.05,complete,804.2,2.73627136e-06,results,,/viper/u1/gaf/SALMON_data/results/diamond/tddft/xc_TBmBJ/kgrid_16x16x16/dt0.05/w950_E0.4V_per_A_fwhm1optical_cycle
+950,0.5,0.000152269332,0.0001523806076,Acos8,1,0,z,16x16x16,0.05,complete,804.2,1.905265428e-05,results,,/viper/u1/gaf/SALMON_data/results/diamond/tddft/xc_TBmBJ/kgrid_16x16x16/dt0.05/w950_E0.5V_per_A_fwhm1optical_cycle
+1000,0.03,1.3455445e-11,9.759874643e-08,Acos8,1,0,z,16x16x16,0.05,incomplete,790,2.674103691e-08,results,,/viper/u1/gaf/SALMON_data/results/diamond/tddft/xc_TBmBJ/kgrid_16x16x16/dt0.05/w1000_E0.03V_per_A_fwhm1optical_cycle
+1000,0.3,2.502850877e-06,2.611159674e-06,Acos8,1,0,z,16x16x16,0.05,complete,841.25,6.420849985e-06,results,,/viper/u1/gaf/SALMON_data/results/diamond/tddft/xc_TBmBJ/kgrid_16x16x16/dt0.05/w1000_E0.3V_per_A_fwhm1optical_cycle
+1000,0.4,2.840722709e-05,2.851897735e-05,Acos8,1,0,z,16x16x16,0.05,complete,841.25,9.034804361e-06,results,,/viper/u1/gaf/SALMON_data/results/diamond/tddft/xc_TBmBJ/kgrid_16x16x16/dt0.05/w1000_E0.4V_per_A_fwhm1optical_cycle
+1000,0.5,0.0001146622648,0.0001147785739,Acos8,1,0,z,16x16x16,0.05,complete,841.25,4.007348004e-07,results,,/viper/u1/gaf/SALMON_data/results/diamond/tddft/xc_TBmBJ/kgrid_16x16x16/dt0.05/w1000_E0.5V_per_A_fwhm1optical_cycle
+1000,0.7,0.001103666152,0.001103848377,Acos8,1,0,z,16x16x16,0.05,complete,841.25,2.917701651e-06,results,,/viper/u1/gaf/SALMON_data/results/diamond/tddft/xc_TBmBJ/kgrid_16x16x16/dt0.05/w1000_E0.7V_per_A_fwhm1optical_cycle
+1000,0.9,0.005302345005,0.005305466352,Acos8,1,0,z,16x16x16,0.05,incomplete,815,1.592159757e-05,"archive: scratch-only run (purged), from diamond_xc_TBmBJ_ptmp.csv git blob 3b30d5a",plateau from t~600 a.u. (flat to 1e-4); consistent with 800/900 nm at 0.9 V/A and the E0 trend at 1000 nm,/ptmp/gaf/SALMON_tddft/diamond/xc_TBmBJ/kgrid_16x16x16/dt0.05/w1000_E0.9V_per_A_fwhm1optical_cycle
+1050,0.3,2.560496078e-06,2.673564551e-06,Acos8,1,0,z,16x16x16,0.05,complete,878.3,3.843104595e-06,results,,/viper/u1/gaf/SALMON_data/results/diamond/tddft/xc_TBmBJ/kgrid_16x16x16/dt0.05/w1050_E0.3V_per_A_fwhm1optical_cycle
+1050,0.4,1.966013305e-05,1.977678133e-05,Acos8,1,0,z,16x16x16,0.05,complete,878.3,8.044805575e-06,results,,/viper/u1/gaf/SALMON_data/results/diamond/tddft/xc_TBmBJ/kgrid_16x16x16/dt0.05/w1050_E0.4V_per_A_fwhm1optical_cycle
+1050,0.5,9.557251538e-05,9.56939041e-05,Acos8,1,0,z,16x16x16,0.05,complete,878.3,4.944731367e-06,results,,/viper/u1/gaf/SALMON_data/results/diamond/tddft/xc_TBmBJ/kgrid_16x16x16/dt0.05/w1050_E0.5V_per_A_fwhm1optical_cycle
+1200,0.7,0.001367854018,0.001368069739,Acos8,1,0,z,16x16x16,0.05,incomplete,775,0.0001248768214,"archive: scratch-only run (purged), from diamond_xc_TBmBJ_ptmp.csv git blob 3b30d5a","run ended at 775 a.u. (planned ~990), after the pulse; n_e changes 0.2% over the last 100 a.u.",/ptmp/gaf/SALMON_tddft/diamond/xc_TBmBJ/kgrid_16x16x16/dt0.05/w1200_E0.7V_per_A_fwhm1optical_cycle

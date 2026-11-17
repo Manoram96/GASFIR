@@ -1,199 +1,143 @@
-Parameter Fitting
-=================
+Fitting parameters
+==================
 
-.. note::
+End to end
+----------
 
-   Parameter fitting requires the retrieval extras::
+.. code-block:: bash
 
-      pip install gasfir[retrieval]
+   python benchmarks/scan_retrieval.py --medium H \
+       --calibrate --cma-evals 600 \
+       --phases global,local,mcmc --mcmc-steps 400 --val-buckets 32
 
-   All fitting-related imports come from :mod:`gasfir.fitting` or
-   :mod:`gasfir.retrieval`, **not** from the top-level ``gasfir`` namespace.
+That runs the whole pipeline and writes everything to
+``benchmarks/validation_H/``: the corner plot, the walker traces, the chain, the
+cross-tables in text and LaTeX, and a compilable report.
 
-   Results are saved to ``<medium_name>/`` by default (JSON, HDF5 chain,
-   corner plot, trace plot, LaTeX summary).
+Doing it by hand
+----------------
 
-Automated Pipeline (recommended)
----------------------------------
-
-:func:`~gasfir.retrieval.retrieve` runs the full
-CMA-ES → least-squares → emcee pipeline.  After each phase it prints
-progress and a fit report using :func:`lmfit.fit_report`.
-
-**Known medium** — initial guess and bounds from the stored reference:
+``table`` is a pandas DataFrame of pulses and measured yields, as in
+:doc:`basic_usage`.
 
 .. code-block:: python
 
-    import pandas as pd
-    from gasfir import create_pulse
-    from gasfir.retrieval import RetrievalConfig, retrieve
+   import jax
+   from gasfir import KernelParams, ionization_probability_batch
+   from gasfir.datasets import build_dataset
+   from gasfir.retrieval import Parameters, RetrievalConfig, retrieve
 
-    data = pd.DataFrame({
-        "pulses": [create_pulse(800, I, 0, 6) for I in intensities],
-        "Y":      measured_probabilities,
-    })
+   ds = build_dataset(table, dt=2.0, dT="auto")
 
-    cfg = RetrievalConfig(
-        medium_name="Hydrogen_SFA",   # output saved to ./Hydrogen_SFA/
-        emcee_nsteps=3000,
-        latex_mapping={"E_g": r"$E_g$ [a.u.]", "a1": r"$a_1$"},
-    )
-    result = retrieve(data_NA=data, config=cfg)
+   @jax.jit
+   def residual(values):
+       p = KernelParams(E_g=0.5, **{k: v for k, v in values.items() if k != "E_g"})
+       model = ionization_probability_batch(ds.fields, ds.grid, p,
+                                           chunk_size="auto")
+       return (model - ds.target) / ds.sigma
 
-After the LS phase the pipeline automatically prints a Nσ comparison of
-fitted values against stored reference parameters.  After emcee it saves:
+   params = Parameters()
+   params.add("a1", 3.5, vary=False)
+   params.add("a4", -0.5, vary=False)
+   params.add("a0", 6.5, vary=True, min=0.1, max=1e4)
+   params.add("a2", 3.4, vary=True, min=-5.0, max=20.0)
+   params.add("a3", 3.2, vary=True, min=-5.0, max=20.0)
 
-* ``<name>_publication_corner.pdf``
-* ``<name>_trace.pdf``
-* ``<name>_fit_summary.tex``
-* ``<name>_retrieval_result.json``
+   result = retrieve(residual, params,
+                     RetrievalConfig(medium_name="H", verbose=True,
+                                     max_grid_elements=ds.grid.n_T * ds.grid.n_t),
+                     phases="global,local,mcmc")
 
-**Atom cold start** — E_g looked up from the NIST atomic database:
+``a1`` and ``a4`` are held fixed above, as they are in the published parameter
+sets, because that keeps the problem well conditioned.  Freeing them gives a
+better fit, but ``a4`` and :math:`\log a_0` then trade off almost perfectly
+against each other, so ``a0`` can no longer be quoted on its own.  See
+:doc:`../user_guide/parameters` for what each parameter does.
 
-.. code-block:: python
+``max_grid_elements`` lets the planner make a memory-based decision instead of a
+conservative guess -- it cannot see inside an opaque ``residual``.
 
-    # No initial_params needed; E_g resolved automatically for known elements
-    cfg = RetrievalConfig(medium_name="Kr", cma_maxiter=5000)
-    result = retrieve(data_NA=data, config=cfg)
+Fitting on a log scale
+----------------------
 
-**Crystal cold start** — E_g must always be supplied for crystals:
-
-.. code-block:: python
-
-    cfg = RetrievalConfig(
-        medium_name="MyNewCrystal",
-        initial_params={"E_g": 0.30},   # a.u. — only required field
-        is_crystal=True,
-        ret_electron_density=True,       # Y is electron density, not P
-        cma_maxiter=5000,
-    )
-    result = retrieve(data_NA=data, config=cfg)
-
-RetrievalConfig key options
------------------------------
-
-.. list-table::
-   :header-rows: 1
-   :widths: 25 10 65
-
-   * - Option
-     - Default
-     - Description
-   * - ``medium_name``
-     - ``"unknown"``
-     - Used for output file names and stored-parameter lookup
-   * - ``output_dir``
-     - ``None``
-     - Defaults to ``./medium_name/``
-   * - ``initial_params``
-     - ``None``
-     - Dict of starting values; overrides stored params; only ``E_g``
-       is required for cold start
-   * - ``fixed_params``
-     - ``None``
-     - Names to hold fixed (default: ``["E_g"]`` for atoms,
-       ``["a4"]`` for crystals)
-   * - ``is_crystal``
-     - ``False``
-     - Enables ``m_eff`` as free parameter and crystal cold-start bounds
-   * - ``ret_electron_density``
-     - ``False``
-     - Fit electron density instead of ionisation probability
-   * - ``relative_bound``
-     - ``5.0``
-     - Search range = ``[val − 5|val|, val + 5|val|]``
-   * - ``global_method``
-     - ``"cma"``
-     - ``"cma"`` or ``"differential_evolution"``
-   * - ``cma_maxiter``
-     - ``10000``
-     - CMA-ES evaluation budget (plateau-stopped early when flat)
-   * - ``emcee_nsteps``
-     - ``3000``
-     - MCMC steps per walker
-   * - ``latex_mapping``
-     - ``None``
-     - ``{name: latex_string}`` for axis labels in plots and .tex output
-
-Post-processing an existing chain
-----------------------------------
-
-Reload a chain and apply transformations (drop/derive variables, re-snap):
+``a0`` is a pure amplitude spanning decades.  CMA-ES normalises to the unit cube,
+so ``a0 = 100`` inside the linear ``[0.1, 1e4]`` box above sits at 0.01, and most
+of the initial population clips against the wall -- the wide box is decorative
+rather than free.  Fit :math:`\log_{10} a_0` over the same range instead, and
+convert back inside the residual:
 
 .. code-block:: python
 
-    from gasfir.retrieval import post_process_mcmc
+   @jax.jit
+   def residual(values):
+       values = dict(values)
+       values["a0"] = 10.0 ** values.pop("log10_a0")
+       p = KernelParams(E_g=0.5, **{k: v for k, v in values.items() if k != "E_g"})
+       model = ionization_probability_batch(ds.fields, ds.grid, p,
+                                           chunk_size="auto")
+       return (model - ds.target) / ds.sigma
 
-    post_process_mcmc(
-        medium_name="Diamond_TBmBJ",
-        output_dir="Diamond_TBmBJ",
-        original_stored_params={"E_g": 0.235, "a1": 14, "a2": 1.7,
-                                 "a3": -3.0, "a0_per_au3": 0.35,
-                                 "m_eff": 0.115, "lattice_constant_au": 6.74},
-        drop_vars=["a0"],
-        derived_exprs={"a0_per_au3": "a0 / 6.74**3"},
-        latex_mapping={"E_g": r"$E_g$ [a.u.]", "m_eff": r"$m_\mathrm{eff}$"},
-        is_crystal=True,
-    )
+   params = Parameters()
+   params.add("a1", 3.5, vary=False)
+   params.add("a4", -0.5, vary=False)
+   params.add("log10_a0", 0.8, vary=True, min=-1.0, max=4.0)
+   params.add("a2", 3.4, vary=True, min=-5.0, max=20.0)
+   params.add("a3", 3.2, vary=True, min=-5.0, max=20.0)
 
-Simultaneous Fit to QS and Non-Adiabatic Data
-----------------------------------------------
+Error bars convert as :math:`\sigma_{a_0} = a_0 \ln 10 \; \sigma_{\log_{10}a_0}`.
 
-Pass ``data_QS`` to concatenate quasi-static residuals:
-
-.. code-block:: python
-
-    from gasfir.retrieval import RetrievalConfig, retrieve
-    import numpy as np
-
-    qs_data = pd.DataFrame({
-        "field": field_amplitudes,
-        "Y":     np.log(qs_rates),
-    })
-
-    cfg = RetrievalConfig(medium_name="Hydrogen_SFA", simultaneous=True)
-    result = retrieve(data_NA=data, data_QS=qs_data, config=cfg)
-
-Low-level: residual function + manual lmfit
--------------------------------------------
-
-For custom optimisers or more control:
+Reading the result
+------------------
 
 .. code-block:: python
 
-    import lmfit
-    from gasfir.fitting import ret_residual_function
+   print(result.chisqr, result.redchi)
+   for k in result.var_names:
+       p = result.params[k]
+       print(f"{k:10s} {p.value:12.6g} +/- {p.stderr:.4g}")
 
-    residual = ret_residual_function(data, uncertainty_Nadiabatic=0.05)
+   # the correlations matter more than the widths
+   import numpy as np
+   sd = np.sqrt(np.diag(result.covar))
+   print(result.covar / np.outer(sd, sd))
 
-    p = lmfit.Parameters()
-    p.add("E_g", value=0.5, vary=False)
-    p.add("a0",  value=5.0, min=0.01)
-    p.add("a1",  value=3.5, min=0.1)
-    p.add("a2",  value=2.0, min=0.0)
-    p.add("a3",  value=1.0)
-    p.add("a4",  value=0.0, vary=False)
+.. warning::
 
-    result = lmfit.minimize(residual, p, method="least_squares")
-    lmfit.report_fit(result)
+   A narrow error bar on a strongly correlated parameter describes a *valley*, not
+   a point.  Check the correlation matrix before quoting any single value, and
+   prefer the corner plot: it shows the degenerate directions directly, which a
+   1-D scan holding the others fixed cannot.
 
-Uncertainty Quantification with emcee
---------------------------------------
+Resuming a chain
+----------------
 
-Use the automated pipeline — emcee runs automatically after LS.  For
-process-level walker parallelism:
+With ``output_dir`` set, the local optimum is saved before sampling starts, and
+the chain is checkpointed while it runs.  A run that crashed, or stopped before
+the chain converged, can pick up from both:
 
 .. code-block:: python
 
-    from gasfir.retrieval import RetrievalConfig, retrieve, make_emcee_pool
+   from gasfir.retrieval import load_result
 
-    cfg = RetrievalConfig(medium_name="Hydrogen_SFA", emcee_nsteps=3000)
+   start = load_result("fit_H/H_local_result.json").params
 
-    pool = make_emcee_pool()          # each worker sets NUMBA_NUM_THREADS=1
-    cfg.emcee_pool = pool
-    result = retrieve(data_NA=data, config=cfg)
-    pool.close(); pool.join()
+   config = RetrievalConfig(medium_name="H", output_dir="fit_H",
+                            mcmc_resume=True)
+   result = retrieve(residual, start, config, phases="local,mcmc")
 
-    for name in result.var_names:
-        v = result.params[name]
-        print(f"  {name} = {v.value:.4g} ± {v.stderr:.2g}")
+Keep ``local`` in the phases.  Starting from the optimum it converges in a few
+steps, and the sampler needs the scale it computes: the noise is widened by
+:math:`\sqrt{\chi^2_\nu}` when ``scale_covar`` is on, and without that step the
+continued chain would sample a different posterior from the one it started.
+Resuming needs the HDF5 chain writer (``h5py``, in the ``inference`` extra); the
+``.npz`` fallback checkpoints but cannot resume.
+
+Re-scoring a stored fit
+-----------------------
+
+The optimum is saved, so asking a new question of it does not mean refitting:
+
+.. code-block:: bash
+
+   # re-score a stored fit against a changed held-out set
+   python benchmarks/scan_retrieval.py --medium H --validate-only

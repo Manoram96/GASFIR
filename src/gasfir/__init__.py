@@ -1,116 +1,187 @@
-"""GASFIR: General Approximator for Strong-Field Ionization Rates.
+"""GASFIR: General Approximator for Strong Field Ionization Rates.
 
-Python implementation of the ionization-rate retrieval framework introduced in:
+Implementation of the GASFIR model (Agarwal, Scrinzi & Yakovlev, PRA 113,
+L021101, 2026) built on JAX for exact forward-mode automatic differentiation,
+batched vectorization, and parameter retrieval across atoms and solids.
 
-    Agarwal, Scrinzi & Yakovlev,
-    "General approximator for strong-field ionization rates",
-    Physical Review A 113, L021101 (2026).
-    https://doi.org/10.1103/vxgm-kdtt
+The layered design keeps recomputation minimal across an optimisation loop::
 
-GASFIR retrieves sub-optical-cycle ionization dynamics from ionization
-probabilities of few-cycle laser pulses.  The five-parameter kernel
+    Layer 0  Pulse             pulse parameters (differentiable leaves)
+    Layer 1  PulseFields       dense-grid A, E, int A, tensor integrals  <- computed ONCE
+    Layer 2  ContractedFields  m_eff / alpha contracted into the dense arrays  <- O(n_dense)
+    Layer 3  kernel            the (n_T x n_t) hot loop                  <- per evaluation
 
-    K(t, T) = E₊ E₋ exp{iT[2Iₚ + σ²_A(t,T)]} f(t, T)
-
-provides a versatile framework within and beyond the strong-field approximation.
-
-Three calculation methods are provided:
-
-1. GASFIR — semi-analytic kernel (Eqs. 2, 3, 7 of the paper)
-2. Exact SFA — full numerical saddle-point integration
-3. QS — quasistatic (tunneling) limit; connects to ADK/PPT theory
-
-Core install (``pip install gasfir``)
---------------------------------------
-Ionization rates, probabilities, pulse creation, unit conversions, and
-parameter retrieval — all without lmfit or any sampling library.
-
-Fitting & retrieval (``pip install gasfir[retrieval]``)
----------------------------------------------------------
-Parameter fitting, uncertainty quantification (emcee), and the full
-DE / CMA-ES → least-squares → MCMC pipeline::
-
-    from gasfir.retrieval import RetrievalConfig, retrieve
-    from gasfir.fitting import ret_residual_function
-
-Example:
-    >>> from gasfir import create_pulse, get_diabatic_ionization_probability, get_parameters
-    >>> laser = create_pulse(800, 1e14, 0, 6)
-    >>> params = get_parameters("Hydrogen_SFA")
-    >>> prob = get_diabatic_ionization_probability(pulse=laser, param_dict=params)
+Only Layer 3 (and the trivial Layer 2 contraction) reruns when kernel
+parameters change; Layer 1 is reused untouched.
 """
 
-from importlib.metadata import PackageNotFoundError, version
+# x64 MUST be enabled before anything touches a device.  The kernel differences
+# large cumulative integrals divided by small T; float32 silently destroys it.
+# XLA fast-math, on by default.  Set here rather than inside a function because
+# XLA reads XLA_FLAGS when the backend initialises, which happens on the first
+# computation -- so this has to run before any of it.  Fast-math lets the
+# compiler reorder and approximate floating-point arithmetic for speed; the
+# resulting change in the probability is far below the 1e-3 accuracy the grid
+# is sized for (see gasfir.resources.FAST_MATH_FLAGS).
+# GASFIR_NO_FAST_MATH=1 disables it.
+from .resources import enable_fast_math as _enable_fast_math  # noqa: E402
 
-# Resolve the installed package version (falls back to "unknown" for an
-# editable/source checkout that was never installed).
-try:
-    __version__ = version("gasfir")
-except PackageNotFoundError:
-    __version__ = "unknown"
+_enable_fast_math()
 
-# ---------------------------------------------------------------------------
-# Core public API  (no optional dependencies required)
-# ---------------------------------------------------------------------------
+import jax as _jax
 
-from ._atomic_data import get_ionization_potential
-from ._parameter_store import (
-    _save_parameters,
+_jax.config.update("jax_enable_x64", True)
+
+# Persistent compilation cache, on NODE-LOCAL storage only -- /dev/shm (RAM)
+# where available, else $SLURM_TMPDIR/$TMPDIR.  Never $HOME, so a cluster job
+# cannot end up hammering a shared parallel filesystem.  See
+# _compilation_cache.py for why jit's own in-RAM cache is not sufficient
+# (it is lost when the process exits, so every new process would recompile
+# each distinct combination of function, array shapes and static arguments).
+# GASFIR_NO_CACHE=1 disables it.
+from ._compilation_cache import configure_compilation_cache  # noqa: E402
+
+configure_compilation_cache()
+
+del _jax
+
+from .atomic_data import (  # noqa: E402
+    ALPHA_POL,
+    IONIZATION_POTENTIALS_EV,
+    IP_EV,
+    IONIZATION_POTENTIALS_eV,
+    get_ionization_potential,
+    get_polarizability,
+    list_elements,
+)
+from .grids import Grid, grid_for_pulses  # noqa: E402
+from .kernel import KernelParams, gasfir_M  # noqa: E402
+from .normalization import (  # noqa: E402
+    A0_PER_ATOM_BOUNDS,
+    Cell,
+    CellRequiredError,
+    convert_units,
+    gap_bounds,
+)
+from .observables import (  # noqa: E402
+    ionization_probability,
+    ionization_probability_batch,
+    ionization_rate,
+    ionization_rate_batch,
+    prepare,
+    prepare_batch,
+    probability_from_pulse,
+    rate_from_pulse,
+)
+from .parameter_sets import (  # noqa: E402
+    PARAMETER_ALIASES,
+    PARAMETER_SETS,
+    ParameterSet,
     get_parameters,
+    list_parameters,
 )
-from .kernels import (
-    Kernel_jit,
-    get_diabatic_ionization_probability,
-    get_diabatic_ionization_probability_vec,
-    get_diabatic_ionization_rate,
-    get_probability_quasi_static_limit,
-    get_quasi_static_rate_for_field,
-    get_rate_quasi_static_limit,
-    precompute_pulse_batch,
-    ret_gasfir_P_for_dataFrame,
-)
-from .pulse import TIPTOE  # pump-probe delay scanner
-from .pulse import (
-    AtomicUnits,
+from .pulses import (  # noqa: E402
+    NPS,
+    TIPTOE,
+    ContractedFields,
     CosNPulse,
     DataPulse,
-    EllipticalCosNPulse,
-    OptCyc_au,
-    Pulse,
+    FlatFrequencyPulse,
+    FlatTopPulse,
+    PolarizedPulse,
+    PulseFields,
+    PumpProbe,
+    PumpProbeBatch,
+    SincPulse,
+    SumOfPulses,
+    contract_medium,
+    create_circular_pulse,
+    create_elliptical_pulse,
+    create_flattop_pulse,
     create_pulse,
-    ret_pulse_from_pandas_table,
+    flatTopPulse,
+    precompute_fields,
+    resolve_polarization,
 )
+from .quadrature import cumulative_simpson, integrate_oscillating, simpson  # noqa: E402
+from .resources import ExecutionPlan, SystemProfile, detect, plan_kernel  # noqa: E402
+from .retrieval import (  # noqa: E402
+    Parameter,
+    Parameters,
+    RetrievalConfig,
+    RetrievalResult,
+    retrieve,
+    setup_parameters,
+)
+from .units import AtomicUnits, OptCyc_au, optical_cycles_to_au  # noqa: E402
 
-# ---------------------------------------------------------------------------
-# gasfir.fitting and gasfir.retrieval are intentionally NOT imported here.
-# Install gasfir[retrieval] and then:
-#
-#   from gasfir.fitting   import ret_residual_function, residual_P, ...
-#   from gasfir.retrieval import RetrievalConfig, retrieve, ...
-# ---------------------------------------------------------------------------
+__version__ = "2.0.0"
 
 __all__ = [
-    # pulse
+    "A0_PER_ATOM_BOUNDS",
+    "ALPHA_POL",
     "AtomicUnits",
-    "Pulse",
+    "Cell",
+    "CellRequiredError",
+    "ContractedFields",
     "CosNPulse",
     "DataPulse",
-    "TIPTOE",
-    "EllipticalCosNPulse",
-    "create_pulse",
+    "ExecutionPlan",
+    "FlatFrequencyPulse",
+    "FlatTopPulse",
+    "Grid",
+    "IONIZATION_POTENTIALS_EV",
+    "IONIZATION_POTENTIALS_eV",
+    "IP_EV",
+    "KernelParams",
+    "NPS",
     "OptCyc_au",
-    "ret_pulse_from_pandas_table",
-    # kernels
-    "Kernel_jit",
-    "get_diabatic_ionization_rate",
-    "get_diabatic_ionization_probability",
-    "get_diabatic_ionization_probability_vec",
-    "get_rate_quasi_static_limit",
-    "get_probability_quasi_static_limit",
-    "get_quasi_static_rate_for_field",
-    "precompute_pulse_batch",
-    "ret_gasfir_P_for_dataFrame",
-    # parameters
-    "get_parameters",
+    "PARAMETER_ALIASES",
+    "PARAMETER_SETS",
+    "Parameter",
+    "ParameterSet",
+    "Parameters",
+    "PolarizedPulse",
+    "PulseFields",
+    "PumpProbe",
+    "PumpProbeBatch",
+    "RetrievalConfig",
+    "RetrievalResult",
+    "SincPulse",
+    "SumOfPulses",
+    "SystemProfile",
+    "TIPTOE",
+    "contract_medium",
+    "convert_units",
+    "create_circular_pulse",
+    "create_elliptical_pulse",
+    "create_flattop_pulse",
+    "create_pulse",
+    "cumulative_simpson",
+    "detect",
+    "flatTopPulse",
+    "gap_bounds",
+    "gasfir_M",
     "get_ionization_potential",
+    "get_parameters",
+    "get_polarizability",
+    "grid_for_pulses",
+    "integrate_oscillating",
+    "ionization_probability",
+    "ionization_probability_batch",
+    "ionization_rate",
+    "ionization_rate_batch",
+    "list_elements",
+    "list_parameters",
+    "optical_cycles_to_au",
+    "plan_kernel",
+    "precompute_fields",
+    "prepare",
+    "prepare_batch",
+    "probability_from_pulse",
+    "rate_from_pulse",
+    "resolve_polarization",
+    "retrieve",
+    "setup_parameters",
+    "simpson",
 ]
