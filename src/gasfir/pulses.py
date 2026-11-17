@@ -12,8 +12,8 @@ A pulse is defined by **one** function: the vector potential ``A(t)``, returning
 
 The quadratic quantities are genuine *integrals* of nonlinear functions of the
 field; autodiff cannot produce them, so quadrature is unavoidable.  Using it
-also means the pole-ridden closed forms of v1 ``cosN_envelope_analytical``
-are not needed at all -- they survive only as a test oracle.
+also means v1's closed forms (``cosN_envelope_analytical``), which contain
+poles that need special handling, are not needed.
 
 The integrals are stored as **tensors**, not pre-contracted scalars.  That is
 deliberate: the effective-mass and polarisability tensors carry fitted
@@ -1100,11 +1100,11 @@ def _cumulative_detrended(y: jnp.ndarray, t: jnp.ndarray) -> jnp.ndarray:
 DEFAULT_REFINE = 4
 """Default quadrature refinement.
 
-Measured against the v1 analytic ``cos8`` integrals: ``refine=1`` gives
-~2e-9 relative on ``int A dt``, ``refine=4`` ~1e-12, at a cost that is linear in
-``refine`` and paid once per pulse.  4 puts the quadrature error far below the
-~1e-8 floor set by v1's fast-math reassociation, so it is never the
-limiting term.
+The cumulative Simpson error of the field integrals falls as ``refine**-4``,
+while the cost grows only linearly in ``refine`` and is paid once per pulse,
+not in the ``(n_T, n_t)`` kernel.  A modest refinement therefore makes the
+quadrature of the fields a negligible error source next to the ``dT``
+discretisation of the kernel, which is what the grid is sized for.
 """
 
 
@@ -1897,8 +1897,9 @@ class PumpProbe:
         default: each delay carries the full refined dense-grid field pipeline,
         and vectorising a long delay scan (a fine ``oversample`` over a wide
         overlap window easily reaches thousands of delays) through that
-        pipeline in a single call exhausts process memory -- observed as the
-        OS killing the machine, not a Python ``MemoryError``.  See
+        pipeline in a single call exhausts process memory.  That failure is
+        the operating system killing the process, not a Python
+        ``MemoryError`` that could be caught.  See
         :func:`gasfir.resources.plan_delay_chunk`.
 
         Args:

@@ -42,13 +42,16 @@ from typing import NamedTuple
 
 import jax.numpy as jnp
 
-#: Bake the index constants below this many kernel elements per pulse; above it
-#: XLA's constant folding of the ``(n_T, n_t)`` gather dominates compile time.
-#: Measured: at 0.93M elements/pulse baking is 10.8% faster at runtime (7/7
-#: interleaved A/B rounds) and compiles in 2.6 s; at 6.34M runtime is within
-#: noise but compile hits 45 s against 1.7 s.  The runtime edge is small and
-#: bounded, the compile blowup is not, so the threshold sits where baking stops
-#: paying rather than where it breaks.
+#: Grid size (``n_T * n_t`` points per pulse) up to which the kernel's index
+#: arrays are "baked".  For each ``(t, T)`` grid point the kernel reads the
+#: field at ``t + T`` and ``t - T`` through integer index arrays.  On grids up
+#: to this size those arrays are computed once in NumPy and embedded in the
+#: compiled program as constants, which makes each evaluation faster.  Above
+#: it they are computed inside the program on every call instead, because very
+#: large embedded constants make compilation slow while the run-time gain stays
+#: small.  The environment variable ``GASFIR_INDEX_MODE`` (``"baked"`` or any
+#: other value, e.g. ``"traced"``) overrides this choice.
+#: ``benchmarks/profile_hotpath.py`` compares the two on a given machine.
 BAKE_INDEX_MAX_ELEMENTS = 2_000_000
 
 
@@ -63,10 +66,10 @@ class KernelParams(NamedTuple):
     ``m_eff`` and ``alpha_pol`` live here, not outside, because they are
     **fitted** like everything else (every solid-state parameter set varies
     ``m_eff``).  Keeping them here is what lets ``jax.grad`` reach them.  The
-    contraction they drive is only ``O(n_dense)`` -- measured at 0.12 ms against
-    a 4.05 ms kernel -- so doing it inside every evaluation costs ~3% and keeps
-    them differentiable.  What stays cached is the expensive part: the *tensor*
-    field integrals in :class:`~gasfir.pulses.PulseFields`.
+    contraction they drive is only ``O(n_dense)``, cheap next to the
+    ``(n_T, n_t)`` kernel itself, so redoing it on every evaluation keeps them
+    differentiable at little cost.  What stays cached is the expensive part:
+    the *tensor* field integrals in :class:`~gasfir.pulses.PulseFields`.
 
     Attributes:
         a0: Overall normalisation.
@@ -199,8 +202,9 @@ def gasfir_bilinear(Ep, Em, term0, u, v, T, params: KernelParams):
 def _apply_medium(fields, params: KernelParams):
     """Contract ``m_eff`` / ``alpha_pol`` into the dense arrays -- ``O(n_dense)``.
 
-    Runs inside the traced region so both are fittable.  Cost is ~3% of a
-    kernel evaluation; the expensive tensor integrals stay cached upstream.
+    Runs inside the differentiated computation so both are fittable.  It is
+    cheap compared with the kernel; the expensive tensor integrals stay cached
+    upstream.
 
     Passing an already-contracted object short-circuits this (fixed medium).
     """
@@ -240,15 +244,14 @@ def kernel_matrices(fields, grid, params: KernelParams):
     T = jnp.asarray(grid.T_grid)[:, None]  # (n_T, 1)
     is_zero = T == 0.0
 
-    # Up to BAKE_INDEX_MAX_ELEMENTS (or with GASFIR_INDEX_MODE=baked) the index
-    # arrays are baked numpy constants; above it they are built from
-    # ``arange`` inside the trace.  Building them in-trace measured 10.8%
-    # slower on a warm residual (7 of 7 interleaved A/B rounds).  With the
-    # persistent compilation cache warm, baking compiles in 2.6 s against
-    # 0.5 s, so the extra 2.1 s is repaid after ~180 evaluations; a
-    # 301-evaluation CMA run saves ~3.6 s net.
-    #
-    # int32 indices gave no measurable gain over int64 (118.9 vs 114.1 ms).
+    # Index arrays tp, tm (positions of t+T and t-T on the dense field grid)
+    # and the mask `valid`.  Up to BAKE_INDEX_MAX_ELEMENTS grid points (or with
+    # GASFIR_INDEX_MODE=baked) they are computed once in NumPy and embedded in
+    # the compiled program as constants: compilation takes a little longer but
+    # every evaluation is faster, which pays off over a fit's many evaluations.
+    # Above the threshold they are rebuilt from ``arange`` on each call, which
+    # keeps compilation fast on very large grids.  See BAKE_INDEX_MAX_ELEMENTS.
+    # The indices keep NumPy's default integer width; int32 gave no speed-up.
     hi = grid.n_dense - 1
     mode = (
         _os.environ.get("GASFIR_INDEX_MODE")
@@ -284,7 +287,8 @@ def kernel_matrices(fields, grid, params: KernelParams):
     d_intE2 = fields.intE2_eff[tp] - fields.intE2_eff[tm]  # (n_T, n_t)
 
     # --- double-where around the 1/(2T) singularity at T = 0 ---------------
-    # At T -> 0 the true limits are Abar -> A(t) and v -> 0; both the Abar and
+    # (Divide by a safe stand-in where T == 0, then mask the result, so neither
+    # the value nor its gradient ever sees 1/0.)  At T -> 0 the true limits are Abar -> A(t) and v -> 0; both the Abar and
     # A2bar terms enter the phase multiplied by T, so forcing them to zero at
     # T == 0 (as v1 does) gives the identical result while keeping the
     # derivative finite.

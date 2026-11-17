@@ -13,9 +13,10 @@ outer            CMA population, MCMC        memory, or whole devices
 ===============  ==========================  ==============================
 
 The distinction that matters: **cores are consumed by the innermost axis
-alone.**  A single pulse on a 1M-element grid already exposes ~10^6-way
-parallelism, which is orders of magnitude more than any CPU has cores, so XLA
-saturates the machine on the ``(n_T, n_t)`` array by itself.  Batching pulses
+alone.**  Every element of a single pulse's ``(n_T, n_t)`` array can be
+computed independently, and a typical grid has far more elements than any CPU
+has cores, so XLA (the compiler JAX runs on) keeps every core busy on that one
+array by itself.  Batching pulses
 or walkers on top of that does not add usable threads on a CPU -- it only
 multiplies the live footprint.  That is why the plan below drives the outer
 axes from *memory* and from *device count*, never from core count.
@@ -74,12 +75,13 @@ __all__ = [
 #: Live bytes per kernel element at peak, counting the temporaries that
 #: ``kernel_matrices`` and ``integrate_oscillating`` hold simultaneously:
 #: roughly a dozen ``(n_T, n_t)`` float64 arrays and half a dozen complex128
-#: ones, minus what XLA manages to fuse.  Counted from the source rather than
-#: measured, and *intended* to be pessimistic -- but it has been caught
-#: under-predicting (a run whose columnwise Jacobian was planned at 3.2 GB
-#: reached 4.8 GB RSS), which is the dangerous direction.  Prefer
-#: :func:`calibrate_bytes_per_element`, which measures the real figure on the
-#: machine that will do the work; this is only the fallback.
+#: ones, minus the intermediates XLA eliminates by merging ("fusing")
+#: consecutive operations into one pass.  Counted from the source rather than
+#: measured, and *intended* to be pessimistic -- but it can under-predict the
+#: real process footprint, which is the dangerous direction.  Prefer
+#: :func:`calibrate_bytes_per_element`, which measures XLA's own figure on the
+#: machine that will do the work and only ever raises this estimate; the
+#: constant is only the fallback.
 BYTES_PER_KERNEL_ELEMENT = 256
 
 #: Fraction of *total* memory to commit when only a total is known.  The rest
@@ -90,23 +92,22 @@ DEFAULT_MEMORY_FRACTION = 0.25
 #: Extra live copies of the kernel working set that forward-mode AD carries.
 #: ``jacfwd`` propagates one tangent per differentiated parameter *alongside*
 #: the primal, so a Jacobian evaluation holds ``1 + n_params`` copies.  Sizing
-#: chunks for the primal alone is what drove this machine into 7.5 GB of swap:
-#: a chunk of 2 on a 6.34M-element grid is 3.2 GB primal but 19.5 GB under a
-#: 5-parameter jacfwd, against 16 GB of RAM.
+#: chunks for the primal alone under-counts a 5-parameter Jacobian six-fold,
+#: enough to turn a chunk that fits comfortably into one that exhausts RAM.
 #:
-#: Set once, before residuals are built -- ``jax.jit`` resolves ``chunk_size
-#: ="auto"`` at trace time, so changing it later has no effect on an already
-#: traced function.
+#: Set once, before residuals are built -- ``chunk_size="auto"`` is resolved
+#: when ``jax.jit`` first compiles the function, so changing it later has no
+#: effect on a function that has already been compiled.
 _TANGENT_WIDTH = 0
 
 
 def set_tangent_width(n: int) -> None:
     """Declare that residuals will be differentiated w.r.t. ``n`` parameters.
 
-    Call before building the residual functions.  Costs almost nothing when
-    over-declared: chunk size barely affects throughput here (measured 951 /
-    1079 / 1014 ms for chunk 2 / 1 / 4 on the largest grid), so a conservative
-    chunk is nearly free while an optimistic one swaps.
+    Call before building the residual functions.  Over-declaring is cheap:
+    on a CPU one pulse already keeps every core busy (see the module
+    docstring), so a smaller pulse chunk costs little throughput, while an
+    under-declared one can exceed RAM and push the machine into swap.
     """
     global _TANGENT_WIDTH
     _TANGENT_WIDTH = max(0, int(n))
@@ -275,9 +276,9 @@ def _detect_memory(platform: str, devices, n_local: int) -> tuple[int, str]:
 
     # psutil reports memory that is actually free right now, which is the
     # honest base: sysconf gives *total*, so budgeting a fraction of it
-    # over-promises on a loaded node (measured here: 7.1 GB available of 17.2
-    # GB total).  A larger fraction of `available` is therefore safer than a
-    # small fraction of `total`.
+    # over-promises on a loaded node, where much of the total is already in
+    # use.  A larger fraction of `available` is therefore safer than a small
+    # fraction of `total`.
     cgroup = _cgroup_memory_limit()
     try:
         import psutil
@@ -429,7 +430,8 @@ def plan_kernel(
 #: ``E_i E_j`` outer products, their cumulative integrals, and XLA's live
 #: temporaries during the scans.  Deliberately conservative -- the cost of a
 #: chunk that is 2x too small is a second dispatch; the cost of one 2x too
-#: large is the OOM killer taking the machine down mid-run (observed).
+#: large is the operating system's out-of-memory (OOM) killer ending the
+#: process mid-run.
 PRECOMPUTE_OVERHEAD = 6.0
 
 
@@ -480,12 +482,12 @@ def plan_delay_chunk(
 #
 # BYTES_PER_KERNEL_ELEMENT is counted from the source and every chunking
 # decision scales with it, so when it is wrong the whole plan is wrong in the
-# same proportion.  It has been observed *under*-predicting: a run whose
-# columnwise Jacobian was predicted to peak at 3.2 GB reached 4.8 GB RSS.
-# Under-prediction is the bad direction -- it over-commits and the job is killed
-# hours in, which on a cluster means the queue time is lost too.
+# same proportion.  It can *under*-predict, and that is the bad direction -- it
+# over-commits and the job is killed hours in, which on a cluster means the
+# queue time is lost too.
 #
-# So measure it, on the machine that will do the work, before committing.
+# So measure it, on the machine that will do the work, before committing; the
+# measurement can only raise the estimate (see calibrate_bytes_per_element).
 
 #: Set by :func:`calibrate_bytes_per_element`; overrides the compiled-in
 #: constant for every subsequent plan.
@@ -610,11 +612,13 @@ def calibrate_bytes_per_element(
         **The result can only raise the estimate, never lower it.**
         Over-predicting memory costs throughput; under-predicting gets the job
         killed.  The measurement is also a lower bound: ``memory_analysis``
-        reports one executable's buffers, while the planner predicts peak
-        *process* memory, which also holds the baked literals, the field
-        constants and the other buckets' executables.  In one measured run an
-        executable's arena was 297 MB while the process reached 4.8 GB.
-        ``min_bytes`` rejects measurements that are implausibly small.
+        reports the buffers of one compiled program, while the planner
+        predicts peak *process* memory, which also holds constant arrays
+        stored inside the compiled programs, the precomputed fields and the
+        other buckets' programs.  The whole process can need many times what
+        one program reports, which is why calibration may raise the built-in
+        estimate but never lower it.  ``min_bytes`` rejects measurements that
+        are implausibly small.
     """
     previous = get_bytes_per_element()
     per_element = []
@@ -733,10 +737,15 @@ def jacobian_mode(
 # XLA fast-math
 # ---------------------------------------------------------------------------
 
-#: The flag set enabled by :func:`enable_fast_math`, chosen from a measured
-#: sweep.  Equivalent to what v1's numba kernel already
-#: compiles with (``reassoc``, ``arcp``, ``nsz``), which is why the port was
-#: 1.39x slower per element without it.
+#: The flag set enabled by :func:`enable_fast_math`.  "Fast-math" relaxes
+#: strict IEEE floating-point rules for speed: the compiler may reorder
+#: operations (reassociation: ``(a + b) + c`` computed as ``a + (b + c)``),
+#: multiply by a reciprocal instead of dividing, use faster approximations of
+#: division and elementary functions, and assume no NaN or Inf occurs.  On
+#: finite values this changes results only by rounding-level amounts.  It
+#: covers what v1's numba kernel already compiles with (``reassoc``, ``arcp``,
+#: ``nsz``); without it the JAX port did the same arithmetic 1.39x slower per
+#: element (``benchmarks/RESULTS_argon_step1.md``).
 #:
 #: The ``honor_*`` flags do nothing on their own -- they only refine what
 #: ``enable_fast_math`` turns on -- so this is close to all-or-nothing.  The
@@ -751,9 +760,9 @@ FAST_MATH_FLAGS = (
     "--xla_cpu_enable_fast_min_max=true",
 )
 
-#: Same, minus the two that relax IEEE special-value semantics.  1.38x of the
-#: 1.51x, with NaN and Inf behaviour untouched -- the conservative choice when a
-#: new parameter regime has not been checked.
+#: Same, minus the two that relax IEEE special-value semantics, so NaN and Inf
+#: behave as usual.  Gives up part of the speed-up; the conservative choice
+#: when a new parameter regime has not been checked.
 FAST_MATH_FLAGS_SAFE = (
     "--xla_cpu_enable_fast_math=true",
     "--xla_cpu_fast_math_honor_division=false",
@@ -765,9 +774,9 @@ FAST_MATH_FLAGS_SAFE = (
 def enable_fast_math(safe: bool = False, force: bool = False) -> Optional[str]:
     """Add the fast-math flags to ``XLA_FLAGS``.  Returns the flags added.
 
-    Measured 1.51x on the kernel with a worst-case 1.37e-6 relative error in the
-    ionization probability across the Argon search box -- 700x below the 1e-3
-    accuracy target the grid is sized for.
+    Fast-math speeds up the kernel; the rounding differences it introduces in
+    the ionization probability are far below the 1e-3 relative accuracy the
+    grid is sized for.
 
     Must run **before the XLA backend initialises**, which happens on the first
     computation.  Importing :mod:`gasfir` does this for you; calling it
@@ -798,7 +807,7 @@ def enable_fast_math(safe: bool = False, force: bool = False) -> Optional[str]:
         try:
             import jax
 
-            # A live backend means flags are already baked in.
+            # A live backend has already read XLA_FLAGS; later flags are ignored.
             if jax.lib.xla_bridge.backends.cache_info().currsize:  # type: ignore[attr-defined]
                 warnings.warn(
                     "gasfir: XLA backend already initialised, so fast-math "

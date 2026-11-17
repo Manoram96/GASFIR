@@ -195,7 +195,7 @@ def prepare(
             tensor.  If a ``(3, 3)`` crystal tensor is supplied, it is automatically
             projected into the pulse's polarization basis via :math:`B^T M^{-1} B`.
             Supplying this (with ``alpha``) pre-contracts for a **fixed**
-            medium, which is ~3% faster per evaluation but makes ``m_eff`` and
+            medium, which saves a cheap per-evaluation step but makes ``m_eff`` and
             ``alpha_pol`` non-fittable.  Use it only for anisotropic media,
             which the scalar ``KernelParams`` fields cannot express, or when
             the medium is genuinely fixed.
@@ -285,7 +285,8 @@ def probability_from_pulse(
 
     Everything -- including the field precompute -- happens inside the traced
     region, so ``jax.grad`` reaches the pulse parameters (intensity, CEP, FWHM,
-    delay).  Costs roughly 2-3x Mode A per evaluation; use :func:`prepare` +
+    delay).  Each evaluation therefore recomputes the dense-grid field
+    integrals and costs more than Mode A; use :func:`prepare` +
     :func:`ionization_probability` when the pulse is fixed and evaluated across
     many parameter sets.
     """
@@ -578,7 +579,8 @@ def ionization_probability_batch(
         return_electron_density: See :func:`ionization_probability`.
         chunk_size: Evaluate this many pulses at a time instead of all at once.
             The kernel is ``(n_T, n_t)`` *per pulse*, so a plain ``vmap`` over a
-            large batch of long pulses can want tens of GB; chunking trades a
+            large batch of long pulses needs memory proportional to
+            ``n_pulses * n_T * n_t`` and can exceed the RAM; chunking trades a
             little parallelism for a bounded footprint.  ``None`` means one
             ``vmap`` over everything; ``"auto"`` sizes the chunk from available
             memory via :func:`gasfir.resources.plan_kernel`.
@@ -654,7 +656,8 @@ def residuals(
     This is the function to hand to a least-squares solver.  Because
     ``n_params`` is small and ``n_pulses`` is large, differentiate it with
     ``jax.jacfwd`` -- forward mode costs ``n_params`` passes and, unlike
-    reverse mode, builds no tape over the ``(n_T, n_t)`` kernel.
+    reverse mode, does not have to store the intermediate ``(n_T, n_t)``
+    kernel arrays for a backward pass.
     """
     model = ionization_probability_batch(
         fields_batch, grid, params, chunk_size=chunk_size

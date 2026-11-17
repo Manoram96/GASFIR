@@ -19,9 +19,10 @@ parameters change; Layer 1 is reused untouched.
 # large cumulative integrals divided by small T; float32 silently destroys it.
 # XLA fast-math, on by default.  Set here rather than inside a function because
 # XLA reads XLA_FLAGS when the backend initialises, which happens on the first
-# computation -- so this has to run before any of it.  Measured 1.51x on the
-# kernel for a worst-case 1.37e-6 relative error in the probability, 700x below
-# the accuracy the grid is sized for.
+# computation -- so this has to run before any of it.  Fast-math lets the
+# compiler reorder and approximate floating-point arithmetic for speed; the
+# resulting change in the probability is far below the 1e-3 accuracy the grid
+# is sized for (see gasfir.resources.FAST_MATH_FLAGS).
 # GASFIR_NO_FAST_MATH=1 disables it.
 from .resources import enable_fast_math as _enable_fast_math  # noqa: E402
 
@@ -35,8 +36,9 @@ _jax.config.update("jax_enable_x64", True)
 # where available, else $SLURM_TMPDIR/$TMPDIR.  Never $HOME, so a cluster job
 # cannot end up hammering a shared parallel filesystem.  See
 # _compilation_cache.py for why jit's own in-RAM cache is not sufficient
-# (it cannot survive process exit, and this suite hits ~1005 distinct
-# compilation signatures).  GASFIR_NO_CACHE=1 disables it.
+# (it is lost when the process exits, so every new process would recompile
+# each distinct combination of function, array shapes and static arguments).
+# GASFIR_NO_CACHE=1 disables it.
 from ._compilation_cache import configure_compilation_cache  # noqa: E402
 
 configure_compilation_cache()

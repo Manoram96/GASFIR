@@ -1,7 +1,9 @@
 """Static grid geometry.
 
-Everything here is *static*: plain Python/NumPy, never a JAX tracer.  Array
-shapes in JAX must be known at trace time, so the grid cannot depend on any
+Everything here is *static*: plain Python/NumPy, never a JAX tracer (the
+symbolic placeholder JAX substitutes for an array while it compiles a
+function).  Array shapes in JAX must be fixed when the function is compiled,
+so the grid cannot depend on any
 quantity we want to differentiate (notably the pulse duration).  Decoupling the
 grid from the pulse is what makes ``d/d(FWHM)`` possible at all.
 
@@ -244,19 +246,21 @@ class Grid:
 #: ``benchmarks/RESULTS_argon_step1.md``.
 DT_LAW_A, DT_LAW_B = 0.0164, 0.409
 
-#: Multiplies the law above.  The law was measured on typical kernels, but how
-#: fine ``dT`` must be also depends on the kernel: a small ``a1`` makes the
-#: integrand vary faster in ``T``.  An SiO2 TBmBJ fit at a1 = 0.34 needed
-#: dT <= 0.0625 where the law gave 0.077-0.087, and the unconverged buckets
-#: lowered chi2 from 35.4 to 23.8 -- an optimum made of discretisation error.
-#: Half the law is converged for a1 >= 0.5 at short wavelengths only: the law
-#: grows with wavelength, the a1 requirement does not.
+#: Multiplies the law above.  The law sees only the pulse, but how fine ``dT``
+#: must be also depends on the kernel parameters: a small ``a1`` makes the
+#: integrand vary faster in ``T`` than the law assumes.  The kernel term
+#: ``(a1 + iT) / (T^2 + a1^2)`` has a peak of half-width ``a1``, so resolving
+#: it needs roughly ``dT <~ a1/4`` whatever the wavelength
+#: (``benchmarks/RESULTS_argon_step1.md``, "a1 has a resolution floor").  An
+#: under-resolved ``dT`` does not fail loudly: it shifts the fitted optimum.
+#: The law is therefore halved, and :data:`DT_MAX` caps the result, because
+#: the law grows with wavelength while the ``a1`` requirement does not.
 DT_SAFETY = 0.5
 
-#: Absolute ceiling on the automatic ``dT``.  At a1 = 0.57 (SiO2 TBmBJ) a
-#: 1400 nm, 0.6 V/A pulse was 34 % off at dT = 0.125 and converged at 0.0625.
-#: The wavelength law alone would allow 0.125-0.143 for long-wavelength
-#: buckets (Si from 900 nm), so the ceiling caps them.
+#: Absolute ceiling on the automatic ``dT``.  The wavelength law, even halved,
+#: allows ``dT`` above this for long-wavelength pulses, which is too coarse
+#: once a fit of a solid explores ``a1`` below about 0.5.  The ceiling holds
+#: every bucket to it; pass ``dT`` explicitly to go finer or coarser.
 DT_MAX = 0.0625
 
 #: Spectral-power percentile used as "the" wavelength.  Not the peak, not the

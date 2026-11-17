@@ -2,7 +2,8 @@
 
 Ported unchanged (values and semantics) from the v1 ``gasfir.utils``.  The
 functions are plain arithmetic and work on Python floats, NumPy arrays and JAX
-tracers alike, so they are safe inside ``jit``.
+tracers (the placeholders JAX uses while compiling) alike, so they are safe
+inside ``jit``.
 """
 
 from __future__ import annotations

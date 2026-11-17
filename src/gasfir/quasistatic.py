@@ -276,10 +276,12 @@ def f_from_moments(mom: Moments, T, params: KernelParams):
 def _cabs(z):
     """``|z|`` for complex ``z`` via ``hypot``, safe at ``z = 0`` under fusion.
 
-    ``jnp.abs`` on complex128 lowers to a scaled ``m*sqrt((re/m)^2 + (im/m)^2)``
-    which XLA's fused CPU codegen evaluates as ``0/0`` at ``z == 0`` -- observed
-    as batch-size-dependent NaNs in :func:`solve_saddle` whenever a Newton step
-    hits exact convergence (``delta == 0``).  ``hypot`` handles the origin.
+    ``jnp.abs`` on complex128 is computed in the scaled form
+    ``m*sqrt((re/m)^2 + (im/m)^2)``.  When the compiler merges it into a larger
+    batched computation on CPU, ``z == 0`` can give ``0/0 = NaN``, and whether
+    it does depends on the batch size.
+    :func:`solve_saddle` hits ``z == 0`` whenever a Newton step converges
+    exactly (``delta == 0``).  ``hypot`` handles the origin.
     """
     return jnp.hypot(jnp.real(z), jnp.imag(z))
 

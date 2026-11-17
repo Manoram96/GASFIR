@@ -124,9 +124,11 @@ def build_dataset(
             from the pulses' own spectrum via
             :func:`~gasfir.grids.dT_for_pulses`, which also switches
             ``exact_window`` on because the resulting ``dT`` need not sit on the
-            integer lattice.  ``"auto"`` was measured at 40 % less work for
-            *better* accuracy than a uniform ``dT`` on a 200-1200 nm scan, since
-            a uniform value has to satisfy the shortest wavelength present.
+            integer lattice.  A uniform ``dT`` has to satisfy the shortest
+            wavelength present, so ``"auto"`` usually does less work; on a
+            51-pulse 200-1200 nm argon scan it needed 40 % fewer kernel
+            elements at slightly better accuracy
+            (``benchmarks/RESULTS_argon_step1.md``).
             Pass a float to pin it -- required for golden-file comparisons,
             which need v1's integer-snapped grid.
         n_pol: Polarization components.

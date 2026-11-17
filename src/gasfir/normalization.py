@@ -28,7 +28,7 @@ proportion to the supercell, so their ratio does not; :math:`\rho_{a_0}` and
 
 Why per atom rather than per volume or per electron
 ---------------------------------------------------
-Measured over the published parameter sets in :mod:`gasfir.parameter_sets`:
+Computed from the published parameter sets in :mod:`gasfir.parameter_sets`:
 the ten atoms and three of the four solids (``Si_TBmBJ`` is discussed below):
 
 ==========================  =====================  ========
@@ -80,8 +80,8 @@ BOHR_PER_ANGSTROM = 1.8897261246257702
 #: Half-width of the ``E_g`` search window for a solid, in eV.
 #:
 #: The direct gap at :math:`\Gamma` is normally known, at least from the band
-#: structure the TDDFT run used, so ``E_g`` does not need a multiplicative range like ``[E_g/5, 5 E_g]``.  Three
-#: eV is wide enough to absorb the usual disagreement between an experimental
+#: structure the TDDFT run used, so ``E_g`` does not need a multiplicative
+#: range like ``[E_g/5, 5 E_g]``.  Three eV is wide enough to absorb the usual disagreement between an experimental
 #: gap and whatever the exchange-correlation functional produced, and narrow
 #: enough to keep the global search out of regions the band structure excludes.
 GAP_WINDOW_EV = 3.0
@@ -89,9 +89,8 @@ GAP_WINDOW_EV = 3.0
 #: Default ``(min, max)`` for ``a0`` **per atom**.
 #:
 #: Everything published except Si sits in 0.82--16.4 (see the table above).
-#: The upper end is high enough to include Si TBmBJ: the v1 Si sets, at 1919
-#: and 3379 per atom, fit its 101 points at red-chi2 15 and 7, while a cold
-#: start capped at 100 per atom pinned a0 at the cap (red-chi2 40).
+#: The upper end is set high enough to include the two Si TBmBJ values, 1919
+#: and 3379 per atom, so a fit of that material is not pinned at the box edge.
 A0_PER_ATOM_BOUNDS: Tuple[float, float] = (0.1, 1e4)
 
 #: Experimental cells, for the consistency check in :meth:`Cell.validate`.

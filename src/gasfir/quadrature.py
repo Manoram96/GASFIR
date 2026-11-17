@@ -97,7 +97,7 @@ def integrate_oscillating(
     # Expanding the exact branch about dphi = 0 gives
     #     exp(i phi_mid) * [ (f1+f2)/2  +  i dphi df / 12  -  (f1+f2) dphi^2/48 + ...]
     # so the coefficient of the linear term is 1/12.  (v1 uses 1/8, which
-    # leaves an O(dphi) error; at the 1e-3 crossover that is ~260x larger.)
+    # leaves an error of first order in dphi instead of second order.)
     taylor = (0.5 * (f1 + f2) + (1.0 / 12.0) * 1j * dphi * df) * jnp.exp(
         0.5j * (phi1 + phi2)
     )
