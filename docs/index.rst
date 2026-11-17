@@ -32,9 +32,10 @@ in vectorized, memory-budgeted batches.
 
 **Parameter retrieval and validation.** The three-phase retrieval pipeline
 (CMA-ES global search, Levenberg--Marquardt local polish, and Goodman--Weare
-ensemble MCMC) runs end to end with stratified validation reporting, executing
-2.87x faster than GASFIR v1.x per 51-pulse evaluation on CPU and 444x faster on an
-NVIDIA A100 GPU than a single CPU core on 100-pulse batches.
+ensemble MCMC) runs end to end with stratified validation reporting.  On the
+same grid it evaluates about 1.5x faster than GASFIR v1.x on CPU
+(``benchmarks/RESULTS_v1_speedup.md``), and an NVIDIA A100 GPU runs a 100-pulse
+batch 444x faster than a single CPU core (``benchmarks/RESULTS_raven.md``).
 
 .. toctree::
    :maxdepth: 2

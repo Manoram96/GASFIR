@@ -222,8 +222,12 @@ Let the spectrum choose ``dT``:
    dT = dT_for_pulses([pulse], dt=2.0, target=1e-3)
 
 The required step scales as :math:`\lambda^{0.409}` over 200--1200 nm (measured
-with ``benchmarks/probe_dT_wavelength_scaling.py``), so a single value pinned for
-a wavelength scan is either wasteful at the red end or inaccurate at the blue end.
+with ``benchmarks/probe_dT_wavelength_scaling.py``).  ``dT_for_pulses`` halves
+that law for safety and caps the result at :data:`~gasfir.grids.DT_MAX`
+(0.0625 a.u.), which keeps a small ``a1`` resolved (see the warning below).  At
+the default ``target`` the cap wins above about 150 nm, so optical and infrared
+pulses all get 0.0625; the wavelength law decides only for a tighter ``target``
+or shorter wavelengths.
 
 .. warning::
 

@@ -63,8 +63,9 @@ CPUs and GPUs.
   `GASFIR_CACHE_MAX_BYTES`).
 - **Spectral `dT` selection (`gasfir.grids.dT_for_pulses`)**: automatic
   excursion-step selection from the 90th percentile of the pulse power
-  spectrum, reducing grid evaluations by ~40% on broadband/multi-wavelength
-  sets compared to a fixed uniform `dT`.
+  spectrum, per duration bucket, capped at `DT_MAX` = 0.0625 a.u. so that a
+  small `a1` stays resolved.  At the default accuracy target the cap applies
+  above about 150 nm.
 - **Anisotropic media & arbitrary polarization**: unified bilinear-form kernel
   supporting 1-D, 2-D, and 3-D fields, automatic polarization-subspace
   reduction, and full $(3, 3)$ crystal inverse-mass and Stark polarizability
@@ -89,10 +90,12 @@ CPUs and GPUs.
   (`gasfir.normalization.Cell`), with conversion across `"per_atom"`,
   `"per_cell"`, `"per_bohr3"`, and `"per_cm3"`.
 - **Performance**: XLA fast-math enabled by default on CPU
-  (`GASFIR_NO_FAST_MATH=1` opts out) together with spectral `dT` selection
-  yields a 2.87× CPU speedup over GASFIR v1.x on the 51-pulse benchmark scan
-  (556 ms vs. 1593 ms), and 444× on an NVIDIA A100 GPU vs. a single CPU core on
-  100-pulse batches.
+  (`GASFIR_NO_FAST_MATH=1` opts out), 1.56× on its own.  On the same grid, v2
+  evaluates about 1.5× faster than GASFIR v1.x on CPU (51-pulse Argon scan:
+  1093 vs. 1652 ms at `dT = 0.125`; `benchmarks/RESULTS_v1_speedup.md`), and an
+  NVIDIA A100 GPU is 444× faster than a single CPU core on 100-pulse batches.
+  The default `dT` is twice as fine as v1's, so a default evaluation costs
+  more than v1's did.
 
 ### Fixed
 

@@ -322,8 +322,11 @@ def dT_for_pulses(
 
     Calling it once per wavelength bucket gives each bucket its own ``dT``,
     instead of one value fine enough for the bluest pulse of the whole data
-    set (as in v1); on a 200-1200 nm scan this was 40% less work at better
-    accuracy (``benchmarks/RESULTS_argon_step1.md``).
+    set (as in v1).  That only matters where the law, times
+    :data:`DT_SAFETY`, comes out below :data:`DT_MAX`: at the default
+    ``target`` this happens only below about 150 nm, so on an optical or
+    infrared scan every bucket gets ``DT_MAX``.  A tighter ``target`` moves
+    that crossover to longer wavelengths.
 
     Note:
         Pair this with ``exact_window=True``.  In the v1 integer-snapped

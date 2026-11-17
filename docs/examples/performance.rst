@@ -4,18 +4,25 @@ Performance tuning
 What is on by default
 ---------------------
 
-The following two optimizations are enabled by default:
+**XLA fast-math** -- 1.56x per evaluation on the 51-pulse Argon scan
+(``benchmarks/RESULTS_v1_speedup.md``), for a change in the residual of about
+1e-15 relative.  It matches the fast-math flags Numba uses in GASFIR v1.x.
+Disable with ``GASFIR_NO_FAST_MATH=1``.
 
-**XLA fast-math** -- 1.51x.  Equivalent to the fast-math flags used by Numba in
-GASFIR v1.x.  Disable with ``GASFIR_NO_FAST_MATH=1``.
+**Automatic dT** -- ``dT="auto"`` takes the excursion step from each duration
+bucket's power spectrum, but never coarser than :data:`~gasfir.grids.DT_MAX`
+(0.0625 a.u.), which keeps a small ``a1`` resolved.  At the default accuracy
+target the cap is the binding limit for every wavelength above about 150 nm, so
+on an optical or infrared scan ``"auto"`` is 0.0625 throughout: twice as fine as
+v1's usual 0.125.  The per-bucket choice saves work only where the spectrum
+asks for less than the cap, with a tighter target or at shorter wavelengths.
 
-**Spectral dT** -- 40% less work at slightly *better* accuracy on the 51-pulse
-hydrogen set (``benchmarks/RESULTS_argon_step1.md``), because a uniform ``dT``
-has to satisfy the bluest pulse in the set.
-
-Together: **2.87x faster than GASFIR v1.x** per evaluation on CPU, 556 ms against
-1593 ms on the 51-pulse hydrogen set (and 444x faster on an NVIDIA A100 GPU than 1
-CPU core; ``benchmarks/RESULTS_raven.md``).
+**Against GASFIR v1.x** -- on the same grid, about **1.5x faster** per
+evaluation on CPU: 1093 against 1652 ms at ``dT = 0.125``, and 2254 against
+3466 ms at 0.0625 (51-pulse Argon scan, ``benchmarks/RESULTS_v1_speedup.md``).
+Because the default grid is twice as fine, a default evaluation (2254 ms) costs
+more than a default v1 one (1652 ms).  On an NVIDIA A100 GPU a 100-pulse batch runs 444x faster than on one
+CPU core (``benchmarks/RESULTS_raven.md``).
 
 Batching
 --------

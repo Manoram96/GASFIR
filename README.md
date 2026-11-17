@@ -29,9 +29,12 @@ pulses and pump–probe delays, and runs unchanged on CPUs and GPUs:
   with bandgap-aware Nyquist delay sampling (`return_delay_array`), evaluating
   differential ionization yields or orthogonal residual drift currents in
   vectorized, memory-budgeted batches.
-- **2.87× faster than GASFIR v1.x on CPU** per 51-pulse evaluation (556 ms vs.
-  1593 ms), and **444× faster on an NVIDIA A100 GPU** than a single CPU core on
-  100-pulse batches (904 pulses/s).
+- **About 1.5× faster than GASFIR v1.x on CPU** on the same grid (51-pulse
+  scan: 1093 vs. 1652 ms per evaluation at `dT = 0.125`;
+  [`benchmarks/RESULTS_v1_speedup.md`](benchmarks/RESULTS_v1_speedup.md)), and
+  **444× faster on an NVIDIA A100 GPU** than a single CPU core on 100-pulse
+  batches (904 pulses/s).  The default `dT` is twice as fine as v1's, to keep a
+  small `a1` resolved, so a default evaluation costs more than v1's did.
 
 Parameter fitting (`gasfir.retrieval`) runs a three-phase pipeline (CMA-ES
 global search, Levenberg–Marquardt local polish, and Goodman–Weare ensemble

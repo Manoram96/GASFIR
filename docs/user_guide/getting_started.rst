@@ -322,7 +322,8 @@ You can pass a list of arbitrary pulse objects (even mixing different pulse shap
 directly to :func:`~gasfir.ionization_rate_batch` and
 :func:`~gasfir.ionization_probability_batch`.  If you do not supply a
 :class:`~gasfir.Grid`, a shared grid covering all pulses in the list (with
-``dT="auto"`` chosen from the shortest spectral wavelength in the batch) is
+``dT="auto"``, set by the shortest spectral wavelength in the batch and capped
+at :data:`~gasfir.grids.DT_MAX`) is
 created automatically:
 
 .. code-block:: python
@@ -367,9 +368,12 @@ also accepts either a DataFrame (with columns ``wavel``, ``intens``, ``cep``,
    ds = build_dataset(table, dt=2.0, dT="auto")
    P  = ionization_probability_batch(ds.fields, ds.grid, params, chunk_size="auto")
 
-``dT="auto"`` picks the excursion step from the pulses' own power spectrum (40%
-less work for *better* accuracy than a uniform ``dT``), and ``chunk_size="auto"``
-sizes the ``vmap`` batch from the machine's available memory.  See
+``dT="auto"`` picks the excursion step from the pulses' own power spectrum, but
+never coarser than :data:`~gasfir.grids.DT_MAX` (0.0625 a.u.), which keeps a small
+``a1`` resolved.  At the default accuracy target the cap is the binding limit
+for any wavelength above about 150 nm, so for optical and infrared pulses
+``"auto"`` gives 0.0625.  ``chunk_size="auto"`` sizes the ``vmap`` batch from
+the machine's available memory.  See
 :doc:`retrieval` for full details.
 
 Polarization: linear, elliptical, and crystal directions
