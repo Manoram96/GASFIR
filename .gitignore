@@ -6,6 +6,8 @@ dist/
 .venv/
 venv/
 .pytest_cache/
+# CI keeps its pip cache in the project folder (PIP_CACHE_DIR in .gitlab-ci.yml).
+.pip-cache/
 .coverage
 htmlcov/
 .ipynb_checkpoints/

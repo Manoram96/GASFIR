@@ -73,6 +73,9 @@ packages = ["src/gasfir"]
 
 [tool.hatch.build.targets.sdist]
 exclude = [
+    # CI's pip cache sits in the project folder; it added 13 MB to the
+    # 2.0.0rc1 sdist built there.
+    ".pip-cache/",
     "Data/",
     "Data_to_archive/",
     "scratch/",

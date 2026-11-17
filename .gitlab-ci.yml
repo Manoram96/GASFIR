@@ -317,6 +317,11 @@ trigger-rtd:
 # ---------------------------------------------------------------------------
 publish-testpypi:
   stage: publish
+  # An upload can drop mid-file (2.0.0rc1: SSL EOF at 59% of the sdist).
+  # Retrying is safe: --skip-existing skips files that already went up.
+  retry:
+    max: 2
+    when: script_failure
   image: python:${PYTHON_VERSION}-slim
   needs:
     - job: build
@@ -337,6 +342,11 @@ publish-testpypi:
 
 publish-pypi:
   stage: publish
+  # An upload can drop mid-file (2.0.0rc1: SSL EOF at 59% of the sdist).
+  # Retrying is safe: --skip-existing skips files that already went up.
+  retry:
+    max: 2
+    when: script_failure
   image: python:${PYTHON_VERSION}-slim
   needs:
     - job: build
