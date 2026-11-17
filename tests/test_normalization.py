@@ -84,13 +84,14 @@ def test_published_solids_land_in_the_default_box():
         assert 0.8 < per_atom < 17.0, f"{name}: {per_atom}"
 
 
-def test_si_is_the_documented_outlier():
-    """Guards the warning in the module docstring: if this ever passes, the
-    docstring is wrong and Si's entry has been fixed."""
+def test_si_is_the_documented_outlier_but_inside_the_default_box():
+    """Guards the module docstring: Si is ~100x the other solids per atom,
+    yet the default box must still let a retrieval reach it."""
     si = Cell.cubic(10.21, 8)
-    per_atom = si.to_per_atom(15353.94)  # its own retrieval result
-    assert per_atom > 100 * A0_PER_ATOM_BOUNDS[1] / 100
-    assert not (A0_PER_ATOM_BOUNDS[0] < per_atom < A0_PER_ATOM_BOUNDS[1])
+    per_atom = si.to_per_atom(15353.94)  # its v1 retrieval result
+    assert per_atom > 100 * 16.4
+    assert A0_PER_ATOM_BOUNDS[0] < per_atom < A0_PER_ATOM_BOUNDS[1]
+    assert A0_PER_ATOM_BOUNDS[0] < 3379.2549287 < A0_PER_ATOM_BOUNDS[1]
 
 
 def test_omega_ws_is_volume_over_atoms():
@@ -301,7 +302,7 @@ def test_a0_box_brackets_the_published_sio2_value_per_atom():
 
 def test_a0_box_is_far_tighter_than_the_old_eight_decades():
     lo, hi = A0_PER_ATOM_BOUNDS
-    assert np.log10(hi / lo) <= 4.0 + 1e-12  # was 1e-6..1e2, i.e. 8 decades
+    assert np.log10(hi / lo) <= 5.0 + 1e-12  # was 1e-6..1e2, i.e. 8 decades
 
 
 def test_crystal_a0_box_is_the_per_atom_box_whatever_the_cell():

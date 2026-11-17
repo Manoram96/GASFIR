@@ -28,9 +28,8 @@ proportion to the supercell, so their ratio does not; :math:`\rho_{a_0}` and
 
 Why per atom rather than per volume or per electron
 ---------------------------------------------------
-Measured over the fourteen published parameter sets in
-:mod:`gasfir.parameter_sets` (ten atoms, four solids), excluding ``Si_TBmBJ``,
-which is discussed below:
+Measured over the published parameter sets in :mod:`gasfir.parameter_sets`:
+the ten atoms and three of the four solids (``Si_TBmBJ`` is discussed below):
 
 ==========================  =====================  ========
 normalization               range                  spread
@@ -42,16 +41,16 @@ per valence electron        0.117 -- 6.52          56x
 
 Per volume is supercell-invariant but is not the same *kind* of quantity as an
 atomic ``a0``, so no bound can serve both.  Per atom is invariant, is
-dimensionally identical to the atomic value, and is empirically the tightest --
-which is what lets :data:`A0_PER_ATOM_BOUNDS` be one default for every medium.
+dimensionally identical to the atomic value, and is empirically the tightest,
+so :data:`A0_PER_ATOM_BOUNDS` can be one default for every medium.
 
 .. warning::
-    ``Si_TBmBJ`` does not follow this.  Its own retrieval result gives
-    ``a0 = 15353.94`` per cell, i.e. 1919 per atom, against 1.6--13.4 for the
-    other three solids.  It is three orders out under *every* normalization, so
-    it is not a unit error in the stored value; either its ``Y`` column means
-    something different or the material is genuinely extreme.  Treat the stored
-    ``Si_TBmBJ`` entry as unverified.
+    ``Si_TBmBJ`` does not follow this.  The stored entry is 3379 per atom, and
+    its v1 retrieval result (``a0 = 15353.94`` per cell) is 1919 per atom,
+    against 1.6--13.4 for the other three solids.  It is two to three orders
+    out under *every* normalization, so it is not a unit error in the stored
+    value; either its ``Y`` column means something different or the material
+    is genuinely extreme.  Treat the stored ``Si_TBmBJ`` entry as unverified.
 """
 
 from __future__ import annotations
@@ -89,11 +88,11 @@ GAP_WINDOW_EV = 3.0
 
 #: Default ``(min, max)`` for ``a0`` **per atom**.
 #:
-#: Everything published sits in 0.82--16.4 (see the table above); a decade
-#: below that and nearly two above.  The upper end was 100 until a Si TBmBJ
-#: cold start pinned a0 at it (red-chi2 40), while the v1 Si sets, at
-#: 1919 and 3379 per atom, fit the same 101 points at red-chi2 15 and 7.
-A0_PER_ATOM_BOUNDS: Tuple[float, float] = (0.1, 1e3)
+#: Everything published except Si sits in 0.82--16.4 (see the table above).
+#: The upper end is high enough to include Si TBmBJ: the v1 Si sets, at 1919
+#: and 3379 per atom, fit its 101 points at red-chi2 15 and 7, while a cold
+#: start capped at 100 per atom pinned a0 at the cap (red-chi2 40).
+A0_PER_ATOM_BOUNDS: Tuple[float, float] = (0.1, 1e4)
 
 #: Experimental cells, for the consistency check in :meth:`Cell.validate`.
 #: ``(lattice constants in angstrom, atoms per cell, description)``.  These are
