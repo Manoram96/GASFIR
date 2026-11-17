@@ -18,7 +18,7 @@ then reduce to a single exponent by saddle point.
 Analytic result
 ---------------
 In the SFA limit (``a1 -> 0``, ``alpha_pol = 0``) the GASFIR phase at the field
-crest :math:`t=0` is
+maximum :math:`t=0` is
 
 .. math::
     \phi(0,T) = i\Big[2I_pT + \tfrac{A_0^2}{2}
@@ -44,11 +44,13 @@ limit, and every deviation is attributable to a specific GASFIR parameter.
 What each parameter does to :math:`f(\gamma)`
 ---------------------------------------------
 * ``a1``, ``a2`` enter through the damping term :math:`-a_1a_2\xi_1` and shift
-  the saddle.  At the crest :math:`\xi_1 = -A_0^2\sinh^2(\omega\tau)`, so in the
-  SFA-saddle limit the shift is :math:`+2a_1a_2I_p` -- field-independent, i.e.
-  mostly a normalisation, though the saddle itself also moves.
-* ``a3`` is **invisible at the crest**: :math:`\xi_2 \propto \sin^2(\omega t)`
-  vanishes at :math:`t=0`.  It only acts away from the field maximum, so its
+  the saddle.  At the field maximum :math:`\xi_1 = -A_0^2\sinh^2(\omega\tau)`,
+  so in the SFA-saddle limit the shift is :math:`+2a_1a_2I_p` --
+  field-independent, i.e. mostly a normalisation, though the saddle itself also
+  moves.
+* ``a3`` is **invisible at the field maximum**:
+  :math:`\xi_2 \propto \sin^2(\omega t)` vanishes at :math:`t=0`.  It only acts
+  away from the field maximum, so its
   effect shows up in :func:`cycle_averaged_rate` and not in
   :func:`gasfir_keldysh_f`.
 * ``a4`` changes the pre-exponential power of :math:`T_s`, which is the slot
@@ -161,7 +163,7 @@ def monochromatic_saddle(
     Seeded from the *instantaneous* field ``|E0 cos(omega t)|``.  Using the peak
     field instead makes Newton converge to the mirror root (``Im T_s < 0``, an
     exponentially growing and unphysical branch) once ``t`` is far enough off
-    the crest.
+    the field maximum.
 
     Returns:
         Complex ``T_s``.  At the exact field zero this is ``nan`` -- the saddle
@@ -186,14 +188,14 @@ def gasfir_keldysh_f(E0, omega, params: KernelParams, m_eff=1.0, alpha_pol=0.0):
     .. math::
         f_\mathrm{GASFIR} \equiv -\frac{\omega}{2E_g}\operatorname{Re}\phi(0, T_s)
 
-    Evaluated at the field crest ``t = 0``, which is where Keldysh's
+    Evaluated at the field maximum ``t = 0``, which is where Keldysh's
     cycle-averaged exponent comes from.
 
     Note:
         The ``-3i\pi/4`` constant in the GASFIR phase is purely imaginary and
         does not enter ``Re phi``, so it needs no special handling.
     """
-    # evaluated at the crest: theta = omega*t + cep = 0, reached here by
+    # evaluated at the field maximum: theta = omega*t + cep = 0, reached here by
     # taking cep = 0 and t = 0 so that |E| = E0 exactly.
     T_s = monochromatic_saddle(E0, omega, params, 0.0, m_eff, alpha_pol, 0.0)
     mom = monochromatic_moments(E0, omega, 0.0, T_s, m_eff, alpha_pol, 0.0)
@@ -204,7 +206,7 @@ def gasfir_keldysh_f(E0, omega, params: KernelParams, m_eff=1.0, alpha_pol=0.0):
 def gasfir_beta(params: KernelParams, omega):
     r"""The single extra dimensionless parameter, :math:`\beta = a_1 a_2 \omega`.
 
-    ``beta`` is what separates GASFIR from Keldysh at the crest.  For fitted
+    ``beta`` is what separates GASFIR from Keldysh at the field maximum.  For fitted
     atomic parameter sets at 800 nm it is ~0.4-0.7, i.e. the *same order as*
     :math:`\gamma` over the usual experimental range -- so GASFIR is not a small
     perturbation of Keldysh there.
@@ -282,7 +284,7 @@ def tong_lin_alpha_equivalent(params: KernelParams):
 def adk_matching_a4(Ip, Z: float = 1.0, m: int = 0):
     r"""The ``a4`` that would give GASFIR ADK's Coulomb field-scaling.
 
-    GASFIR's crest prefactor scales as :math:`E_0^{7/2+a_4}`; ADK's Coulomb
+    GASFIR's peak-field prefactor scales as :math:`E_0^{7/2+a_4}`; ADK's Coulomb
     factor as :math:`E_0^{-(2n^*-|m|-1)}`.  Equating,
     :math:`a_4 = |m| - 2n^* - 5/2`.
 
@@ -330,11 +332,11 @@ def instantaneous_rate(
     """Saddle-point rate at ionization moment(s) ``t``, monochromatic field.
 
     Same quantity as :func:`~gasfir.quasistatic.monochromatic_rate`, but
-    with two safeguards that matter once ``t`` moves off the field crest:
+    with two safeguards that matter once ``t`` moves off the field maximum:
 
     **Seed from the local field, not the peak.**  The saddle time grows as the
-    instantaneous field weakens, so seeding every ``t`` with the crest value
-    ``i arcsinh(gamma_peak)/omega`` leaves Newton far from the root near the
+    instantaneous field weakens, so seeding every ``t`` with the peak-field
+    value ``i arcsinh(gamma_peak)/omega`` leaves Newton far from the root near the
     zero crossing -- where it converges to the *mirror* root with
     ``Im T_s < 0``.  That root is not merely inaccurate: it has the wrong sign
     of the exponent, so the "rate" grows without bound (observed: 6e10 instead
@@ -392,8 +394,8 @@ def rate_vs_theta(
     the whole story.
 
     **Continuation, not independent solves.**  :math:`T_s(\theta)` is a smooth
-    branch, so each point is seeded from the previous one, starting at the crest
-    where the SFA seed is exact.  Solving each :math:`\theta` independently from
+    branch, so each point is seeded from the previous one, starting at the field
+    maximum where the SFA seed is exact.  Solving each :math:`\theta` independently from
     an instantaneous-field seed fails badly past :math:`\theta\approx 1.1`: the
     iteration stalls (residual ~1) and returns a bogus, far-too-large rate.
 
@@ -424,7 +426,7 @@ def rate_vs_theta(
         return jnp.where(ok, T_s, T_prev), (jnp.where(ok, r, 0.0), resid)
 
     theta = jnp.linspace(0.0, theta_max, n_theta)
-    T0 = sfa_saddle_seed(E0, omega, params.E_g)  # exact at the crest
+    T0 = sfa_saddle_seed(E0, omega, params.E_g)  # exact at the field maximum
     _, (rate, resid) = jax.lax.scan(body, T0, theta)
     return theta, rate, resid
 
@@ -467,7 +469,7 @@ def cycle_averaged_rate(
     through even powers.
 
     Unlike :func:`gasfir_keldysh_f` this *does* see ``a3``, whose ``xi2`` term
-    vanishes at the crest but not away from it.
+    vanishes at the field maximum but not away from it.
 
     Uses :func:`rate_vs_theta` (continuation in phase) and exploits the evenness
     of the rate in :math:`\theta`.
@@ -510,7 +512,7 @@ def cycle_averaged_rate_with_bound(
 def prefactor_field_power(E0, omega, params: KernelParams, m_eff=1.0, alpha_pol=0.0):
     r"""Effective power of :math:`E_0` carried by GASFIR's pre-exponential.
 
-    Splits the crest rate into exponent and prefactor,
+    Splits the rate at the field maximum into exponent and prefactor,
     :math:`W = P(E_0)\,e^{\phi_s(E_0)}`, and returns
 
     .. math::

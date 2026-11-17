@@ -31,7 +31,7 @@ absent, not numerically small.
    where the ``ZX``/``XZ`` terms carry no ``a5``/``a6`` factors even though the
    diagonal terms do.  Whether ``a5``/``a6`` should also weight the
    antisymmetric part is an open physics question; it only matters for
-   ``n_pol >= 2``.  See PORTING_PLAN.md section 7.3.
+   ``n_pol >= 2``.
 """
 
 from __future__ import annotations
@@ -76,8 +76,10 @@ class KernelParams(NamedTuple):
         a4: Additional power of ``term0`` (Coulomb correction).
         a5: Multiplier of the ``v v`` term in the numerator.
         a6: Multiplier of the ``u u`` term in the numerator.
-        m_eff: Isotropic effective mass.
-        alpha_pol: Static polarisability driving the Stark shift.
+        m_eff: Effective mass (scalar, 1-D diagonal, or ``(3, 3)`` /
+            ``(n_pol, n_pol)`` matrix).
+        alpha_pol: Static polarisability driving the Stark shift (scalar,
+            1-D diagonal, or ``(3, 3)`` / ``(n_pol, n_pol)`` matrix).
     """
 
     a0: float
@@ -88,8 +90,8 @@ class KernelParams(NamedTuple):
     a4: float = 0.0
     a5: float = 1.0
     a6: float = 1.0
-    m_eff: float = 1.0
-    alpha_pol: float = 0.0
+    m_eff: float | jnp.ndarray = 1.0
+    alpha_pol: float | jnp.ndarray = 0.0
 
 
 def gasfir_M(term0, u, v, T, params: KernelParams):
@@ -206,7 +208,12 @@ def _apply_medium(fields, params: KernelParams):
 
     if isinstance(fields, ContractedFields):
         return fields
-    inv_mass, alpha = isotropic_tensors(fields.n_pol, params.m_eff, params.alpha_pol)
+    inv_mass, alpha = isotropic_tensors(
+        fields.n_pol,
+        params.m_eff,
+        params.alpha_pol,
+        basis=getattr(fields, "basis", None),
+    )
     return contract_medium(fields, inv_mass, alpha)
 
 

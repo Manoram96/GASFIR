@@ -64,7 +64,7 @@ Dependencies and optional extras
 ``plots``
    ``matplotlib`` and ``corner`` -- required only for corner plots, walker trace
    plots, and validation heatmaps.  Without them the retrieval still runs and still
-   writes its LaTeX tables; the plot helpers raise an :class:`ImportError` naming
+   writes its LaTeX tables; the plot helpers raise an :exc:`ImportError` naming
    what to install.
 
 ``retrieval``
@@ -84,7 +84,7 @@ Float64 is required
 
 The kernel integrates an oscillatory phase whose real part can span fourteen
 orders of magnitude before cancelling.  Float32 does not survive that.  The
-package sets ``jax_enable_x64`` on import, and:
+package sets ``jax_enable_x64`` on import.
 
 .. warning::
 

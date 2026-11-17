@@ -36,16 +36,16 @@ throughout development: the 51-pulse TDSE slice (800 nm grid at one intensity,
 duration and CEP) with 5 free parameters.  They are indicative of the shape of
 a run, not guarantees for another medium.
 
-==============  =================  ==================================================
+==============  =================  ====================================================
 phase           cost               what it achieves
-==============  =================  ==================================================
+==============  =================  ====================================================
 CMA-ES          ~200 evals/start   :math:`\chi^2` 4.9e5 -> 1.1e5, then stalls
 LM              ~40-60 iterations  1.1e5 -> 9.2e3, a further 12x
 sampling        a few 100 steps    error bars, correlations, a slightly better optimum
-==============  =================  ==================================================
+==============  =================  ====================================================
 
-**The global phase is repeated, not long.**  By default it runs **16 searches
-(1 + ** ``cma_restarts`` **= 15) from independent starting points sampled in the
+**The global phase is repeated, not long.**  By default it runs **16 searches**
+(``1 + cma_restarts = 15``) **from independent starting points sampled in the
 bounds, each with its own seed, and keeps the best.**  This is deliberate and
 measured: on a multimodal test valley with a six-decade ``a0`` bound, a single
 3000-evaluation run found the better basin in 17% of trials, and spending ten

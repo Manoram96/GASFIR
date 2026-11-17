@@ -1,90 +1,412 @@
-GASFIR and the published rates
-==============================
+Comparison with quasi-static and cycle-averaged theories
+========================================================
 
-The result
-----------
+Monochromatic derivation at the field maximum
+---------------------------------------------
 
-**GASFIR contains Keldysh exactly.**  In the SFA limit (:math:`a_1 \to 0`,
-:math:`\alpha_\mathrm{pol} = 0`), putting a monochromatic field through the
-kernel and reducing by saddle point returns
+Starting from the monochromatic moments in :doc:`model` with field
+:math:`E(t) = E_0\cos(\omega t + \varphi)`, vector potential
+:math:`A(t) = -A_0\sin(\omega t + \varphi)` (:math:`A_0 = E_0/\omega`), and
+phase variable :math:`\theta = \omega t + \varphi`, the field maxima occur at
+:math:`\theta = 0` (:math:`t = -\varphi/\omega`).  At :math:`\theta = 0`, both
+:math:`\bar A` and :math:`v` carry a factor of :math:`\sin\theta` and vanish
+identically:
 
 .. math::
-    \operatorname{Re}\phi(0, T_s) = -\frac{2I_p}{\omega} f(\gamma),
+    \bar A\big|_{\theta=0} = 0, \qquad
+    v\big|_{\theta=0} = 0, \qquad
+    \xi_2\big|_{\theta=0} = 0, \qquad
+    \xi_1\big|_{\theta=0} = A_0^2\sin^2(\omega T),
+
+while (taking :math:`m_\mathrm{eff} = 1`, :math:`\alpha_\mathrm{pol} = 0`, and
+writing :math:`I_p \equiv E_g`) the second moment reduces to
+
+.. math::
+    \overline{A^2}\big|_{\theta=0} = \frac{A_0^2}{2}\left(1 - \frac{\sin 2\omega T}{2\omega T}\right).
+
+Because :math:`\xi_2 = 0` at :math:`\theta = 0`, the parameter :math:`a_3` drops
+out completely at the field maximum.  Dropping the constant imaginary shift
+:math:`-3i\pi/4` (which cancels :math:`(i\pi)^{3/2}` in the pre-exponential, as
+shown below) and substituting :math:`T\,\overline{A^2}\big|_{\theta=0} = \frac{1}{2}A_0^2\big(T - \frac{\sin 2\omega T}{2\omega}\big)`,
+the phase at :math:`\theta = 0` is
+
+.. math::
+    \phi(0, T) = i\left[2I_p T + \frac{A_0^2}{2}\left(T - \frac{\sin 2\omega T}{2\omega}\right)\right]
+                 - a_1 a_2 A_0^2\sin^2(\omega T).
+
+Differentiating with respect to :math:`T` using
+
+.. math::
+    \frac{\mathrm{d}}{\mathrm{d}T}\left(T - \frac{\sin 2\omega T}{2\omega}\right)
+    = 1 - \cos(2\omega T) = 2\sin^2(\omega T),
     \qquad
-    f(\gamma) = \Big(1 + \tfrac{1}{2\gamma^2}\Big)\operatorname{arcsinh}\gamma
-                - \frac{\sqrt{1+\gamma^2}}{2\gamma},
+    \frac{\mathrm{d}}{\mathrm{d}T}\sin^2(\omega T) = \omega\sin(2\omega T),
 
-which is Keldysh's exponent, not an approximation to it.  This matters for a
-practical reason: it means every deviation from Keldysh is attributable to a
-*specific* GASFIR parameter, so a fitted parameter set can be read as physics
-instead of as curve fitting.
+gives the phase derivative
 
-Away from that limit, Keldysh's saddle condition :math:`\sinh s = \gamma`
-generalises to
+.. math::
+    \frac{\mathrm{d}\phi}{\mathrm{d}T} = i\left[2I_p + A_0^2\sin^2(\omega T)\right]
+                                         - a_1 a_2 \omega A_0^2 \sin(2\omega T).
+
+Saddle-point equation in imaginary time
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Tunneling corresponds to a purely imaginary excursion half-time, so we rotate
+:math:`T = i\tau` with real :math:`\tau > 0`.  Using the hyperbolic identities
+
+.. math::
+    \sin(ix) = i\sinh x
+    \quad\Longrightarrow\quad
+    \sin^2(i\omega\tau) = -\sinh^2(\omega\tau),
+    \qquad
+    \sin(2i\omega\tau) = i\sinh(2\omega\tau),
+
+every term in :math:`\mathrm{d}\phi/\mathrm{d}T` acquires a common factor of
+:math:`i`:
+
+.. math::
+    \frac{\mathrm{d}\phi}{\mathrm{d}T}\bigg|_{T = i\tau}
+    = i\Big[2I_p - A_0^2\sinh^2(\omega\tau) - a_1 a_2\omega A_0^2\sinh(2\omega\tau)\Big].
+
+The bracketed expression is purely real, confirming that a stationary point exists on
+the positive imaginary axis.  Setting :math:`\mathrm{d}\phi/\mathrm{d}T = 0` and
+dividing through by :math:`A_0^2` yields
+
+.. math::
+    \sinh^2(\omega\tau) + a_1 a_2\omega\,\sinh(2\omega\tau) = \frac{2I_p}{A_0^2}.
+
+Since :math:`A_0 = E_0/\omega`, the right-hand side is the squared Keldysh
+parameter:
+
+.. math::
+    \frac{2I_p}{A_0^2} = \frac{2I_p\omega^2}{E_0^2}
+    = \left(\frac{\omega\sqrt{2I_p}}{E_0}\right)^{\!2} \equiv \gamma^2.
+
+Introducing the dimensionless tunneling time :math:`s \equiv \omega\tau` and the
+dimensionless GASFIR damping parameter :math:`\beta \equiv a_1 a_2\omega` (since
+:math:`a_1` has dimensions of time and :math:`a_2` is dimensionless), the
+stationary-phase condition takes the dimensionless form
 
 .. math::
     \sinh^2 s + \beta \sinh 2s = \gamma^2,
-    \qquad \beta \equiv a_1 a_2 \omega,
+    \qquad
+    \gamma \equiv \frac{\omega\sqrt{2I_p}}{E_0},
+    \qquad
+    \beta \equiv a_1 a_2 \omega,
+    \qquad
+    s \equiv \omega\tau.
 
-with a closed-form exponent :math:`f(\gamma, \beta)` that reduces to
-:math:`f(\gamma)` identically at :math:`\beta = 0`.  One extra dimensionless
-number separates the two theories at the field crest.
+Evaluating the exponent at the saddle point
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-:math:`\beta` is not small.  For fitted atomic parameter sets at 800 nm it runs
-about 0.4-0.7, the same order as :math:`\gamma` over the usual experimental
-range, so GASFIR is **not** a perturbation of Keldysh there.
+Substituting :math:`T_s = i\tau` back into :math:`\phi(0, T)` and using
+:math:`i(i\tau) = -\tau`, :math:`\sin(2i\omega\tau) = i\sinh(2\omega\tau)`, and
+:math:`\sin^2(i\omega\tau) = -\sinh^2(\omega\tau)`, all factors of :math:`i`
+cancel so that :math:`\phi(0, T_s)` is purely real:
 
-What each parameter does
-------------------------
+.. math::
+    \phi(0, i\tau)
+    = -\left[2I_p\tau + \frac{A_0^2}{2}\left(\tau - \frac{\sinh(2\omega\tau)}{2\omega}\right)\right]
+      + a_1 a_2 A_0^2\sinh^2(\omega\tau).
 
-=========  ==============================================================
-parameter  effect on the exponent
-=========  ==============================================================
-``a1``,    Enter only through :math:`\beta = a_1a_2\omega`.  The leading
-``a2``     effect is a constant :math:`+2I_p a_1 a_2`, degenerate with
-           ``a0``; the first *field-dependent* effect is
-           :math:`O(\beta^2)` and has the Tong--Lin form.
-``a3``     **Invisible at the crest** -- :math:`\xi_2 \propto \sin^2\omega t`
-           vanishes at :math:`t = 0`.  It acts only away from the field
-           maximum, so it shows up in the cycle average and not in the
-           crest exponent.
-``a4``     Changes the pre-exponential power of :math:`T_s`.  This is the
-           slot ADK fills with its Coulomb factor -- see :doc:`coulomb`.
-=========  ==============================================================
+To match Keldysh's normalization :math:`W \propto \exp\!\big[-(2I_p/\omega)\,f\big]`,
+we factor out :math:`-(2I_p/\omega)`:
 
-Where the working is
---------------------
+.. math::
+    f(\gamma, \beta) \equiv -\frac{\omega}{2I_p}\,\phi(0, T_s)
+    = \frac{\omega}{2I_p}\left[
+        2I_p\tau + \frac{A_0^2}{2}\left(\tau - \frac{\sinh(2\omega\tau)}{2\omega}\right)
+        - a_1 a_2 A_0^2\sinh^2(\omega\tau)
+    \right].
 
-``derivations/keldysh_derivation.py`` writes out every algebraic step by hand in
-LaTeX *and* checks each one with SymPy.  There are 29 checks; the script prints
-PASS/FAIL per step and aborts the build on any failure, so the document cannot be
-produced containing a wrong step.
+Substituting :math:`\tau = s/\omega`, :math:`a_1 a_2 = \beta/\omega`, and
+:math:`A_0^2 / (2I_p) = 1/\gamma^2` term by term:
 
-.. code-block:: bash
+* :math:`\dfrac{\omega}{2I_p}\,(2I_p\tau) = \omega\tau = s`,
+* :math:`\dfrac{\omega}{2I_p}\,\dfrac{A_0^2}{2}\,\tau = \dfrac{\omega\tau}{2\gamma^2} = \dfrac{s}{2\gamma^2}`,
+* :math:`-\dfrac{\omega}{2I_p}\,\dfrac{A_0^2}{2}\,\dfrac{\sinh(2\omega\tau)}{2\omega} = -\dfrac{\sinh 2s}{4\gamma^2}`,
+* :math:`-\dfrac{\omega}{2I_p}\,a_1 a_2 A_0^2\sinh^2(\omega\tau) = -\dfrac{a_1 a_2\omega}{\gamma^2}\sinh^2 s = -\dfrac{\beta\sinh^2 s}{\gamma^2}`.
 
-   python derivations/keldysh_derivation.py            # writes .tex and .pdf
-   python derivations/keldysh_derivation.py --no-pdf
+Collecting the four terms gives the closed-form GASFIR exponent
+(:func:`~gasfir.keldysh.gasfir_f_closed`):
 
-The output, ``derivations/keldysh_derivation.pdf``, goes further than the
-Keldysh comparison alone.  It states each published rate in full before comparing
--- Keldysh, ADK, PPT, Tong--Lin -- derives the phase-dependent (Yudin-Ivanov)
-exponent rather than only the peak, and gives a term-by-term comparison against
-Yudin-Ivanov with a normalisation dictionary.  Its conclusions:
+.. math::
+    f(\gamma, \beta)
+    = s + \frac{s}{2\gamma^2} - \frac{\sinh 2s}{4\gamma^2} - \frac{\beta\sinh^2 s}{\gamma^2},
 
-* **Against Keldysh:** the exponents are identical.
-* **Against ADK:** the exponent matches; the prefactor cannot.  ADK cannot supply
-  GASFIR's absolute normalisation -- fitted and ADK-matched ``a0`` differ by
-  about 3x, and the data usually sits at :math:`\gamma \sim 1` where neither ADK
-  nor the quasi-static limit is valid.  Matching in the tunnelling limit and
-  applying it at :math:`\gamma \sim 1` is not sound.
-* **Against Tong--Lin:** the form matches, the size does not.
+where :math:`s(\gamma, \beta)` solves :math:`\sinh^2 s + \beta\sinh 2s = \gamma^2`.
 
-The functions
--------------
+Exact reduction to Keldysh (:math:`\beta = 0`)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-:mod:`gasfir.keldysh` implements all of it numerically, so the correspondence
-can be *measured* rather than trusted:
-:func:`~gasfir.keldysh.gasfir_keldysh_f` returns GASFIR's own
-:math:`f(\gamma)`, :func:`~gasfir.keldysh.gasfir_f_closed` the closed form
-above, and :func:`~gasfir.keldysh.gasfir_beta` the one parameter that
-separates them.  See :doc:`../api/keldysh`.
+When :math:`\beta = 0` (either :math:`a_1 \to 0` or :math:`a_2 = 0`), the
+saddle-point equation simplifies to :math:`\sinh s = \gamma`, so
+
+.. math::
+    s = \operatorname{arcsinh}\gamma,
+    \qquad
+    \cosh s = \sqrt{1 + \gamma^2},
+    \qquad
+    \sinh 2s = 2\sinh s\cosh s = 2\gamma\sqrt{1+\gamma^2}.
+
+Substituting into :math:`f(\gamma, 0)` yields **Keldysh's exponent identically**:
+
+.. math::
+    \begin{aligned}
+    f(\gamma, 0)
+    &= \operatorname{arcsinh}\gamma + \frac{\operatorname{arcsinh}\gamma}{2\gamma^2}
+       - \frac{2\gamma\sqrt{1+\gamma^2}}{4\gamma^2}
+    \\
+    &= \left(1 + \frac{1}{2\gamma^2}\right)\operatorname{arcsinh}\gamma
+       - \frac{\sqrt{1+\gamma^2}}{2\gamma}
+    \equiv f_K(\gamma),
+    \end{aligned}
+
+with the standard adiabatic tunneling (:math:`\gamma \ll 1`) and multiphoton
+(:math:`\gamma \gg 1`) limits:
+
+.. math::
+    \begin{aligned}
+    f_K(\gamma) &\xrightarrow{\gamma \ll 1} \frac{2\gamma}{3} - \frac{\gamma^3}{15} + O(\gamma^5)
+    \implies -\frac{2I_p}{\omega} f_K(\gamma) \to -\frac{2(2I_p)^{3/2}}{3E_0},
+    \\
+    f_K(\gamma) &\xrightarrow{\gamma \gg 1} \ln(2\gamma) - \frac{1}{2}.
+    \end{aligned}
+
+Full steepest-descent rate at the field maximum
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Because the kernel is even in :math:`T`, the half-line integral
+:math:`2\operatorname{Re}\int_0^\infty f(t, T)e^{\phi(t, T)}\mathrm{d}T = \int_{-\infty}^\infty f(t, T)e^{\phi(t, T)}\mathrm{d}T`
+is evaluated by steepest descent across the full Gaussian peak at :math:`T_s = i s/\omega`:
+
+.. math::
+    r_\mathrm{GASFIR}(E_0)
+    = \operatorname{Re}\left[
+        f(0, T_s)\,e^{\phi(0, T_s)}\sqrt{\frac{2\pi}{-\phi''(0, T_s)}}
+    \right].
+
+Differentiating :math:`\mathrm{d}\phi/\mathrm{d}T` once more gives
+:math:`\phi''(0, T) = i A_0^2\omega\sin(2\omega T) - 2 a_1 a_2\omega^2 A_0^2\cos(2\omega T)`,
+which at :math:`T_s = i s/\omega` is real and negative:
+
+.. math::
+    \phi''(0, T_s) = -A_0^2\omega\left(\sinh 2s + 2\beta\cosh 2s\right) < 0.
+
+Evaluating the pre-exponential ingredients at :math:`T_s = i\tau = i s/\omega`
+gives
+
+.. math::
+    \Theta_s = \frac{i}{i\tau + i a_1} = \frac{1}{s/\omega + a_1},
+    \qquad
+    E(\pm T_s) = E_0\cos(is) = E_0\cosh s,
+    \qquad
+    \xi_1(0, T_s) = -A_0^2\sinh^2 s,
+
+while the phase constant :math:`-3i\pi/4` combines with :math:`(i\pi)^{3/2}` to
+give a real prefactor :math:`(i\pi)^{3/2} e^{-3i\pi/4} = \pi^{3/2}`.  Collecting
+all factors, the steepest-descent rate at the field maximum is
+
+.. math::
+    \begin{aligned}
+    r_\mathrm{GASFIR}(E_0) = \pi^{3/2} a_0\, \Theta_s^{3/2 + a_4}\,
+        &E_0^2\cosh^2 s\, \left(2\Theta_s + 4 a_6 A_0^2\sinh^2 s\right)
+        \\
+        &\times \sqrt{\frac{2\pi}{A_0^2\omega\left(\sinh 2s + 2\beta\cosh 2s\right)}}\,
+        \exp\!\left[-\frac{2I_p}{\omega}f(\gamma, \beta)\right].
+    \end{aligned}
+
+For fitted atomic parameter sets at 800 nm, :math:`\beta \approx 0.4\text{--}0.7`,
+which is comparable in size to :math:`\gamma` over typical strong-field
+intensities; in this regime GASFIR is not a small perturbation around
+:math:`f_K(\gamma)`.
+
+Perturbative expansion in :math:`\beta` and parameter roles
+-----------------------------------------------------------
+
+At small :math:`\beta`, :math:`f(\gamma, \beta)` depends on :math:`\beta` both
+explicitly and implicitly through :math:`s(\gamma, \beta)`.  Because
+:math:`s(\gamma, \beta)` is defined by stationarity of :math:`\phi`,
+:math:`\partial f/\partial s = 0` (the envelope theorem), so the first total
+derivative reduces to the explicit partial derivative:
+
+.. math::
+    \frac{\mathrm{d}f}{\mathrm{d}\beta}
+    = \frac{\partial f}{\partial\beta} + \underbrace{\frac{\partial f}{\partial s}}_{=0}\frac{\mathrm{d}s}{\mathrm{d}\beta}
+    = -\frac{\sinh^2 s}{\gamma^2}
+    \xrightarrow{\beta \to 0} -1,
+
+using :math:`\sinh s = \gamma` at :math:`\beta = 0`.  Differentiating the saddle
+equation :math:`\sinh^2 s + \beta\sinh 2s = \gamma^2` with respect to
+:math:`\beta` gives
+:math:`\sinh(2s)\,\big(\mathrm{d}s/\mathrm{d}\beta\big|_{\beta=0} + 1\big) = 0`,
+so :math:`\mathrm{d}s/\mathrm{d}\beta\big|_{\beta=0} = -1` and
+
+.. math::
+    \frac{\mathrm{d}^2 f}{\mathrm{d}\beta^2}\bigg|_{\beta=0}
+    = -\frac{\sinh 2s}{\gamma^2}\frac{\mathrm{d}s}{\mathrm{d}\beta}\bigg|_{\beta=0}
+    = \frac{2\gamma\sqrt{1+\gamma^2}}{\gamma^2}
+    = \frac{2\sqrt{1+\gamma^2}}{\gamma}.
+
+Expanding to second order in :math:`\beta` therefore gives
+
+.. math::
+    f(\gamma, \beta) = f_K(\gamma) - \beta + \beta^2\frac{\sqrt{1+\gamma^2}}{\gamma} + O(\beta^3).
+
+* **Order** :math:`\beta`: Shifts the exponent by
+  :math:`+(2I_p/\omega)\beta = +2I_p a_1 a_2`, which is independent of both field
+  amplitude and frequency and is therefore absorbed into the overall
+  normalization :math:`a_0`.
+* **Order** :math:`\beta^2`: Contributes
+  :math:`-\frac{2I_p}{\omega}\beta^2\frac{\sqrt{1+\gamma^2}}{\gamma} \xrightarrow{\gamma\ll 1} -\kappa a_1^2 a_2^2 E_0`
+  (:math:`\kappa = \sqrt{2I_p}`), a linear-in-:math:`E_0` correction to the
+  tunneling exponent with the same functional form as the Tong--Lin empirical
+  barrier-suppression term.
+
+================  ==============================================================
+parameter         effect on the monochromatic rate
+================  ==============================================================
+``a1``, ``a2``    Enter through :math:`\beta = a_1 a_2 \omega`.  The
+                  :math:`O(\beta)` shift :math:`+2I_p a_1 a_2` is degenerate
+                  with ``a0``; the leading field-dependent modification is
+                  :math:`O(\beta^2)`, scaling linearly in :math:`E_0` as
+                  :math:`\gamma \ll 1`.
+``a3``            Vanishes at the field maxima (:math:`\xi_2 \propto \sin^2\theta`),
+                  entering only away from :math:`\theta = 0` and therefore
+                  affecting the sub-cycle width and cycle-averaged rate rather
+                  than :math:`f(\gamma, \beta)`.
+``a4``            Modifies the pre-exponential power :math:`\Theta_s^{3/2 + a_4}`
+                  as a function of :math:`\tau + a_1`.
+================  ==============================================================
+
+Sub-cycle phase dependence and Yudin--Ivanov
+--------------------------------------------
+
+At arbitrary cycle phase :math:`\theta = \omega t + \varphi`, the identities
+
+.. math::
+    \left(A_+ - \bar A\right)^2 + \left(A_- - \bar A\right)^2 = 2(\xi_1 + \xi_2),
+    \qquad
+    \frac{\mathrm{d}}{\mathrm{d}T}\Big[T\left(2I_p + \overline{A^2} - \bar A^2\right)\Big]
+    = 2I_p + \xi_1 + \xi_2,
+
+hold identically for any pulse waveform.  Setting :math:`\partial_T\phi = 0` for
+a monochromatic field yields the general saddle-point condition
+
+.. math::
+    i\left(2I_p + \xi_1 + \xi_2\right) = a_1 a_2\,\partial_T\xi_1
+    + a_1 a_3\,\partial_T\!\left(\xi_2\frac{T}{T + i a_1}\right),
+
+which in the SFA limit (:math:`a_1 \to 0`) reduces to
+
+.. math::
+    \begin{aligned}
+    \xi_1 + \xi_2 = -2I_p
+    \quad\Longleftrightarrow\quad
+    &\cos^2\theta\,\sin^2(\omega T)
+    \\
+    &+ \sin^2\theta\left(\cos\omega T - \frac{\sin\omega T}{\omega T}\right)^{\!2}
+    = -\gamma^2.
+    \end{aligned}
+
+For :math:`\theta \neq 0`, :math:`T_s` acquires a nonzero real part, analogous to
+the complex birth time in the Yudin--Ivanov theory.  Expanding around
+:math:`\theta = 0` in :math:`x = \sin^2\theta` gives the leading sub-cycle
+coefficient
+
+.. math::
+    \begin{aligned}
+    \frac{\mathrm{d}f}{\mathrm{d}(\sin^2\theta)}\bigg|_{\theta=0}
+    = \frac{1}{\gamma^2}\Bigg[
+        &\frac{\sinh 2s}{2} - \frac{\sinh^2 s}{s} + \beta\sinh^2 s
+        \\
+        &+ \beta_3\left(\cosh s - \frac{\sinh s}{s}\right)^{\!2}
+          \frac{s}{s + \alpha_1}
+    \Bigg],
+    \end{aligned}
+
+where :math:`\beta_3 \equiv a_1 a_3 \omega` and :math:`\alpha_1 \equiv a_1 \omega`.
+Thus :math:`a_3` enters the exponent at first order in :math:`\sin^2\theta`.  In
+the SFA limit (:math:`\beta = \beta_3 = 0`, :math:`s = \operatorname{arcsinh}\gamma`),
+this reduces to
+
+.. math::
+    \frac{\mathrm{d}f}{\mathrm{d}(\sin^2\theta)}\bigg|_{\theta=0}^{\mathrm{SFA}}
+    = \frac{\sqrt{1+\gamma^2}}{\gamma} - \frac{1}{\operatorname{arcsinh}\gamma}
+    \xrightarrow{\gamma \to 0} \frac{\gamma}{3},
+
+reproducing the adiabatic static-tunneling expansion
+:math:`-\frac{2\kappa^3}{3E_0\cos\theta} \simeq -\frac{2\kappa^3}{3E_0}\big(1 + \frac{1}{2}\sin^2\theta\big)`.
+
+Comparing with Yudin--Ivanov (using the normalization dictionary
+:math:`\Phi(\gamma, \theta) = \gamma^2 f(\gamma, \theta)`), both theories
+coincide identically at :math:`\theta = 0` and in the adiabatic limit
+:math:`\gamma \to 0`.  They diverge away from the field maxima at finite
+:math:`\gamma` because Yudin--Ivanov evaluates the action at the instantaneous
+momentum :math:`p = -A(t)` (yielding an algebraic saddle condition), whereas
+GASFIR's length-gauge SFA origin evaluates it at the excursion-averaged
+stationary momentum :math:`p = -\bar A` (yielding the transcendental condition
+above).
+
+Comparison with Keldysh, ADK, PPT, and Tong--Lin
+------------------------------------------------
+
+.. list-table::
+   :header-rows: 1
+
+   * - theory
+     - exponent
+     - pre-exponential scaling
+   * - Keldysh
+     - :math:`f_K(\gamma)`
+     - convention-dependent
+   * - GASFIR
+     - :math:`f(\gamma, \beta)`
+     - not a power law in :math:`E_0`
+   * - ADK
+     - :math:`f_K(\gamma\to 0) = \frac{2}{3}\gamma`
+     - :math:`F^{-(2n^* - |m| - 1)}`
+   * - PPT
+     - :math:`f_K(\gamma)`
+     - :math:`\big(E_0\sqrt{1+\gamma^2}\big)^{-2n^*}`
+   * - Tong--Lin
+     - ADK :math:`- \alpha\frac{Z^2 F}{I_p\kappa^3}`
+     - as ADK
+
+* **Keldysh:** GASFIR reproduces Keldysh's exponent identically at
+  :math:`\beta = 0` and generalizes it smoothly via :math:`\beta = a_1 a_2\omega`.
+* **ADK and PPT:** While the tunneling exponent matches ADK as
+  :math:`\gamma \to 0` (and Keldysh/PPT at :math:`\beta = 0`), GASFIR's
+  pre-exponential does **not** reproduce the Coulomb tail of ADK or PPT.
+  The :math:`a_4` dependence enters through :math:`\Theta_s = (\tau + a_1)^{-1}`,
+  whose logarithmic field slope is
+
+  .. math::
+      \frac{\mathrm{d}\ln\Theta_s}{\mathrm{d}\ln E_0} = \frac{\tau}{\tau + a_1},
+      \qquad \tau = \frac{s}{\omega}.
+
+  Matching ADK's power law would require :math:`\tau \gg a_1`
+  (:math:`\gamma \gg a_1\omega`) simultaneously with :math:`\gamma \ll 1`, which
+  leaves no asymptotic window for fitted parameter sets (for argon at 800 nm,
+  :math:`a_1\omega \approx 0.25`).  Similarly, no term in :math:`r_\mathrm{GASFIR}`
+  generates PPT's non-adiabatic :math:`\sqrt{1+\gamma^2}` prefactor.
+* **Tong--Lin:** The :math:`O(\beta^2)` term in :math:`f(\gamma, \beta)` has
+  the linear-in-:math:`E_0` form of Tong--Lin's empirical suppression, with
+  implied coefficient :math:`\alpha_\mathrm{eff} = \frac{1}{2}a_1^2 a_2^2\kappa^6`
+  (for :math:`Z = 1`).  Because :math:`\beta \sim 0.4\text{--}0.7` is not small
+  for fitted parameters at 800 nm, this correspondence is structural rather than
+  quantitatively equal to fitted Tong--Lin constants.
+
+Implementation in :mod:`gasfir.keldysh`
+---------------------------------------
+
+:mod:`gasfir.keldysh` evaluates these quantities numerically using automatic
+differentiation and Newton continuation on the full kernel phase:
+:func:`~gasfir.keldysh.gasfir_keldysh_f` computes the effective exponent from
+the numerical saddle point, :func:`~gasfir.keldysh.gasfir_f_closed` evaluates
+the closed form :math:`f(\gamma, \beta)`, :func:`~gasfir.keldysh.gasfir_beta`
+returns :math:`\beta = a_1 a_2 \omega`, and
+:func:`~gasfir.keldysh.cycle_averaged_rate` integrates the sub-cycle rate across
+the half-cycle.  See :doc:`../api/keldysh` for the full API.  The algebraic
+identities and limiting expansions above are symbolically verified with SymPy in
+``derivations/keldysh_derivation.py``.

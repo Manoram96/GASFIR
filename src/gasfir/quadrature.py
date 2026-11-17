@@ -93,7 +93,7 @@ def integrate_oscillating(
     #     exp(i phi_mid) * [ (f1+f2)/2  +  i dphi df / 12  -  (f1+f2) dphi^2/48 + ...]
     # so 1/8 leaves an O(dphi) residual -- the Taylor branch is only
     # first-order accurate in v1, and at the 1e-3 crossover it is ~260x
-    # worse than it should be.  See DIVERGENCES.md.
+    # worse than it should be.
     taylor = (0.5 * (f1 + f2) + (1.0 / 12.0) * 1j * dphi * df) * jnp.exp(
         0.5j * (phi1 + phi2)
     )

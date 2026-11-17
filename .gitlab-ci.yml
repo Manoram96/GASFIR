@@ -61,13 +61,11 @@ variables:
   - .flake8
 
 # "documentation source changed".  The API reference is generated from
-# docstrings, and PERFORMANCE/DIVERGENCES/CHANGELOG are included verbatim by
-# myst-parser, so all four are docs inputs.
+# docstrings, and CHANGELOG.md is included verbatim by myst-parser, so both are
+# docs inputs.
 .docs-changes: &docs-changes
   - docs/**/*
   - src/**/*
-  - PERFORMANCE.md
-  - DIVERGENCES.md
   - CHANGELOG.md
   - pyproject.toml
 

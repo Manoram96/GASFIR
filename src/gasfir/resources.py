@@ -739,7 +739,7 @@ def jacobian_mode(
 # ---------------------------------------------------------------------------
 
 #: The flag set enabled by :func:`enable_fast_math`, chosen from a measured
-#: sweep (see PERFORMANCE.md).  Equivalent to what v1's numba kernel already
+#: sweep.  Equivalent to what v1's numba kernel already
 #: compiles with (``reassoc``, ``arcp``, ``nsz``), which is why the port was
 #: 1.39x slower per element without it.
 #:
@@ -772,8 +772,7 @@ def enable_fast_math(safe: bool = False, force: bool = False) -> Optional[str]:
 
     Measured 1.51x on the kernel with a worst-case 1.37e-6 relative error in the
     ionization probability across the Argon search box -- 700x below the 1e-3
-    accuracy target the grid is sized for.  See PERFORMANCE.md for the full
-    sweep and where the error concentrates.
+    accuracy target the grid is sized for.
 
     Must run **before the XLA backend initialises**, which happens on the first
     computation.  Importing :mod:`gasfir` does this for you; calling it

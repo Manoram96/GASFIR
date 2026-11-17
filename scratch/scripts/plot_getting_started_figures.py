@@ -116,13 +116,13 @@ def fig_drate_dfield():
         fields = prepare(DataPulse(t_s, E=E_samples), grid)
         return ionization_probability(fields, grid, PARAMS)
 
-    def rate_at_crest(E_samples):
+    def rate_at_maximum(E_samples):
         fields = prepare(DataPulse(t_s, E=E_samples), grid)
-        i_crest = int(np.argmin(np.abs(np.asarray(grid.t_grid))))
-        return ionization_rate(fields, grid, PARAMS)[i_crest]
+        i_max = int(np.argmin(np.abs(np.asarray(grid.t_grid))))
+        return ionization_rate(fields, grid, PARAMS)[i_max]
 
     dP_dE = np.squeeze(np.asarray(jax.grad(probability_of)(E_s)))
-    dG_dE = np.squeeze(np.asarray(jax.grad(rate_at_crest)(E_s)))
+    dG_dE = np.squeeze(np.asarray(jax.grad(rate_at_maximum)(E_s)))
     assert np.isfinite(dP_dE).all() and np.isfinite(dG_dE).all()
 
     # The raw per-sample gradient carries a period-4 comb from the Simpson
@@ -193,7 +193,7 @@ def fig_tiptoe():
     delays = delays[np.abs(delays) <= 400.0][::4]
     signal = np.asarray(tiptoe.signal(PARAMS, delays))
 
-    # The probe field at the pump crest, as a function of delay: E_probe(-tau).
+    # The probe field at the pump maximum, as a function of delay: E_probe(-tau).
     E_probe = np.squeeze(np.asarray(probe.electric_field(jnp.asarray(-delays))))
 
     d_fs = np.asarray(AtomicUnits.au_to_fs(delays))

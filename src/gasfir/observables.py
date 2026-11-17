@@ -1,6 +1,6 @@
 """Observables: ionization rate and probability, and the batch driver.
 
-Two entry points, matching the two caching modes of PORTING_PLAN.md section 7.2:
+Two entry points, matching the two caching modes:
 
 * **Mode A** -- pulse fixed, kernel parameters fitted (the usual retrieval
   problem).  Call :func:`precompute_fields` once *outside* the differentiated
@@ -240,9 +240,18 @@ def _resolve_params(params) -> KernelParams:
 
         return get_parameters(params).to_kernel_params()
     if isinstance(params, dict):
-        return KernelParams(
-            **{k: float(v) for k, v in params.items() if k in KernelParams._fields}
-        )
+        kw = {}
+        for k, v in params.items():
+            if k in KernelParams._fields:
+                arr = jnp.asarray(v, dtype=jnp.float64)
+                kw[k] = (
+                    float(v) if arr.ndim == 0 and not isinstance(v, jax.Array) else arr
+                )
+        if "inv_mass" in params and "m_eff" not in params:
+            kw["m_eff"] = jnp.linalg.inv(
+                jnp.asarray(params["inv_mass"], dtype=jnp.float64)
+            )
+        return KernelParams(**kw)
     raise TypeError(
         "Expected KernelParams, ParameterSet, dict, or medium name str; "
         f"got {type(params)!r}"

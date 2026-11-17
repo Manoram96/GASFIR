@@ -184,7 +184,7 @@ verify("at peak: v = 0", v_c, sp.Integer(0))
 verify("at peak: xi1 = A0^2 sin^2(wT)", xi1_c, A0**2 * sp.sin(w * T) ** 2)
 
 tex(
-    r"\section{Specialising to the field peak field}",
+    r"\section{Specialising to the field maximum}",
     r"""Keldysh's exponent describes the cycle-averaged rate, which is dominated
 by the field maxima. So set $\theta=0$. Both $\bar A$ and $v$ carry an explicit
 factor $\sin\theta$ and therefore \emph{vanish identically}:""",
@@ -215,14 +215,14 @@ dphi_hand = sp.I * (2 * Ip + A0**2 * sp.sin(w * T) ** 2) - a1 * a2 * w * A0**2 *
 verify("dphi/dT", dphi, dphi_hand)
 
 tex(
-    r"\section{The phase at the peak field}",
+    r"\section{The phase at the field maximum}",
     r"Substituting into Eq.~\eqref{eq:phi} and using "
     r"$T\cdot\overline{A^2}=\tfrac{A_0^2}{2}\big(T-\tfrac{\sin2\omega T}{2\omega}\big)$:",
     r"\begin{equation}",
     r"\boxed{\;\phi(T)\;=\;i\Big[2I_pT+\frac{A_0^2}{2}"
     r"\Big(T-\frac{\sin 2\omega T}{2\omega}\Big)\Big]"
     r"\;-\;a_1a_2A_0^2\sin^2\omega T\;}",
-    r"\label{eq:phipeak field}",
+    r"\label{eq:phipeak}",
     r"\end{equation}",
     r"""(the constant $-3i\pi/4$ is dropped: it is purely imaginary and does not
 affect $\mathrm{Re}\,\phi$). Differentiating, and using
@@ -327,7 +327,7 @@ verify(
 
 tex(
     r"\section{The exponent}",
-    r"Substituting $T=i\tau$ into Eq.~\eqref{eq:phipeak field}, with "
+    r"Substituting $T=i\tau$ into Eq.~\eqref{eq:phipeak}, with "
     r"$\sin(2i\omega\tau)=i\sinh2\omega\tau$ and $\sin^2(i\omega\tau)=-\sinh^2\omega\tau$:",
     r"\begin{equation}",
     r"\phi(i\tau)\;=\;-\Big[2I_p\tau+\frac{A_0^2}{2}\Big(\tau-"
@@ -433,8 +433,8 @@ implicit dependence drops out (the envelope theorem):""",
     r"=-\frac{\sinh^2 s}{\gamma^2}\;\xrightarrow{\;\beta\to0\;}\;-1,",
     r"\end{equation}",
     r"""using $\sinh s=\gamma$ at $\beta=0$. Differentiating
-Eq.~\eqref{eq:saddle} gives $\sinh(2s)\,(ds/d\beta+1)=0$, hence
-$ds/d\beta=-1$, and therefore""",
+Eq.~\eqref{eq:saddle} at $\beta=0$ gives $\sinh(2s)\,(ds/d\beta\big|_0+1)=0$, hence
+$ds/d\beta\big|_0=-1$, and therefore""",
     r"\begin{equation}",
     r"\frac{d^2f}{d\beta^2}=-\frac{\sinh 2s}{\gamma^2}\frac{ds}{d\beta}"
     r"=\frac{2\sqrt{1+\gamma^2}}{\gamma}.",
@@ -500,11 +500,7 @@ phi_x = sp.I * T * (2 * Ip + A2_x - Ab2_x) - a1 * (
     a2 * xi1_x + a3p * xi2_x * T / (T + sp.I * a1)
 )
 dphidx = sp.simplify(sp.diff(phi_x, x).subs(x, 0))
-dphidx_rot = sp.simplify(
-    sp.expand(
-        sp.simplify(sp.expand_trig(dphidx.subs(T, sp.I * s / w)).rewrite(sp.exp))
-    ).rewrite(sp.sinh)
-)
+dphidx_rot = dphidx.subs(T, sp.I * s / w)
 dphidx_hand = (
     -(A0**2) * (sp.sinh(2 * s) / (2 * w) - sp.sinh(s) ** 2 / (w * s))
     - a1 * a2 * A0**2 * sp.sinh(s) ** 2
@@ -540,14 +536,11 @@ Phi_YI = (
     - 3 * sp.sqrt(_b - _a) / (2 * sp.sqrt(2)) * sp.sqrt(xY)
     - sp.sqrt(_b + _a) / (2 * sp.sqrt(2)) * gamma
 )
-_p0 = sp.simplify(sp.powsimp(sp.expand(Phi_YI.subs(xY, 0)), force=True))
-_t0 = sp.simplify(sp.expand(gamma**2 * f_keldysh))
-_d0 = sp.simplify(
-    sp.expand(sp.logcombine(_p0 - _t0, force=True)).rewrite(sp.log)
-    .subs(sp.asinh(gamma), sp.log(gamma + sp.sqrt(1 + gamma**2)))
+_p0 = Phi_YI.subs(xY, 0)
+_t0 = (gamma**2 * f_keldysh).subs(
+    sp.asinh(gamma), sp.log(gamma + sp.sqrt(1 + gamma**2))
 )
-verify("YI Eq.(12) at theta=0 equals gamma^2 f_K", sp.simplify(sp.expand(_d0)),
-       sp.Integer(0))
+verify("YI Eq.(12) at theta=0 equals gamma^2 f_K", sp.simplify(_p0 - _t0), sp.Integer(0))
 verify("YI Eq.(13) tunnelling time at theta=0 is arcsinh(gamma)",
        -sp.im(sp.asin(-sp.I * gamma)), sp.asinh(gamma))
 
@@ -1150,7 +1143,7 @@ PREAMBLE = r"""\documentclass[11pt,a4paper]{article}
 \begin{abstract}
 \noindent
 Starting from the GASFIR rate integral, we insert a monochromatic field,
-evaluate every field moment in closed form, specialise to the field peak field, and
+evaluate every field moment in closed form, specialise to the field maximum, and
 reduce the $T$-integral by saddle point. The saddle-point condition turns out to be
 Keldysh's $\sinh s=\gamma$ plus exactly one extra term, governed by a single
 new dimensionless parameter $\beta=a_1a_2\omega$; at $\beta=0$ the exponent is

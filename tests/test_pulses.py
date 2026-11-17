@@ -497,7 +497,9 @@ def test_orthogonal_pulses_crystal_anisotropy_off_diagonal():
 
     # 2. Batch projection via prepare_batch
     pulses = [pump, probe, sop]
-    f_batch, grid = prepare_batch(pulses, inv_mass=m_crystal_inv, dt=2.0, dT=0.25, refine=1)
+    f_batch, grid = prepare_batch(
+        pulses, inv_mass=m_crystal_inv, dt=2.0, dT=0.25, refine=1
+    )
     assert f_batch.inv_mass.shape == (3, 2, 2)
     # pump projection
     assert np.isclose(f_batch.inv_mass[0, 0, 0], 1.6675, atol=1e-4)
@@ -505,3 +507,76 @@ def test_orthogonal_pulses_crystal_anisotropy_off_diagonal():
     assert np.isclose(f_batch.inv_mass[1, 0, 0], 1.0025, atol=1e-4)
     # sop projection
     assert np.allclose(f_batch.inv_mass[2], f_sop.inv_mass)
+
+
+def test_matrix_m_eff_and_alpha_in_kernel_params_and_parameter_set():
+    """ParameterSet / KernelParams matrix m_eff and alpha_pol automatically project into pulse frames."""
+    from gasfir import (
+        KernelParams,
+        create_pulse,
+        ionization_probability,
+        ionization_probability_batch,
+    )
+    from gasfir.parameter_sets import ParameterSet
+
+    from gasfir.pulses import project_tensor, pulse_basis
+
+    m_eff_3x3 = np.diag([0.25, 0.50, 0.80])
+    inv_mass_3x3 = np.linalg.inv(m_eff_3x3)
+    alpha_3x3 = np.diag([0.4, 0.2, 0.1])
+
+    base = dict(a0=6.5, a1=3.5, a2=3.4, E_g=0.5, a3=3.2, a4=-0.5)
+    pset = ParameterSet(values={**base, "m_eff": m_eff_3x3, "alpha_pol": alpha_3x3})
+    kp_matrix = pset.to_kernel_params()
+    kp_scalar_unit = KernelParams(**base)
+
+    # 1. Single tilted 1-D pulse along [1, 1, 1]
+    p_111 = create_pulse(800.0, 1.2e14, 0.0, 2.0, polarization=[1, 1, 1])
+    b_111 = pulse_basis(p_111)
+    inv_m_111 = project_tensor(inv_mass_3x3, b_111)
+    a_111 = project_tensor(alpha_3x3, b_111)
+    f_explicit = prepare(
+        p_111, inv_mass=inv_m_111, alpha=inv_m_111 @ a_111, dt=4.0, dT=0.5
+    )
+    f_auto = prepare(p_111, dt=4.0, dT=0.5)
+    g_lin = Grid.from_pulse(p_111, dt=4.0, dT=0.5)
+
+    p_ref = float(ionization_probability(f_explicit, g_lin, kp_scalar_unit))
+    p_from_kp = float(ionization_probability(f_auto, g_lin, kp_matrix))
+    p_from_pulse = float(p_111.ionization_probability(pset, dt=4.0, dT=0.5))
+    assert p_from_kp == pytest.approx(p_ref, rel=1e-12)
+    assert p_from_pulse == pytest.approx(p_ref, rel=1e-12)
+
+    # 2. Tilted orthogonal SumOfPulses & prepare_batch
+    theta = np.deg2rad(30.0)
+    e1 = [np.cos(theta), np.sin(theta), 0.0]
+    e2 = [-np.sin(theta), np.cos(theta), 0.0]
+    pump = create_pulse(800.0, 1e14, 0.0, 2.0, polarization=e1)
+    probe = create_pulse(800.0, 1e12, 0.0, 2.0, polarization=e2)
+    sop = SumOfPulses([pump, probe])
+
+    pulses = [pump, sop]
+    # Note: both pump and sop lie in the xy-plane (invariant subspace of diagonal tensors)
+    alpha_contracted_3x3 = 0.5 * (inv_mass_3x3 @ alpha_3x3 + alpha_3x3 @ inv_mass_3x3)
+    fb_explicit, gb = prepare_batch(
+        pulses,
+        inv_mass=inv_mass_3x3,
+        alpha=alpha_contracted_3x3,
+        dt=4.0,
+        dT=0.5,
+        refine=1,
+    )
+    fb_auto, _ = prepare_batch(pulses, dt=4.0, dT=0.5, refine=1)
+
+    probs_ref = np.asarray(
+        ionization_probability_batch(fb_explicit, gb, kp_scalar_unit)
+    )
+    probs_kp = np.asarray(ionization_probability_batch(fb_auto, gb, kp_matrix))
+    assert np.allclose(probs_kp, probs_ref, rtol=1e-12, atol=0.0)
+
+    # 3. Override with inv_mass= in ParameterSet.to_kernel_params
+    kp_from_inv = ParameterSet(values=base).to_kernel_params(
+        inv_mass=inv_mass_3x3, alpha_pol=alpha_3x3
+    )
+    probs_inv = np.asarray(ionization_probability_batch(fb_auto, gb, kp_from_inv))
+    assert np.allclose(probs_inv, probs_ref, rtol=1e-12, atol=0.0)

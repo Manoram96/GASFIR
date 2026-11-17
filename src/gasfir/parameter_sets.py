@@ -20,7 +20,10 @@ trusted.  The cells are the ones the TBmBJ simulations ran at.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Dict, Optional
+from typing import Any, Dict, Optional
+
+import jax
+import jax.numpy as jnp
 
 from .kernel import KernelParams
 from .normalization import Cell, convert_units
@@ -67,7 +70,7 @@ class ParameterSet:
         verified: ``False`` marks a set this package has reason to doubt.
     """
 
-    values: Dict[str, float]
+    values: Dict[str, Any]
     cell: Optional[Cell] = None
     note: str = ""
     verified: bool = True
@@ -93,19 +96,43 @@ class ParameterSet:
     def is_crystal(self) -> bool:
         return self.cell is not None
 
-    def to_kernel_params(self, **overrides: float) -> KernelParams:
+    def to_kernel_params(self, **overrides: Any) -> KernelParams:
         """Build a :class:`~gasfir.kernel.KernelParams` from this set.
+
+        Scalar entries are stored as floats, while vector/matrix entries for
+        ``m_eff`` (or ``inv_mass``) and ``alpha_pol`` are preserved as
+        ``float64`` JAX arrays.
 
         Args:
             **overrides: Optional parameter values to override on the returned
-                :class:`~gasfir.kernel.KernelParams` (e.g. ``alpha_pol=0.7``).
+                :class:`~gasfir.kernel.KernelParams` (e.g. ``alpha_pol=0.7`` or
+                a ``(3, 3)`` ``m_eff`` / ``inv_mass`` tensor).
 
         Returns:
             A :class:`~gasfir.kernel.KernelParams` ready for kernel
             evaluation or differentiation.
         """
-        kw = {k: float(v) for k, v in self.values.items() if k in KernelParams._fields}
-        kw.update({k: float(v) for k, v in overrides.items()})
+        merged = dict(self.values)
+        merged.update(overrides)
+        kw: Dict[str, Any] = {}
+        for k, v in merged.items():
+            if k in KernelParams._fields:
+                arr = jnp.asarray(v, dtype=jnp.float64)
+                kw[k] = (
+                    float(v) if arr.ndim == 0 and not isinstance(v, jax.Array) else arr
+                )
+        if (
+            "inv_mass" in merged
+            and "m_eff" not in overrides
+            and "m_eff" not in self.values
+        ):
+            kw["m_eff"] = jnp.linalg.inv(
+                jnp.asarray(merged["inv_mass"], dtype=jnp.float64)
+            )
+        if "inv_mass" in overrides and "m_eff" not in overrides:
+            kw["m_eff"] = jnp.linalg.inv(
+                jnp.asarray(overrides["inv_mass"], dtype=jnp.float64)
+            )
         return KernelParams(**kw)
 
     @property

@@ -34,8 +34,8 @@ Doing it by hand
        return (model - ds.target) / ds.sigma
 
    params = Parameters()
-   params.add("a5", 1.0, vary=False)
-   params.add("a6", 1.0, vary=False)
+   params.add("a1", 3.5, vary=False)
+   params.add("a4", -0.5, vary=False)
    params.add("a0", 6.5, vary=True, min=1e-6, max=100.0)
    params.add("a2", 3.4, vary=True, min=-5.0, max=20.0)
    params.add("a3", 3.2, vary=True, min=-5.0, max=20.0)

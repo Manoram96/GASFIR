@@ -24,15 +24,15 @@ Here the saddle point is *found*, not hard-coded:
 * the whole thing stays differentiable, so ``dRate/dparams`` and
   ``dRate/dfield`` fall out.
 
-The analytic static-field solution is retained as the Newton starting point
-(and as a test oracle):
+The analytic static-field solution is retained as the initial Newton seed
+and for testing:
 
 .. math::
     T_s = i\Big[-a_1a_2 m + \sqrt{a_1^2a_2^2m^2 + \alpha + 2E_g m/E^2}\Big]
 
 which reproduces v1 exactly at ``m_eff = 1``.  (For ``m_eff != 1`` v1's
 hard-coded expression places ``m_eff`` differently from its own kernel phase
-term; this module follows the kernel.  See DIVERGENCES.md.)
+term; this module follows the kernel.)
 """
 
 from __future__ import annotations
@@ -157,12 +157,12 @@ def monochromatic_moments(E0, w, t, T, m_eff=1.0, alpha_pol=0.0, cep=0.0) -> Mom
 
     Note:
         The instantaneous field is :math:`E_0\cos(\theta)` with
-        :math:`\theta = \omega t + \varphi`, so the **crest is at**
+        :math:`\theta = \omega t + \varphi`, so the **field maximum is at**
         :math:`\theta = 0`, i.e. :math:`t = -\varphi/\omega` -- *not* at
         :math:`t = 0` unless :math:`\varphi = 0`.  Every quantity below is a
         function of :math:`\theta`, so the phase cannot be silently assumed
         away.  Both :math:`\xi_2` and :math:`\bar A` carry a factor
-        :math:`\sin\theta` and therefore vanish at the crest.
+        :math:`\sin\theta` and therefore vanish at the field maximum.
     """
     theta, wT = w * t + cep, w * T
     A0 = E0 / w

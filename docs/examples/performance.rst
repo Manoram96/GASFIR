@@ -4,8 +4,7 @@ Performance tuning
 What is on by default
 ---------------------
 
-Both of these are on because they were measured, and both are documented in full
-in :doc:`../performance`:
+The following two optimizations are enabled by default:
 
 **XLA fast-math** -- 1.51x.  Equivalent to the fast-math flags used by Numba in
 GASFIR v1.x.  Disable with ``GASFIR_NO_FAST_MATH=1``.

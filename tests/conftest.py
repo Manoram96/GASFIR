@@ -7,8 +7,8 @@ got this right.  Parameter sets are the published ones from legacy's
 actually used.
 
 The golden-reference fixtures that used to live here were removed with
-``test_equivalence.py``: the port has been verified against legacy (see
-DIVERGENCES.md) and the frozen ``.npz`` files no longer earn their 229 MB.  What
+``test_equivalence.py``: the port has been verified against legacy and the
+frozen ``.npz`` files no longer earn their 229 MB.  What
 replaced them is property-based: closed-form checks in
 ``test_stark_consistency.py`` and ``test_quadrature.py`` that do not need a
 reference implementation to be right.

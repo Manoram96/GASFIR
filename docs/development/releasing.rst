@@ -39,6 +39,7 @@ Two categories that matter more here than in most packages:
 and the compilation cache being off are all defaults that change numbers or
 timings.  Each belongs in the changelog with the measurement that justified it.
 
-**Divergences from v1.**  :doc:`../divergences` is the permanent record, but a
-release that adds one should say so, because published parameters were fitted
-against a particular convention and do not transfer across a change to it.
+**Convention or model changes.**  Any release that alters a mathematical or
+numerical convention should say so in the changelog, because published
+parameters were fitted against a particular convention and do not transfer
+across a change to it.

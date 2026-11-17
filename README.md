@@ -4,21 +4,22 @@
 strong-field ionization rates in gases and solids (Agarwal, Scrinzi & Yakovlev,
 *Phys. Rev. A* **113**, L021101, 2026).
 
-**Documentation:** build with `sphinx-build -b html docs docs/_build/html`, or see
-[`docs/`](docs/). Start at [`docs/user_guide/getting_started.rst`](docs/user_guide/getting_started.rst).
+**Documentation:** with `pip install -e ".[docs]"`, build via
+`sphinx-build -b html -W docs docs/_build/html`, or browse [`docs/`](docs/)
+(start at [`docs/user_guide/getting_started.rst`](docs/user_guide/getting_started.rst)).
 
 ## Overview
 
 GASFIR computes sub-cycle ionization rates and total ionization probabilities for
 arbitrary laser pulses by integrating an oscillatory kernel over a two-dimensional
 grid of ionization moment `t` and excursion half-time `T`. Version 2.0 is built on
-JAX so that the entire computation is end-to-end differentiable, vectorised across
+JAX so that the entire computation is end-to-end differentiable, vectorized across
 pulses and pump–probe delays, and runs unchanged on CPUs and GPUs:
 
 - **Derivatives with respect to pulse and medium parameters.**
   `∂P/∂(intensity, CEP, FWHM, delay)` and `∂P/∂(a0..a6, m_eff, alpha_pol)` are
   available via automatic differentiation — enabling gradient-based pulse
-  characterisation, TIPTOE, and NPS waveform retrieval.
+  characterization, TIPTOE, and NPS waveform retrieval.
 - **Unified arbitrary-polarization tensor kernel.** Linear (`n_pol=1`), in-plane
   elliptical/circular (`n_pol=2`), and full 3-D (`n_pol=3`) fields share a single
   bilinear-form code path, with support for anisotropic inverse effective-mass and
@@ -27,19 +28,19 @@ pulses and pump–probe delays, and runs unchanged on CPUs and GPUs:
   `NPS` precompute the shared grid and field integrals across an entire delay scan
   with bandgap-aware Nyquist delay sampling (`return_delay_array`), evaluating
   differential ionization yields or orthogonal residual drift currents in one
-  vectorised pass.
-- **2.87× faster on CPU, 444× faster on GPU** than GASFIR v1.x per 51-pulse
-  evaluation (556 ms vs 1593 ms on CPU; 904 pulses/s on an NVIDIA A100).
+  vectorized pass.
+- **2.87× faster than GASFIR v1.x on CPU** per 51-pulse evaluation (556 ms vs.
+  1593 ms), and **444× faster on an NVIDIA A100 GPU** than a single CPU core on
+  100-pulse batches (904 pulses/s).
 
-Note that *parameter fitting* (`gasfir.retrieval`) is derivative-free by default
-apart from the Levenberg–Marquardt polish step, which uses calibrated finite
-differences (`lm_fd_step=1e-6`): measured, FD is 3.34× faster per Jacobian than
-forward-mode AD and uses a fifth of the memory. Forward-mode AD (`"columnwise"` or
-`"batched"`) remains selectable via `RetrievalConfig(lm_jacobian_mode=...)`.
+Parameter fitting (`gasfir.retrieval`) runs a three-phase pipeline (CMA-ES
+global search, Levenberg–Marquardt local polish, and Goodman–Weare ensemble
+MCMC). The local polish defaults to calibrated finite differences
+(`lm_fd_step=1e-6`), which is 3.34× faster per Jacobian than forward-mode AD
+at one-fifth the memory; forward-mode AD (`"columnwise"` or `"batched"`)
+remains selectable via `RetrievalConfig(lm_jacobian_mode=...)`.
 
-[`DIVERGENCES.md`](DIVERGENCES.md) records every mathematical and numerical
-refinement relative to GASFIR v1.x, and [`CHANGELOG.md`](CHANGELOG.md) tracks the
-release history.
+[`CHANGELOG.md`](CHANGELOG.md) tracks the release history.
 
 ## Install
 
@@ -73,10 +74,11 @@ conda env create -f environment.yml && conda activate gasfir
 pip install -e ".[dev,docs]"
 ```
 
-Float64 is required — the kernel integrates an oscillatory phase that cancels over
-many orders of magnitude. **Do not install `jax-metal`**: it cannot do float64, so
-the model silently computes noise. Apple-silicon laptops run CPU-only, which is
-fine. For a CUDA node, install `jax[cuda12]`.
+Float64 precision is required (`jax_enable_x64` is enabled on import) because
+the kernel integrates an oscillatory phase across many orders of magnitude.
+**Do not install `jax-metal`** on Apple silicon: it lacks float64 support and
+will silently lose precision. Use the default CPU backend on macOS, or
+`jax[cuda12]` on CUDA GPUs.
 
 ## Quick Start
 
@@ -117,34 +119,50 @@ P      = ionization_probability(fields, grid, params.to_kernel_params())
 Pump–probe (TIPTOE and NPS):
 
 ```python
-from gasfir import NPS, TIPTOE, create_pulse, get_parameters
+from gasfir import NPS, TIPTOE, create_pulse
 
 pump = create_pulse(800.0, 1e14, 0.0, 2.0)
 probe = create_pulse(800.0, 1e11, 0.0, 4.0)
 
 tiptoe = TIPTOE(pump, probe)
-delays = tiptoe.return_delay_array(params="H_diabatic", oversample=8.0)
+delays = tiptoe.return_delay_array(E_g="H_diabatic", oversample=8)
 diff_yield = tiptoe.signal("H_diabatic", delays)
 
 nps = NPS(pump, probe)
-j_probe = nps.signal("SiO2_Ulmic", delays, gate_only=True)
+delays_sio2 = nps.return_delay_array(E_g="SiO2_Ulmic", oversample=8)
+j_probe = nps.signal("SiO2_Ulmic", delays_sio2, gate_only=True)
 ```
 
-Fitting parameters end to end:
+Fitting parameters with the retrieval pipeline (`pip install "gasfir[retrieval]"`):
+
+```python
+from gasfir import KernelParams, ionization_probability_batch
+from gasfir.retrieval import Parameters, RetrievalConfig, retrieve
+
+params = Parameters()
+params.add("a0", 6.5, vary=True, min=1e-6, max=100.0)
+params.add("a1", 3.5, vary=False)
+params.add("a2", 3.4, vary=True, min=-5.0, max=20.0)
+params.add("a3", 3.2, vary=True, min=-5.0, max=20.0)
+params.add("a4", -0.5, vary=False)
+
+result = retrieve(residual_fn, params, RetrievalConfig(verbose=True),
+                  phases="global,local,mcmc")
+```
+
+From a source checkout with the benchmark datasets, a full end-to-end validation
+and fitting run (writing corner plots, walker traces, HDF5 chains, and a
+compilable LaTeX report to `benchmarks/validation_H/`) can also be launched via:
 
 ```bash
 python benchmarks/scan_retrieval.py --medium H --calibrate \
     --phases global,local,mcmc --mcmc-steps 400
 ```
 
-That writes a corner plot, walker traces, the chain, stratified validation tables
-and a compilable LaTeX report to `benchmarks/validation_H/`.
-
-## GPU vs CPU (Raven)
+## GPU vs CPU Performance
 
 One batch of 100 pulses (2-cycle, 400–1200 nm, 1e14 W/cm², Argon, float64,
-4 M kernel elements each), timed as a fit evaluation, on MPCDF Raven shared
-nodes:
+4 M kernel elements each), timed as a fit evaluation:
 
 | device | host cores | time (s) | pulses/s | vs 1 CPU core |
 |---|--:|--:|--:|--:|
@@ -152,42 +170,38 @@ nodes:
 | Xeon Platinum 8360Y (Icelake) | 2 | 24.7 | 4.0 | 2.0× |
 | **NVIDIA A100 40 GB** | 1 | **0.111** | **904** | **444×** |
 
-- **One A100 replaces ~440 CPU cores** for this kernel; CPU scaling is linear
-  (2 cores = 2.0×) in the range measured.
-- **The GPU needs one host core.** 1 and 18 host cores give the same time.
-- **The host is idle while the GPU computes** (0.01 cores busy), and CPU work
-  issued during a GPU evaluation is fully hidden (overlap 0.51, where 0.5 =
-  perfect). A fit can use the remaining cores of a GPU slot for other work.
-- Float64 throughput decides this: on a consumer card with 1/32-rate float64
-  (a Quadro P400) the same batch took 17.7 s, *slower* than a 6-core desktop CPU.
+- **One A100 matches ~440 CPU cores** for this kernel; CPU scaling is linear
+  (2 cores = 2.0×) in the measured range.
+- **The GPU needs one host core.** 1 and 18 host cores yield the same runtime,
+  with minimal host CPU utilization while the GPU computes.
+- **Full-rate float64 throughput is critical:** consumer GPUs with 1/32-rate
+  float64 (e.g., Quadro P400, 17.7 s on the same batch) are slower than CPU.
 
-Raw rows and caveats: [`benchmarks/RESULTS_raven.md`](benchmarks/RESULTS_raven.md).
-Reproduce with `sbatch benchmarks/raven_cpu.sbatch` and
-`sbatch benchmarks/raven_gpu.sbatch` (setup in the `.sbatch` headers).
+Full benchmark details and caveats: [`benchmarks/RESULTS_raven.md`](benchmarks/RESULTS_raven.md).
 
 ## The layered design
 
-An optimiser step should recompute as little as possible:
+An optimizer step should recompute as little as possible:
 
 | Layer | What | Reruns when |
 |---|---|---|
-| 0 `PulseSpec` | pulse parameters (differentiable leaves) | — |
+| 0 `Pulse` | pulse parameters (differentiable leaves) | — |
 | 1 `PulseFields` | dense-grid `A`, `E`, `∫A`, `∫AᵢAⱼ`, `∫EᵢEⱼ` | pulse changes |
-| 2 `ContractedFields` | mass / polarisability tensors folded in | `m_eff`, `α` change |
+| 2 `ContractedFields` | mass / polarizability tensors folded in | `m_eff`, `α` change |
 | 3 kernel | the `(n_T × n_t)` hot loop | every parameter update |
 
 Fitting `a0…a6` pays only Layer 3. The integrals are stored as *tensors* rather
 than pre-contracted scalars so that fitting an anisotropic mass does not
 invalidate Layer 1.
 
-A pulse is defined by **one** function, `A(t)`. `E = −dA/dt` comes from `jacfwd`;
-the quadratic integrals come from cumulative Simpson, which is more accurate than
-closed-form `cos^8` antiderivatives and has none of their half-integer-cycle poles.
+A pulse is defined by a single vector potential function `A(t)`. The electric
+field `E(t) = −dA/dt` is computed via `jax.jacfwd`, and the quadratic field
+moments are integrated via mean-detrended cumulative Simpson quadrature.
 
 ## Development
 
 ```bash
-black --check src tests benchmarks && isort --check-only src tests benchmarks
+black --check src tests benchmarks docs && isort --check-only src tests benchmarks docs
 flake8 src tests benchmarks
 mypy src/gasfir
 pytest tests/ -m "not slow"
@@ -199,5 +213,5 @@ formatters on commit.
 
 The test suite is property-based: published constants, analytic limits, round trips
 and invariants. See [`docs/development/contributing.rst`](docs/development/contributing.rst)
-for house style, and [`PERFORMANCE.md`](PERFORMANCE.md) for what is on by default
-and what it was measured to be worth.
+for contributor guidelines, and [`docs/examples/performance.rst`](docs/examples/performance.rst)
+for default optimizations and memory tuning.

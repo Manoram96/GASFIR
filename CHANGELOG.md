@@ -13,96 +13,94 @@ CPUs and GPUs.
 
 ### Added
 
-- **Unified JAX package (`gasfir` v2.0.0)**: renamed internal package to `gasfir`
-  with `GASFIR_*` environment variables (retaining `GASFIR_JAX_*` fallback).
-- **Complete published parameter store (`gasfir.parameter_sets`)**: all 14 atomic
-  and solid parameter sets (`H_diabatic`, `H_SFA`, `H_QS`, `Ar_SAE`, `He_Hacc5`,
-  `Ne_Hacc4_QS`, `K_QS`, `Rb_QS`, `Cs_QS`, `Fr_QS`, `SiO2_Ulmic`, `SiO2_TBmBJ`,
-  `Diamond_TBmBJ`, `Si_TBmBJ`) carry their complete fitted parameters
-  (`E_g, a0, a1..a4, m_eff`), per-atom `a0` with crystal `Cell` metadata,
-  standard aliases (`PARAMETER_ALIASES`), and direct conversion to `KernelParams`
-  via `ParameterSet.to_kernel_params()`.
-- **NIST atomic database (`gasfir.atomic_data`) & SI unit helpers (`gasfir.units`)**:
+- **JAX-native architecture (`gasfir` v2.0.0)**: end-to-end differentiable and
+  vectorised kernel, layered field precomputation (`PulseFields`,
+  `ContractedFields`), and batch execution across CPUs and GPUs.
+- **Published parameter store (`gasfir.parameter_sets`)**: 10 atomic and 4
+  crystalline solid parameter sets with per-atom `a0`, crystal `Cell` metadata,
+  standard aliases (`PARAMETER_ALIASES`), and direct conversion to
+  `KernelParams` via `ParameterSet.to_kernel_params()`.
+- **NIST atomic database (`gasfir.atomic_data`) & unit helpers (`gasfir.units`)**:
   ground-state ionization potentials for all 118 elements, static dipole
-  polarizabilities, `get_ionization_potential` (resolving `parameter_sets` names,
-  NIST symbols/names, and simulation dataset keys), and SI conversion functions
-  (`au_to_m`, `m_to_au`, `au_to_angstrom`, `angstrom_to_au`, `au_to_s`, `s_to_au`,
-  `au_to_joule`, `joule_to_au`, `au_to_Vm`, `Vm_to_au`, `intensity_Wcm2_to_au`,
-  `au_to_intensity_Wcm2`).
-- **Complete pulse suite & diagnostics (`gasfir.pulses`)**:
-  - `FlatTopPulse` (`flatTopPulse` alias) and `create_flattop_pulse`.
+  polarizabilities, `get_ionization_potential`, and `AtomicUnits` conversion
+  helpers between atomic and laboratory units (length, time, energy, electric
+  field, and intensity).
+- **Expanded pulse suite & diagnostics (`gasfir.pulses`)**:
+  - `FlatTopPulse` (`create_flattop_pulse`) with smooth cubic Hermite ramps.
   - `FlatFrequencyPulse` (`SincPulse` alias) for Tukey-windowed sinc pulses.
-  - `PolarizedPulse` for embedding 1-D pulses along arbitrary 2-D/3-D polarization
-    vectors.
-  - Pulse diagnostic methods (`keldysh_parameter`, `ponderomotive_energy`,
+  - `PolarizedPulse` for embedding 1-D pulses along arbitrary 2-D/3-D
+    crystallographic or Cartesian directions.
+  - Pulse diagnostic helpers (`keldysh_parameter`, `ponderomotive_energy`,
     `peak_field_au`, `peak_intensity_Wcm2`, `central_wavelength_nm`,
     `get_electric_field`, `get_vector_potential`).
 - **Vectorised `PumpProbe`, `TIPTOE`, and `NPS` (`gasfir.pulses`)**:
   - Bandgap-aware Nyquist delay grid generation (`return_delay_array`) using
-    `w_max = max(w_pump, w_probe, E_g)`.
+    $\omega_{\max} = \max(\omega_{\mathrm{pump}}, \omega_{\mathrm{probe}}, E_g)$.
   - Vectorised `precompute` across all delays into a `PumpProbeBatch`.
   - `TIPTOE`: collinear pump–probe differential ionization yield
-    `P(pump + probe(tau)) - P(pump)`.
+    $\Delta P(\tau) = P(\text{pump} + \text{probe}(\tau)) - P(\text{pump})$.
   - `NPS`: orthogonal 2-D pump–probe residual drift current
-    `J_i(tau) = int Gamma(t_b; tau) sum_j (M^-1)_{ij} A_j(t_b; tau) dt_b`,
-    supporting isotropic `I / m_eff` or custom anisotropic `inv_mass` tensors and
-    an impulsive `gate_only=True` mode.
-- **Retrieval pipeline (`gasfir.retrieval`)**: CMA-ES → Levenberg–Marquardt →
-  Goodman–Weare ensemble sampling, with bit-identical CMA-ES trajectory to v1.x
-  verified by `benchmarks/check_cma_parity.py`.
-- **Stratified validation reporting & LaTeX report (`generate_latex_report`)**:
-  cross-tabulation of held-out residuals by categorical axes, rendered as aligned
-  text, LaTeX `tabular`, heatmaps, and a standalone compilable LaTeX report.
-- **Chain checkpointing (`ChainWriter`)**: incremental HDF5/npz checkpointing
-  every 25 steps and `post_process_mcmc` with `burn_fraction` re-slicing.
-- **Bound strictness as a dial (`Parameter.taper`)**: soft Gaussian bound
-  penalties implemented as extra residual rows.
-- **Memory calibration (`calibrate_bytes_per_element`)** and **cgroup limit
-  detection** for SLURM clusters.
-- **Spectral `dT` selection**: excursion step chosen from the p90 cumulative
-  power spectrum, reducing work by 40% at better accuracy.
-- **Anisotropic media end to end**: full `(3, 3)` inverse-mass and Stark
-  polarizability tensors through `contract_medium` (batched), automatic
-  projection of a diagonal crystal mass tensor onto off-diagonal terms for
-  tilted orthogonal pulses, automatic polarization-dimension inference,
-  elliptical pulse helpers, and NPS orthogonal-polarization / probe-polarization
-  benchmarks.  The anisotropic kernel derivation is written out in
-  `derivations/anisotropic_gasfir_derivation.tex` and machine-verified step by
-  step by `derivations/verify_anisotropic_derivation.py` (SymPy).
-- **Theory documentation**: `docs/theory/model.rst` states the full v2 model
-  (rate integral, field quantities, phase, pre-exponential, parameter table)
-  with a measured validity discussion of the quasi-static and cycle-averaged
-  saddle-point reductions.
+    $J_i(\tau) = \int \Gamma(t; \tau) \sum_j (M^{-1})_{ij} A_j(t; \tau)\,\mathrm{d}t$,
+    supporting isotropic $m_{\mathrm{eff}}$ or custom anisotropic `inv_mass`
+    tensors and an impulsive `gate_only=True` mode.
+- **Three-phase retrieval pipeline (`gasfir.retrieval`)**: global CMA-ES search
+  with multi-start restarts $\to$ Levenberg–Marquardt local polish (using
+  calibrated finite-difference Jacobians by default, with forward-mode AD
+  selectable via `lm_jacobian_mode`) $\to$ Goodman–Weare ensemble MCMC
+  sampling.
+- **Stratified validation & LaTeX reporting (`generate_latex_report`)**:
+  cross-tabulation of held-out residuals by duration, Keldysh regime,
+  wavelength, and photon order, rendered as aligned text tables, LaTeX
+  `tabular` files, heatmaps, and a standalone compilable report.
+- **MCMC chain checkpointing (`ChainWriter`)**: incremental HDF5/`.npz`
+  checkpointing and `post_process_mcmc` with `burn_fraction` re-slicing.
+- **Configurable soft parameter bounds (`Parameter.taper`)**: smooth Gaussian
+  bound penalties for bounded optimization.
+- **Execution planner & cluster resource detection (`gasfir.resources`)**:
+  automatic memory-budget chunking, per-element memory calibration
+  (`calibrate_bytes_per_element`), SLURM/cgroup memory limit detection, and
+  opt-in LRU-bounded persistent XLA compilation caching (`GASFIR_CACHE=1`,
+  `GASFIR_CACHE_MAX_BYTES`).
+- **Spectral `dT` selection (`gasfir.grids.dT_for_pulses`)**: automatic
+  excursion-step selection from the 90th percentile of the pulse power
+  spectrum, reducing grid evaluations by ~40% on broadband/multi-wavelength
+  sets compared to a fixed uniform `dT`.
+- **Anisotropic media & arbitrary polarization**: unified bilinear-form kernel
+  supporting 1-D, 2-D, and 3-D fields, automatic polarization-subspace
+  reduction, and full $(3, 3)$ crystal inverse-mass and Stark polarizability
+  tensors in `contract_medium`.
+- **Quasi-static & Keldysh analysis (`gasfir.quasistatic`, `gasfir.keldysh`)**:
+  Newton saddle-point solver on the exact kernel phase, closed-form
+  non-adiabatic GASFIR Keldysh exponent $f(\gamma, \beta)$, and cycle-averaged
+  saddle-point rates with truncation bounds.
 
 ### Changed
 
-- **XLA fast-math on by default** — 1.51× speedup on CPU (`GASFIR_NO_FAST_MATH=1`
-  opts out).
-- **Finite differences are the default Jacobian** (`lm_jacobian_mode="fd"`,
-  `lm_fd_step=1e-6`), measured 3.34× faster per Jacobian and 5× lower peak memory
-  than forward-mode AD.
-- **`lm_tol` 1e-10 → 1e-8** and **`lm_max_iter` 60 → 120**.
-- **Persistent compilation caching off by default** (`GASFIR_CACHE=1` opts in,
-  with LRU size cap `GASFIR_CACHE_MAX_BYTES`).
-- **Combined CPU speedup: 2.87× faster than v1.x** per evaluation (556 ms vs
-  1593 ms); **444× faster on an NVIDIA A100 GPU** than 1 CPU core.
+- **Unified polarization kernel**: linear, elliptical/circular, and 3-D
+  polarizations share a single bilinear-form implementation rather than
+  separate scalar and circular kernels.
+- **Quadrature-based pulse field integrals**: pulse vector-potential moments
+  ($\int A\,\mathrm{d}t$, $\int A_i A_j\,\mathrm{d}t$,
+  $\int E_i E_j\,\mathrm{d}t$) are computed via mean-detrended cumulative
+  Simpson quadrature with $E(t) = -\mathrm{d}A/\mathrm{d}t$ via `jax.jacfwd`,
+  replacing hand-derived $\cos^N$ closed-form antiderivatives.
+- **Per-atom `a0` normalization for crystalline solids**: all solid parameter
+  sets store `a0` per atom alongside explicit unit-cell metadata
+  (`gasfir.normalization.Cell`), with conversion across `"per_atom"`,
+  `"per_cell"`, `"per_bohr3"`, and `"per_cm3"`.
+- **Performance**: XLA fast-math enabled by default on CPU
+  (`GASFIR_NO_FAST_MATH=1` opts out) together with spectral `dT` selection
+  yields a 2.87× CPU speedup over GASFIR v1.x on the 51-pulse benchmark scan
+  (556 ms vs. 1593 ms), and 444× on an NVIDIA A100 GPU vs. a single CPU core on
+  100-pulse batches.
 
 ### Fixed
 
-- **`nmin` floor bug** in `grids.py` on float ratios landing just below an integer.
-- **v1.x DE normalisation bug** where differential evolution searched unnormalised
-  bounds while `_scalar_objective` denormalised internally.
-- **Oscillatory-integral Taylor branch coefficient** corrected from `1/8` (first
-  order) to `1/12` (second order).
-- **Stark phase `T`-scaling** unified across grid and quasi-static kernels.
-- **CMA-ES `cma_seed = 0` warning** and minimum 2-parameter check.
-- **Finite differences at a cliff** retrying the opposite step direction when a
-  forward step lands in a non-finite region.
-- **`save_result` / `load_result`** now round-trip `Parameter.taper`, `snap`,
-  `snap_joint`, and `chisqr_snapped`.
-- **Batched saddle-point rates returned scattered NaNs** under fused XLA CPU
-  codegen: `jnp.abs` on complex128 evaluates as 0/0 at the origin once fused,
-  which poisoned `solve_saddle` whenever a Newton step hit exact convergence.
-  All complex magnitudes now go through `hypot`; batched `quasistatic_rate` is
-  all-finite across every stored parameter set (regression-tested).
-- **`run_local_polish`** resets `_TANGENT_WIDTH` to `0` on exit.
+- **Oscillatory-integral Taylor branch coefficient**: corrected the
+  small-$\Delta\phi$ Taylor coefficient in `integrate_oscillating` from `1/8`
+  (first-order) to `1/12` (second-order).
+- **Stark phase $T$-scaling**: unified the static-polarizability phase term
+  across the grid and quasi-static kernels so the Stark shift scales linearly
+  with excursion half-time $T$.
+- **Grid window index rounding**: fixed integer index truncation on
+  `t_min / dt` ratios landing just below an integer boundary in `Grid`.

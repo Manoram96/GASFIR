@@ -49,10 +49,12 @@ set, or just its name, to any rate function):
     'Rb_QS': 'rubidium, quasi-static',
     'SiO2_TBmBJ': 'alpha-quartz, SALMON TBmBJ TDDFT, ...',
     'SiO2_Ulmic': 'alpha-quartz, Ulmic data. ...',
-    'Si_TBmBJ': 'UNVERIFIED. ...'}
+    ...}
    >>> get_parameters("H_diabatic").to_kernel_params()
    KernelParams(a0=6.5146, a1=3.5, a2=3.413, E_g=0.5, a3=3.1902, a4=-0.5,
                 a5=1.0, a6=1.0, m_eff=1.0, alpha_pol=0.0)
+
+.. code-block:: python
 
    # 1. Sub-cycle ionization rate Gamma(t) along the pulse (1-D arrays in a.u.):
    t, rate = rate_from_pulse(pulse, params, return_time=True)
@@ -392,7 +394,7 @@ You **never** need to configure or pass internal dimension arguments (like ``n_p
 
    # 1. Linear pulse along arbitrary crystal directions (executes as fast 1-D scalar):
    p_100 = create_pulse(800.0, 1.2e14, 0.0, 2.0, polarization=[1, 0, 0])
-   p_111 = create_pulse(800.0, 1.2e14, 0.0, 2.0, polarization=[1, 1, 1], cell="Si_TBmBJ")
+   p_111 = create_pulse(800.0, 1.2e14, 0.0, 2.0, polarization=[1, 1, 1], cell="SiO2_TBmBJ")
 
    # 2. Elliptical pulse in the (001) plane (or with arbitrary rotation angle):
    p_ellip = create_elliptical_pulse(
@@ -408,7 +410,7 @@ You **never** need to configure or pass internal dimension arguments (like ``n_p
    p_circ = create_circular_pulse(800.0, 1.2e14, 0.0, 2.0, handedness="right")
 
    # Calculate rates and probabilities directly without manual grid or dimension setup:
-   P_lin   = p_111.ionization_probability("Si_TBmBJ")
+   P_lin   = p_111.ionization_probability("SiO2_TBmBJ")
    P_circ  = p_circ.ionization_probability("H_diabatic")
    t, rate = p_ellip.ionization_rate("H_diabatic", return_time=True)
 
@@ -428,7 +430,7 @@ intensity in two components, a larger total probability):
    predicted total probability should not be trusted quantitatively between
    roughly 300 and 900 nm: the circular benchmarks disagree with reference
    data there because of Coulomb corrections that GASFIR's SFA-inspired
-   formulation does not carry (see :doc:`../theory/coulomb`).
+   formulation does not carry.
 
 When combining multiple pulses with :class:`~gasfir.SumOfPulses`, collinear pulses
 remain 1-D, while cross-polarized pulses automatically promote to 2-D or 3-D.

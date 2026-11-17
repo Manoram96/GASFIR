@@ -452,7 +452,7 @@ class RetrievalConfig:
     #: differencing a 1e-6-noisy residual at h = 1.5e-8 would give derivative
     #: errors of order 100 -- the step has to be chosen against the residual's
     #: actual noise floor, not against epsilon.  1e-6 is the value at which FD
-    #: was measured to agree with ``jacfwd`` to 2.3e-6 (PERFORMANCE.md section 4).
+    #: was measured to agree with ``jacfwd`` to 2.3e-6.
     lm_fd_step: float = 1e-6
     #: Largest ``n_T * n_t`` in the dataset.  The retrieval module cannot see
     #: inside an opaque ``residual_fn``, so the caller -- which built the

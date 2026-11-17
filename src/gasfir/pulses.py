@@ -1041,16 +1041,24 @@ class PulseFields:
     only ``a0..a6`` never recomputes any of it.
     """
 
-    def __init__(self, A, E, intA, intAA, intEE):
+    def __init__(self, A, E, intA, intAA, intEE, basis=None):
         self.A, self.E, self.intA, self.intAA, self.intEE = A, E, intA, intAA, intEE
+        self.basis = basis
 
     def tree_flatten(self):
-        return (self.A, self.E, self.intA, self.intAA, self.intEE), None
+        return (self.A, self.E, self.intA, self.intAA, self.intEE, self.basis), None
 
     @classmethod
     def tree_unflatten(cls, aux, children):
         obj = object.__new__(cls)
-        obj.A, obj.E, obj.intA, obj.intAA, obj.intEE = children
+        (
+            obj.A,
+            obj.E,
+            obj.intA,
+            obj.intAA,
+            obj.intEE,
+            obj.basis,
+        ) = children
         return obj
 
     @property
@@ -1149,7 +1157,8 @@ def _precompute_fields(pulse, grid: Grid, refine: int) -> PulseFields:
         ::refine
     ]
 
-    return PulseFields(A=A, E=E, intA=intA, intAA=intAA, intEE=intEE)
+    basis = jnp.asarray(pulse_basis(pulse), dtype=jnp.float64)
+    return PulseFields(A=A, E=E, intA=intA, intAA=intAA, intEE=intEE, basis=basis)
 
 
 # --------------------------------------------------------------------------
@@ -1250,14 +1259,47 @@ def contract_medium(fields: PulseFields, inv_mass, alpha=None) -> ContractedFiel
     )
 
 
-def isotropic_tensors(n_pol: int, m_eff=1.0, alpha_pol=0.0):
-    """Build ``(inv_mass, alpha)`` for an isotropic medium.
+def _project_tensor_for_basis(mat: jnp.ndarray, n_pol: int, basis) -> jnp.ndarray:
+    """Project a ``(3, 3)`` crystal tensor into ``basis`` or keep an ``(n_pol, n_pol)`` matrix."""
+    if mat.shape == (3, 3):
+        if basis is not None:
+            Bj = jnp.asarray(basis, dtype=jnp.float64)
+            return Bj.T @ mat @ Bj
+        return mat[:n_pol, :n_pol]
+    return mat
 
-    Reproduces the v1 scalar behaviour: ``inv_mass = I/m_eff`` and
-    ``alpha = alpha_pol * I / m_eff``.
+
+def isotropic_tensors(n_pol: int, m_eff=1.0, alpha_pol=0.0, basis=None):
+    """Build ``(inv_mass, alpha)`` in the pulse frame for scalar, vector, or matrix inputs.
+
+    ``m_eff`` and ``alpha_pol`` may each be a scalar float, a 1-D diagonal
+    ``(3,)`` / ``(n_pol,)``, or a 2-D ``(3, 3)`` / ``(n_pol, n_pol)`` matrix.
+    Full ``(3, 3)`` crystal tensors are projected into ``basis`` when given.
     """
-    eye = jnp.eye(n_pol, dtype=jnp.float64)
-    return eye / m_eff, eye * (alpha_pol / m_eff)
+    m_arr = jnp.asarray(m_eff, dtype=jnp.float64)
+    if m_arr.ndim == 0:
+        inv_mass = jnp.eye(n_pol, dtype=jnp.float64) / m_arr
+    elif m_arr.ndim == 1:
+        inv_mass = _project_tensor_for_basis(jnp.diag(1.0 / m_arr), n_pol, basis)
+    elif m_arr.ndim == 2:
+        inv_mass = _project_tensor_for_basis(jnp.linalg.inv(m_arr), n_pol, basis)
+    else:
+        raise ValueError(f"m_eff must be scalar, 1-D, or 2-D; got shape {m_arr.shape}")
+
+    a_arr = jnp.asarray(alpha_pol, dtype=jnp.float64)
+    if a_arr.ndim == 0:
+        alpha = a_arr * inv_mass
+    elif a_arr.ndim == 1:
+        alpha_proj = _project_tensor_for_basis(jnp.diag(a_arr), n_pol, basis)
+        alpha = 0.5 * (inv_mass @ alpha_proj + alpha_proj @ inv_mass)
+    elif a_arr.ndim == 2:
+        alpha_proj = _project_tensor_for_basis(a_arr, n_pol, basis)
+        alpha = 0.5 * (inv_mass @ alpha_proj + alpha_proj @ inv_mass)
+    else:
+        raise ValueError(
+            f"alpha_pol must be scalar, 1-D, or 2-D; got shape {a_arr.shape}"
+        )
+    return inv_mass, alpha
 
 
 # --------------------------------------------------------------------------
@@ -1627,7 +1669,20 @@ def _ensure_kernel_params(params):
         return params.to_kernel_params()
     if isinstance(params, dict):
         allowed = set(KernelParams._fields)
-        return KernelParams(**{k: v for k, v in params.items() if k in allowed})
+        kw = {}
+        for k, v in params.items():
+            if k in allowed:
+                arr = jnp.asarray(v, dtype=jnp.float64)
+                kw[k] = (
+                    float(v)
+                    if arr.ndim == 0 and not isinstance(v, jax.Array)
+                    else arr
+                )
+        if "inv_mass" in params and "m_eff" not in params:
+            kw["m_eff"] = jnp.linalg.inv(
+                jnp.asarray(params["inv_mass"], dtype=jnp.float64)
+            )
+        return KernelParams(**kw)
     raise TypeError(
         f"Expected KernelParams, ParameterSet, or dict; got {type(params)!r}"
     )
@@ -1969,7 +2024,12 @@ class PumpProbe:
         grid = batch.grid
         tj = jnp.asarray(grid.tj_index)
         m_inv = (
-            isotropic_tensors(self.n_pol, kparams.m_eff, kparams.alpha_pol)[0]
+            isotropic_tensors(
+                self.n_pol,
+                kparams.m_eff,
+                kparams.alpha_pol,
+                basis=getattr(batch.pump_fields, "basis", None),
+            )[0]
             if inv_mass is None
             else jnp.asarray(inv_mass, dtype=jnp.float64)
         )

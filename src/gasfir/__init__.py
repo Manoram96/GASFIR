@@ -22,7 +22,7 @@ parameters change; Layer 1 is reused untouched.
 # XLA reads XLA_FLAGS when the backend initialises, which happens on the first
 # computation -- so this has to run before any of it.  Measured 1.51x on the
 # kernel for a worst-case 1.37e-6 relative error in the probability, 700x below
-# the accuracy the grid is sized for; PERFORMANCE.md has the sweep.
+# the accuracy the grid is sized for.
 # GASFIR_NO_FAST_MATH=1 disables it.
 from .resources import enable_fast_math as _enable_fast_math  # noqa: E402
 

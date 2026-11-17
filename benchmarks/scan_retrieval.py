@@ -251,19 +251,14 @@ def fit_bounds():
 KEYS = ("intens", "wavel", "cep", "FWHM_OC")
 
 #: Keep only pulses needing strictly more than this many photons to reach the
-#: threshold.  ``1.0`` drops single-photon ionization.
+#: threshold.  ``2.0`` excludes single-photon and sub-two-photon ionization.
 #:
 #: GASFIR is a strong-field kernel: it describes an electron tunnelling through
-#: a field-suppressed barrier and recolliding.  Direct single-photon absorption
-#: is a different mechanism and the kernel has no claim on it.  The H table runs
-#: down to 50 nm, where ``omega = 0.91`` a.u. against ``Ip = 0.5`` -- one photon
-#: is more than enough -- so 46 held-out pulses were being scored against a
-#: model that was never meant to apply.  They are the entire ``gamma > 10``
-#: band, and they alone read 153% RMS error.
-#:
-#: Raise to 2.0 to also drop near-threshold pulses, where a single photon nearly
-#: suffices and the multiphoton expansion is still not the right picture.
-MIN_PHOTON_ORDER = 1.0
+#: a field-suppressed barrier and recolliding.  Direct single-photon and
+#: sub-two-photon processes (``Ip / omega <= 2``, i.e. ``lambda <= 182`` nm in
+#: hydrogen; 73 pulses across 50--178 nm) lie outside the physical regime of the
+#: strong-field kernel and are excluded upfront.
+MIN_PHOTON_ORDER = 2.0
 
 
 def photon_order(table, Ip):
@@ -304,7 +299,7 @@ def load_scan(spec, min_photon_order: float = MIN_PHOTON_ORDER):
         print(
             f"  excluded {n_drop} pulses needing <= {min_photon_order:g} "
             f"photon(s) ({dropped.wavel.min():.0f}-{dropped.wavel.max():.0f} "
-            f"nm): single-photon ionization is not what this kernel models"
+            f"nm): outside the strong-field multiphoton regime"
         )
     df = df[keep].reset_index(drop=True)
     on_slice = (
@@ -330,9 +325,10 @@ def keldysh_of(table, Ip):
 
 
 #: Keldysh-band edges for the validation report.  gamma = 1 separates
-#: tunnelling from multiphoton; 5 and 10 mark how far past it a pulse sits, since
-#: gamma reaches ~72 in this table and one ">1" bucket would hide that.
-GAMMA_EDGES = (1.0, 5.0, 10.0)
+#: tunnelling from multiphoton; 2 and 5 resolve the intermediate,
+#: moderate-multiphoton, and deep-multiphoton regimes (gamma spans ~0.65--8.29
+#: once Ip / omega <= 2 is excluded).
+GAMMA_EDGES = (1.0, 2.0, 5.0)
 
 
 def gamma_bands(g):
@@ -402,7 +398,8 @@ def strata(table, spec):
         ("--- by photon order (Ip/omega) ---", None),
         ("  1-2 photons", (npho >= 1.0) & (npho < 2.0)),
         ("  2-4 photons", (npho >= 2.0) & (npho < 4.0)),
-        ("  > 4 photons", npho >= 4.0),
+        ("  4-6 photons", (npho >= 4.0) & (npho < 6.0)),
+        ("  > 6 photons", npho >= 6.0),
         ("--- by wavelength ---", None),
         ("< 400 nm", wl < 400.0),
         ("400-800 nm", (wl >= 400.0) & (wl < 800.0)),
@@ -634,7 +631,7 @@ def main() -> None:
         type=float,
         default=MIN_PHOTON_ORDER,
         help="drop pulses needing <= this many photons "
-        "(1.0 drops single-photon ionization)",
+        "(2.0 drops single- and sub-two-photon ionization)",
     )
     #: Re-evaluate chi2 at the optimum on finer T-grids.  With a1 free down to
     #: ~0 this is the check that the answer is not grid-limited; see the a1 note.
@@ -997,7 +994,8 @@ def main() -> None:
             [
                 ("1-2 photons", (npho_v >= 1.0) & (npho_v < 2.0)),
                 ("2-4 photons", (npho_v >= 2.0) & (npho_v < 4.0)),
-                ("> 4 photons", npho_v >= 4.0),
+                ("4-6 photons", (npho_v >= 4.0) & (npho_v < 6.0)),
+                ("> 6 photons", npho_v >= 6.0),
             ],
         ),
         (
@@ -1138,8 +1136,8 @@ def main() -> None:
 
     notes = [
         f"Held-out set excludes pulses needing $I_p/\\omega \\leq "
-        f"{args.min_photon_order:g}$ photons: single-photon absorption is "
-        f"a different mechanism from the tunnelling this kernel models."
+        f"{args.min_photon_order:g}$ photons: single-photon and sub-two-photon "
+        f"ionization lie outside the physical regime of the strong-field kernel."
     ]
     if res.chain is not None:
         n_steps = res.chain.shape[0]

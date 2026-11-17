@@ -23,7 +23,7 @@ Four panels each:
   the delay axis in units of each probe's own optical cycle;
 * the pump-only ionisation rate, which is the sampling gate;
 * the differential rate ``r(pump+probe@tau) - r(pump)`` at tau = 0;
-* the same at tau = T_pump/2, where the probe crest sits on the pump's first
+* the same at tau = T_pump/2, where the probe maximum sits on the pump's first
   secondary (negative) half cycle.
 
 The two differential panels are the point of the figure: the gate is not a
@@ -338,10 +338,10 @@ def main(argv=None) -> None:
 
     cycles = np.linspace(-DELAY_CYCLES, DELAY_CYCLES, N_DELAY)
     delay_labels = (
-        (0.0, "Δ rate at τ = 0\nprobe crest on the main half cycle"),
+        (0.0, "Δ rate at τ = 0\nprobe maximum on the main half cycle"),
         (
             0.5 * T_pump,
-            "Δ rate at τ = T_pump/2\nprobe crest on a secondary half cycle",
+            "Δ rate at τ = T_pump/2\nprobe maximum on a secondary half cycle",
         ),
     )
     summary = {}

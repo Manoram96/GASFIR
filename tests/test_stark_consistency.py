@@ -1,6 +1,6 @@
 """The Stark term must mean the same thing in both modules.
 
-Legacy had three sites computing it three ways (see DIVERGENCES.md section 5),
+Legacy had three sites computing it three ways,
 and the disagreement was invisible because ``alphaPol = 0`` in every stored
 parameter set.  These tests make it visible: they run at ``alpha_pol != 0`` and
 compare the full grid kernel against the closed-form quasi-static moments on a

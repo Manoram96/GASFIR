@@ -38,7 +38,8 @@ in :doc:`../theory/model`.
            :math:`\Theta` a ``0/0`` at ``T = 0``, which *is* on the grid.
 ``a2``     Weight of the drift damping :math:`\xi_1` in the phase.
 ``a3``     Weight of the non-adiabatic damping :math:`\xi_2`, which vanishes at
-           the field crest and acts between crests.  Strongly negative values
+           the field maximum and acts between field maxima.  Strongly negative
+           values
            turn damping into growth and overflow ``exp()``; the edge moves
            with ``a1``, because what overflows is the ``a1 a3`` product.
 ``a4``     An extra power of :math:`\Theta`, i.e. a Coulomb-like correction.
@@ -48,7 +49,7 @@ in :doc:`../theory/model`.
 =========  ====================================================================
 
 ``m_eff`` (effective mass) and ``alpha_pol`` (static polarisability, driving the
-Stark shift) are also on :class:`~gasfir.KernelParams` rather than outside it,
+Stark shift) are also on :class:`~gasfir.kernel.KernelParams` rather than outside it,
 so that ``jax.grad`` can reach them.  The numerator weights ``a5`` and ``a6``
 (on the :math:`vv` and :math:`uu` terms of :math:`M_{jk}`) default to 1, are
 held there by every published set, and can simply be omitted.
@@ -57,8 +58,8 @@ Published values and crystal normalization
 ------------------------------------------
 
 Published parameter sets live in :mod:`~gasfir.parameter_sets` and can be
-retrieved via :func:`~gasfir.get_parameters` (with direct conversion to
-:class:`~gasfir.KernelParams` via
+retrieved via :func:`~gasfir.parameter_sets.get_parameters` (with direct conversion to
+:class:`~gasfir.kernel.KernelParams` via
 :meth:`~gasfir.parameter_sets.ParameterSet.to_kernel_params`):
 
 .. code-block:: python
@@ -73,7 +74,7 @@ retrieved via :func:`~gasfir.get_parameters` (with direct conversion to
 Every published set stores ``a0`` **per atom**, paired with a
 :class:`~gasfir.normalization.Cell` for crystalline solids so ``a0`` can be
 converted between ``"per_atom"``, ``"per_cell"``, ``"per_bohr3"``, and
-``"per_angstrom3"`` without ambiguity:
+``"per_cm3"`` without ambiguity:
 
 ==================  ==========  ==========  ==========  ==========  ==========  ==========  ==========
 medium              ``E_g``     ``a0``      ``a1``      ``a2``      ``a3``      ``a4``      ``m_eff``
@@ -94,9 +95,11 @@ medium              ``E_g``     ``a0``      ``a1``      ``a2``      ``a3``      
 ``Si_TBmBJ``        0.10800     3379.25     25.7        -0.32       7.7         0.0         0.080
 ==================  ==========  ==========  ==========  ==========  ==========  ==========  ==========
 
+Note: ``Si_TBmBJ`` is marked ``verified=False`` in :mod:`~gasfir.parameter_sets` due to an unresolved normalization discrepancy and should not be used for quantitative predictions without refitting.
+
 In addition, :mod:`~gasfir.atomic_data` provides NIST ground-state first
 ionization potentials for all 118 elements via
-:func:`~gasfir.get_ionization_potential` (resolving published parameter-set names
+:func:`~gasfir.atomic_data.get_ionization_potential` (resolving published parameter-set names
 first, then NIST symbols/names, then simulation dataset keys).
 
 .. important::

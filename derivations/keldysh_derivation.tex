@@ -13,7 +13,7 @@
 \begin{abstract}
 \noindent
 Starting from the GASFIR rate integral, we insert a monochromatic field,
-evaluate every field moment in closed form, specialise to the field peak field, and
+evaluate every field moment in closed form, specialise to the field maximum, and
 reduce the $T$-integral by saddle point. The saddle-point condition turns out to be
 Keldysh's $\sinh s=\gamma$ plus exactly one extra term, governed by a single
 new dimensionless parameter $\beta=a_1a_2\omega$; at $\beta=0$ the exponent is
@@ -89,7 +89,7 @@ v \;=\; \underbrace{-2A_0\sin\theta\cos\omega T}_{A(t+T)+A(t-T)}\;+\;2A_0\sin\th
 \end{equation}
 Each of Eqs.~\eqref{eq:u}--\eqref{eq:A2bar} is checked against a direct
 SymPy integration (see the verification table at the end).
-\section{Specialising to the field peak field}
+\section{Specialising to the field maximum}
 Keldysh's exponent describes the cycle-averaged rate, which is dominated
 by the field maxima. So set $\theta=0$. Both $\bar A$ and $v$ carry an explicit
 factor $\sin\theta$ and therefore \emph{vanish identically}:
@@ -101,11 +101,11 @@ cannot appear anywhere in the Keldysh-comparable exponent. It acts only away
 from the peak field, and so influences the cycle-\emph{averaged} rate without ever
 appearing in $f(\gamma)$. We also set $\alpha_p=0$ for now (the Stark term is
 restored in \S\ref{sec:stark}).
-\section{The phase at the peak field}
+\section{The phase at the field maximum}
 Substituting into Eq.~\eqref{eq:phi} and using $T\cdot\overline{A^2}=\tfrac{A_0^2}{2}\big(T-\tfrac{\sin2\omega T}{2\omega}\big)$:
 \begin{equation}
 \boxed{\;\phi(T)\;=\;i\Big[2I_pT+\frac{A_0^2}{2}\Big(T-\frac{\sin 2\omega T}{2\omega}\Big)\Big]\;-\;a_1a_2A_0^2\sin^2\omega T\;}
-\label{eq:phipeak field}
+\label{eq:phipeak}
 \end{equation}
 (the constant $-3i\pi/4$ is dropped: it is purely imaginary and does not
 affect $\mathrm{Re}\,\phi$). Differentiating, and using
@@ -151,7 +151,7 @@ saddle-point condition is $\sinh s=\gamma$; GASFIR's differs by exactly one extr
 controlled by the single dimensionless combination $\beta=a_1a_2\omega$. At
 $\beta=0$ we recover $s=\operatorname{arcsinh}\gamma$ exactly.
 \section{The exponent}
-Substituting $T=i\tau$ into Eq.~\eqref{eq:phipeak field}, with $\sin(2i\omega\tau)=i\sinh2\omega\tau$ and $\sin^2(i\omega\tau)=-\sinh^2\omega\tau$:
+Substituting $T=i\tau$ into Eq.~\eqref{eq:phipeak}, with $\sin(2i\omega\tau)=i\sinh2\omega\tau$ and $\sin^2(i\omega\tau)=-\sinh^2\omega\tau$:
 \begin{equation}
 \phi(i\tau)\;=\;-\Big[2I_p\tau+\frac{A_0^2}{2}\Big(\tau-\frac{\sinh 2\omega\tau}{2\omega}\Big)\Big]\;+\;a_1a_2A_0^2\sinh^2\omega\tau .
 \end{equation}
@@ -205,8 +205,8 @@ implicit dependence drops out (the envelope theorem):
 \frac{df}{d\beta}=\frac{\partial f}{\partial\beta}=-\frac{\sinh^2 s}{\gamma^2}\;\xrightarrow{\;\beta\to0\;}\;-1,
 \end{equation}
 using $\sinh s=\gamma$ at $\beta=0$. Differentiating
-Eq.~\eqref{eq:saddle} gives $\sinh(2s)\,(ds/d\beta+1)=0$, hence
-$ds/d\beta=-1$, and therefore
+Eq.~\eqref{eq:saddle} at $\beta=0$ gives $\sinh(2s)\,(ds/d\beta\big|_0+1)=0$, hence
+$ds/d\beta\big|_0=-1$, and therefore
 \begin{equation}
 \frac{d^2f}{d\beta^2}=-\frac{\sinh 2s}{\gamma^2}\frac{ds}{d\beta}=\frac{2\sqrt{1+\gamma^2}}{\gamma}.
 \end{equation}
@@ -531,8 +531,8 @@ $\gamma$ & $f_K$ (Keldysh) & $f$ (GASFIR, $a_1\!\to\!0$) & rel.\\\midrule
 0.20 & 0.1328067329 & 0.1328067329 & 4.2e-15\\
 0.50 & 0.3256014864 & 0.3256014864 & 6.8e-16\\
 1.00 & 0.6149535993 & 0.6149535993 & 5.4e-16\\
-2.00 & 1.0650729152 & 1.0650729152 & 2.1e-16\\
-5.00 & 1.8487851567 & 1.8487851567 & 4.8e-16\\
+2.00 & 1.0650729152 & 1.0650729152 & 0.0e+00\\
+5.00 & 1.8487851567 & 1.8487851567 & 3.6e-16\\
 10.00 & 2.5107202840 & 2.5107202840 & 0.0e+00\\
 \bottomrule\end{tabular}
 \caption{The SFA limit reproduces Keldysh to machine precision across two decades in $\gamma$, tunnelling through multiphoton.}\label{tab:sfa}
@@ -540,9 +540,9 @@ $\gamma$ & $f_K$ (Keldysh) & $f$ (GASFIR, $a_1\!\to\!0$) & rel.\\\midrule
 \begin{table}[h]\centering
 \begin{tabular}{lrrrr}\toprule
 $\gamma$ & Eq.~\eqref{eq:f} & numerical saddle point & rel. & $f_K$\\\midrule
-0.20 & 0.01406068 & 0.01406068 & 4.2e-15 & 0.132807\\
-0.50 & 0.08206350 & 0.08206350 & 1.7e-16 & 0.325601\\
-1.00 & 0.26707622 & 0.26707622 & 2.1e-16 & 0.614954\\
+0.20 & 0.01406068 & 0.01406068 & 2.7e-15 & 0.132807\\
+0.50 & 0.08206350 & 0.08206350 & 8.5e-16 & 0.325601\\
+1.00 & 0.26707622 & 0.26707622 & 0.0e+00 & 0.614954\\
 2.00 & 0.65612703 & 0.65612703 & 0.0e+00 & 1.065073\\
 5.00 & 1.41552143 & 1.41552143 & 0.0e+00 & 1.848785\\
 \bottomrule\end{tabular}

@@ -6,36 +6,35 @@ Yakovlev, *Phys. Rev. A* **113**, L021101, 2026).
 
 GASFIR computes sub-cycle ionization rates and total ionization probabilities for a
 laser pulse in gases and solids by integrating an oscillatory kernel over a
-two-dimensional grid of ionization moment ``t`` and excursion half-time ``T``.
-Version 2.0 is built on JAX so the entire path is differentiable and vectorised,
-allowing a fit or waveform retrieval to take exact derivatives, batch over pulses
-or pump--probe delays, and run unchanged on a CPU or an accelerator.
+two-dimensional grid of ionization moment :math:`t` and excursion half-time :math:`T`.
+Version 2.0 is built on JAX so the entire computation is end-to-end differentiable
+and vectorized, allowing a fit or waveform retrieval to take exact derivatives,
+batch over pulses or pump--probe delays, and run unchanged on CPUs and GPUs.
 
 Key capabilities
 ----------------
 
 **Derivatives with respect to the pulse and medium.**
 ``dP/d(intensity, CEP, FWHM, delay)`` and ``dP/d(a0..a6, m_eff, alpha_pol)`` are
-available by autodiff, which is what pulse characterisation, TIPTOE, and NPS
-inversion need.
+available via automatic differentiation for pulse characterization, TIPTOE, and NPS
+inversion.
 
 **One model for every polarization.** Linear (``n_pol=1``), in-plane
 (``n_pol=2``), and full 3-D (``n_pol=3``) are the same bilinear-form code path,
 with support for anisotropic inverse effective-mass and Stark polarizability
-tensors (see :doc:`divergences`).
+tensors.
 
-**Precomputed pump--probe, TIPTOE, and NPS.** :class:`~gasfir.PumpProbe`,
-:class:`~gasfir.TIPTOE`, and :class:`~gasfir.NPS` precompute the shared grid and
+**Precomputed pump--probe, TIPTOE, and NPS.** :class:`~gasfir.pulses.PumpProbe`,
+:class:`~gasfir.pulses.TIPTOE`, and :class:`~gasfir.pulses.NPS` precompute the shared grid and
 field integrals across an entire delay scan with bandgap-aware Nyquist delay
 sampling, evaluating differential ionization yields or orthogonal drift currents
-in one vectorised pass.
+in one vectorized pass.
 
-**Validated and fast.** On the hydrogen TDSE benchmark set, v2.0 and v1.x agree in
-:math:`\chi^2` to 3--4 significant figures across a 4x difference in grid
-resolution.  The retrieval pipeline (CMA-ES, least squares, ensemble sampling) runs
-end to end and is 2.87x faster per evaluation on CPU (and 444x faster on an A100
-GPU than 1 CPU core).  :doc:`divergences` lists every deliberate mathematical and
-numerical improvement over v1.x.
+**Parameter retrieval and validation.** The three-phase retrieval pipeline
+(CMA-ES global search, Levenberg--Marquardt local polish, and Goodman--Weare
+ensemble MCMC) runs end to end with stratified validation reporting, executing
+2.87x faster than GASFIR v1.x per 51-pulse evaluation on CPU and 444x faster on an
+NVIDIA A100 GPU than a single CPU core on 100-pulse batches.
 
 .. toctree::
    :maxdepth: 2
@@ -62,15 +61,12 @@ numerical improvement over v1.x.
 
    theory/model
    theory/keldysh
-   theory/coulomb
 
 .. toctree::
    :maxdepth: 2
    :caption: Reference
 
    api/index
-   performance
-   divergences
 
 .. toctree::
    :maxdepth: 2

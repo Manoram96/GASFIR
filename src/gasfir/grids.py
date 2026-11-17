@@ -3,8 +3,7 @@
 Everything here is *static*: plain Python/NumPy, never a JAX tracer.  Array
 shapes in JAX must be known at trace time, so the grid cannot depend on any
 quantity we want to differentiate (notably the pulse duration).  Decoupling the
-grid from the pulse is what makes ``d/d(FWHM)`` possible at all -- see
-PORTING_PLAN.md section 2.2.
+grid from the pulse is what makes ``d/d(FWHM)`` possible at all.
 
 The index convention reproduces v1 ``gasfir.kernels.Kernel_jit`` exactly so
 that golden-file comparisons are meaningful:

@@ -159,8 +159,7 @@ the template for loading stored CSV tables. Fitting `a0…a6` then touches only
 Layer 3 — that is the whole point of the architecture and what the benchmark is
 really measuring.
 
-Read `README.md` for the API, `DIVERGENCES.md` for where this deliberately
-differs from legacy, `PORTING_PLAN.md` for the roadmap.
+Read `README.md` for the API and `CHANGELOG.md` for the release summary.
 
 ---
 

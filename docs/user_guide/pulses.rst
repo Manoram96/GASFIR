@@ -32,7 +32,7 @@ Flat-top and flat-frequency (sinc) pulses
 -----------------------------------------
 
 :class:`~gasfir.FlatTopPulse` (or :func:`~gasfir.create_flattop_pulse`) builds a
-constant-amplitude plateau with smooth ``sin^2`` turn-on and turn-off ramps:
+constant-amplitude plateau with smooth cubic Hermite turn-on and turn-off ramps:
 
 .. code-block:: python
 
@@ -42,9 +42,8 @@ constant-amplitude plateau with smooth ``sin^2`` turn-on and turn-off ramps:
        wavelength_nm=800.0,
        intensity_Wcm2=1e14,
        cep=0.0,
-       ramp_up_cycles=1.0,
-       plateau_cycles=4.0,
-       ramp_down_cycles=1.0,
+       rise_fall_cycles=1.0,
+       flat_cycles=4.0,
    )
 
 :class:`~gasfir.FlatFrequencyPulse` (also aliased as :class:`~gasfir.SincPulse`)
@@ -132,11 +131,8 @@ summing two collinear pulses (e.g. collinear pump and probe) remains 1-D, while
 cross-polarized pulses (e.g. pump along :math:`x` and probe along :math:`y`)
 automatically promote to 2-D.
 
-In GASFIR v1.x, linear and circular polarization lived in two separate source files
-that had drifted apart on off-diagonal ``a5``/``a6`` weights and on the Stark
-term's scaling in ``T``.  In v2.0, all polarizations share one bilinear-form code
-path (see :doc:`../divergences`), and any 1-D pulse can be embedded along an
-arbitrary direction with :class:`~gasfir.PolarizedPulse`.
+All polarizations share one bilinear-form code path, and any 1-D pulse can be
+embedded along an arbitrary direction with :class:`~gasfir.PolarizedPulse`.
 
 Two-colour, arbitrary fields, and pump--probe (TIPTOE & NPS)
 ------------------------------------------------------------
@@ -195,11 +191,12 @@ material's bandgap / ionization potential :math:`E_g`:
    probe = create_pulse(800.0, 1e11, 0.0, 4.0)
 
    tiptoe = TIPTOE(pump, probe)
-   delays = tiptoe.return_delay_array(params="H_diabatic", oversample=8.0)
+   delays = tiptoe.return_delay_array(E_g="H_diabatic", oversample=8)
    s_tiptoe = tiptoe.signal("H_diabatic", delays)
 
    nps = NPS(pump, probe)
-   j_probe = nps.signal("SiO2_Ulmic", delays, gate_only=True)
+   delays_sio2 = nps.return_delay_array(E_g="SiO2_Ulmic", oversample=8)
+   j_probe = nps.signal("SiO2_Ulmic", delays_sio2, gate_only=True)
 
 .. note::
 

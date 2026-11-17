@@ -1,10 +1,4 @@
-"""Sphinx configuration.
-
-Built from the docstrings already in the source rather than from prose kept
-alongside it: autodoc means the API reference cannot drift from the code, which
-matters here because several modules document *measurements* (memory costs, error
-floors, timings) that would otherwise go stale silently.
-"""
+"""Sphinx configuration for GASFIR."""
 
 from __future__ import annotations
 
@@ -19,8 +13,6 @@ project = "GASFIR"
 copyright = "2026, Manoram Agarwal"
 author = "Manoram Agarwal"
 
-# Taken from the installed package so each build reports its own version rather
-# than a string that has to be remembered on release.
 try:
     from importlib.metadata import version as _pkg_version
 
@@ -35,41 +27,37 @@ except Exception:
 extensions = [
     "sphinx.ext.autodoc",
     "sphinx.ext.autosummary",
-    "sphinx.ext.napoleon",  # Google-style docstrings, which is what we use
-    "sphinx.ext.viewcode",  # a [source] link beside every object
+    "sphinx.ext.napoleon",
+    "sphinx.ext.viewcode",
     "sphinx.ext.intersphinx",
-    "sphinx.ext.mathjax",  # the kernel docstrings carry real formulae
+    "sphinx.ext.mathjax",
     "sphinx.ext.doctest",
     "sphinx_copybutton",
-    "myst_parser",  # so the root markdown files can be included
+    "myst_parser",
 ]
 
-templates_path = ["_templates"]
+templates_path = []
 exclude_patterns = ["_build", "Thumbs.db", ".DS_Store"]
 source_suffix = {".rst": "restructuredtext", ".md": "markdown"}
+myst_enable_extensions = ["dollarmath"]
 
 # -- Autodoc ----------------------------------------------------------------
 
 autodoc_default_options = {
     "members": True,
-    "undoc-members": False,  # an undocumented member is a gap, not content
+    "undoc-members": False,
     "show-inheritance": True,
-    "member-order": "bysource",  # source order carries meaning; alphabetical does not
+    "member-order": "bysource",
 }
 autodoc_typehints = "description"
 autodoc_preserve_defaults = True
 
-# JAX and friends are heavy and not needed to read a signature.  Mocking them
-# keeps a docs build from depending on a working accelerator stack.
-autodoc_mock_imports = ["cma", "evosax", "h5py", "corner", "psutil"]
+autodoc_mock_imports = ["cma", "h5py", "corner", "psutil"]
 
 napoleon_google_docstring = True
 napoleon_numpy_docstring = False
 napoleon_include_init_with_doc = True
 napoleon_use_admonition_for_notes = True
-# Render an ``Attributes:`` block inline as :ivar: rather than as separate
-# py:attribute directives, which autodoc's own member scan then duplicates --
-# ~35 "duplicate object description" warnings for the dataclasses and NamedTuples.
 napoleon_use_ivar = True
 
 intersphinx_mapping = (
@@ -92,6 +80,4 @@ html_theme_options = {
     "collapse_navigation": False,
 }
 
-# Fail the build on a broken cross-reference.  A docs build that "succeeds" with
-# dangling links is not a check on anything.
-nitpicky = False  # jax/numpy types are not all resolvable via intersphinx
+nitpicky = False
