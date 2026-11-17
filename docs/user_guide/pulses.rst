@@ -159,14 +159,39 @@ so the field and its integrals stay differentiable.
 For delay scans, :class:`~gasfir.PumpProbe` (along with the convenience subclasses
 :class:`~gasfir.TIPTOE` and :class:`~gasfir.NPS`) precomputes the shared
 :class:`~gasfir.Grid` and ``ContractedFields`` batch across all delays in
-vectorised, memory-budgeted batches, and selects the delay step using Nyquist sampling for
-the highest frequency scale among the pump carrier, probe carrier, and the
-material's bandgap / ionization potential :math:`E_g`:
+vectorised, memory-budgeted batches, and picks the delay step by Nyquist
+sampling:
 
 .. math::
 
-   \omega_{\max} = \max(\omega_{\mathrm{pump}},\, \omega_{\mathrm{probe}},\, E_g),
-   \qquad \Delta\tau = \frac{2\pi / \omega_{\max}}{\mathrm{oversample}}.
+   \Delta\tau = \frac{2\pi / \omega_{\max}}{\mathrm{oversample}}.
+
+Which frequency sets :math:`\omega_{\max}` is the ``fast`` flag:
+
+* ``fast=True``, the default for ``TIPTOE`` and ``NPS``:
+  :math:`\omega_{\max} = \omega_{\mathrm{probe}}`.  Both measurements use a
+  probe weak enough to enter the signal linearly, so the signal, as a function
+  of delay, contains the frequencies the probe contains, plus a weak second
+  harmonic from the next term, which is quadratic in the probe field (its
+  relative amplitude is about the ratio of probe to pump field).  The default
+  ``oversample=6`` puts the Nyquist frequency at three times the probe
+  carrier, above that harmonic, so band-limited (sinc) interpolation of these
+  samples rebuilds the densely sampled signal.  Do not go down to
+  ``oversample=4``: that puts the Nyquist frequency exactly on the second
+  harmonic.
+
+  For an 800 nm pump and a 700 nm probe on hydrogen, the default uses 209
+  delays against 1063 with ``fast=False``.  Each signal evaluation is 6.3x
+  faster (34.5 s against 215.9 s), and the fast samples rebuild the full
+  signal to 1.4e-4 of its peak; ``oversample=4`` misses by 1.6e-2
+  (``benchmarks/RESULTS_tiptoe_fast.md``).  This is the setting for fits
+  that recompute the signal many times, such as reconstructing a response
+  function from measured scans.
+* ``fast=False``, the default for ``PumpProbe`` in ``"general"`` mode:
+  :math:`\omega_{\max} = \max(\omega_{\mathrm{pump}}, \omega_{\mathrm{probe}}, E_g)`.
+  :math:`E_g` is usually the largest of the three, so this grid has several
+  times more delays.  Use it when the probe is strong enough to act
+  nonlinearly, which puts harmonics of the probe frequency into the signal.
 
 * **TIPTOE** (:class:`~gasfir.TIPTOE`, or ``PumpProbe(..., mode="tiptoe")``) uses
   collinear polarization (``n_pol=1``) and computes the differential ionization
@@ -191,11 +216,11 @@ material's bandgap / ionization potential :math:`E_g`:
    probe = create_pulse(800.0, 1e11, 0.0, 4.0)
 
    tiptoe = TIPTOE(pump, probe)
-   delays = tiptoe.return_delay_array(E_g="H_diabatic", oversample=8)
+   delays = tiptoe.return_delay_array(oversample=8)
    s_tiptoe = tiptoe.signal("H_diabatic", delays)
 
    nps = NPS(pump, probe)
-   delays_sio2 = nps.return_delay_array(E_g="SiO2_Ulmic", oversample=8)
+   delays_sio2 = nps.return_delay_array(oversample=8)
    j_probe = nps.signal("SiO2_Ulmic", delays_sio2, gate_only=True)
 
 .. note::

@@ -195,13 +195,16 @@ delay-dependent differential ionization yield in one vectorised call:
    probe  = create_pulse(800.0, 1e10, 0.0, 4.0)   # weak perturbing probe
 
    tiptoe = TIPTOE(pump, probe)
-   delays = tiptoe.return_delay_array(params="H_diabatic", oversample=8.0)
+   delays = tiptoe.return_delay_array(oversample=8)
    signal = tiptoe.signal("H_diabatic", delays)
 
 * ``delays`` is a 1-D NumPy array of pump--probe delays :math:`\tau` (in atomic
-  units of time) spanning the overlap window of the two pulses, sampled at
-  ``oversample`` points per Nyquist period of
-  :math:`\max(\omega_{\mathrm{pump}}, \omega_{\mathrm{probe}}, E_g)`.
+  units of time) spanning the overlap window of the two pulses, with
+  ``oversample`` points per probe period.  A weak probe enters the signal
+  linearly, so the signal contains only the probe's frequencies and the
+  probe's period sets the step.  ``TIPTOE(pump, probe, fast=False)`` samples
+  at the fastest of pump, probe and band gap instead -- several times more
+  delays, needed only when the probe is strong enough to act nonlinearly.
 * ``signal`` is a 1-D JAX array of the same length containing the differential
   ionization probability
   :math:`\Delta P(\tau) = P(\mathrm{pump} + \mathrm{probe}(\tau)) - P(\mathrm{pump})`
@@ -218,9 +221,10 @@ of each other:
 
    import numpy as np
 
-   sel     = delays[np.abs(delays) <= 400.0][::4]   # central probe oscillations
+   sel     = delays[np.abs(delays) <= 400.0]        # central probe oscillations
    signal  = tiptoe.signal("H_diabatic", sel)
-   E_probe = probe.electric_field(-sel)
+   tau     = np.linspace(-400.0, 400.0, 801)          # the field, drawn smoothly
+   E_probe = probe.electric_field(-tau)
 
 .. image:: ../_static/gs_tiptoe.png
    :alt: TIPTOE differential ionization yield as a function of pump-probe delay, overlaid with the probe electric field it tracks

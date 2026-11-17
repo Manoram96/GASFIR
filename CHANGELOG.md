@@ -34,8 +34,16 @@ CPUs and GPUs.
     `peak_field_au`, `peak_intensity_Wcm2`, `central_wavelength_nm`,
     `get_electric_field`, `get_vector_potential`).
 - **Vectorised `PumpProbe`, `TIPTOE`, and `NPS` (`gasfir.pulses`)**:
-  - Bandgap-aware Nyquist delay grid generation (`return_delay_array`) using
-    $\omega_{\max} = \max(\omega_{\mathrm{pump}}, \omega_{\mathrm{probe}}, E_g)$.
+  - Nyquist delay grid generation (`return_delay_array`).  `TIPTOE` and `NPS`
+    default to `fast=True`, which spaces the delays by the probe frequency
+    alone, six per probe period: a weak probe enters their signals linearly,
+    so the signals hold the probe's frequencies and a weak second harmonic.
+    For an 800 nm pump and 700 nm probe this is 6.3× fewer kernel
+    evaluations, with the full signal rebuilt to 1.4e-4 of its peak
+    (`benchmarks/RESULTS_tiptoe_fast.md`).  `fast=False` (the default for `PumpProbe` in
+    `"general"` mode) uses
+    $\omega_{\max} = \max(\omega_{\mathrm{pump}}, \omega_{\mathrm{probe}}, E_g)$,
+    for strong probes.
   - Vectorised `precompute` across all delays into a `PumpProbeBatch`.
   - `TIPTOE`: collinear pump–probe differential ionization yield
     $\Delta P(\tau) = P(\text{pump} + \text{probe}(\tau)) - P(\text{pump})$.

@@ -183,29 +183,30 @@ def fig_tiptoe():
     probe = create_pulse(800.0, 1e10, 0.0, 4.0)
 
     tiptoe = TIPTOE(pump, probe)
-    # The full Nyquist delay array samples against E_g and spans the whole
-    # overlap window (3399 delays here).  For the figure, the central probe
-    # oscillations are the story: restrict to |tau| <= 400 a.u. and stride to
-    # ~85 samples per probe period, which keeps the memory footprint and the
-    # kernel work small.  (PumpProbe.precompute chunks the delay axis against
-    # the memory budget either way.)
-    delays = tiptoe.return_delay_array(params=PARAMS, oversample=8.0)
-    delays = delays[np.abs(delays) <= 400.0][::4]
+    # Eight delays per probe period over the whole overlap window; for the
+    # figure, the central probe oscillations are the story.
+    delays = tiptoe.return_delay_array(oversample=8)
+    delays = delays[np.abs(delays) <= 400.0]
     signal = np.asarray(tiptoe.signal(PARAMS, delays))
 
     # The probe field at the pump maximum, as a function of delay: E_probe(-tau).
-    E_probe = np.squeeze(np.asarray(probe.electric_field(jnp.asarray(-delays))))
+    # The field itself is cheap, so draw it smoothly as the reference.
+    tau = np.linspace(-400.0, 400.0, 801)
+    E_probe = np.squeeze(np.asarray(probe.electric_field(jnp.asarray(-tau))))
 
     d_fs = np.asarray(AtomicUnits.au_to_fs(delays))
+    tau_fs = np.asarray(AtomicUnits.au_to_fs(tau))
     fig, ax_s = plt.subplots(figsize=(7.5, 3.4))
-    ax_s.plot(d_fs, signal * 1e5, color=C1, lw=1.8, label=r"$\Delta P(\tau)$")
+    ax_s.plot(
+        d_fs, signal * 1e5, "o", color=C1, ms=4, zorder=3, label=r"$\Delta P(\tau)$"
+    )
     ax_s.set_xlabel(r"Pump--probe delay $\tau$ (fs)")
     ax_s.set_ylabel(r"$\Delta P(\tau)$ ($10^{-5}$)", color=C1)
     ax_s.tick_params(axis="y", labelcolor=C1)
 
     ax_e = ax_s.twinx()
     ax_e.plot(
-        d_fs, E_probe * 1e5, color=C_FIELD, lw=1.2, ls="--", label=r"$E_{\rm probe}$"
+        tau_fs, E_probe * 1e5, color=C_FIELD, lw=1.2, ls="--", label=r"$E_{\rm probe}$"
     )
     ax_e.set_ylabel(r"$E_{\rm probe}(-\tau)$ ($10^{-5}$ a.u.)", color=C_FIELD)
     ax_e.tick_params(axis="y", labelcolor=C_FIELD)

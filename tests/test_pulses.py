@@ -152,6 +152,57 @@ def test_pump_probe_delay_array_uses_max_of_pump_probe_and_eg():
     assert actual_dt == pytest.approx(expected_dt, rel=5e-2)
 
 
+def test_fast_delay_array_is_set_by_the_probe_alone():
+    pump = create_pulse(800.0, 1e14, 0.0, 2.0)
+    probe = create_pulse(700.0, 1e10, 0.0, 2.0)
+    window = dict(delay_min=-200.0, delay_max=200.0, oversample=4)
+    w_probe = float(probe.get_w0())
+
+    for scanner in (TIPTOE(pump, probe), NPS(pump, probe)):
+        assert scanner.fast
+        fast = scanner.return_delay_array(**window, E_g=0.5)
+        assert fast[1] - fast[0] == pytest.approx(2 * np.pi / w_probe / 4, rel=5e-2)
+        # fast=False brings back the band-gap-limited step, several times denser.
+        full = scanner.return_delay_array(**window, E_g=0.5, fast=False)
+        assert full[1] - full[0] == pytest.approx(2 * np.pi / 0.5 / 4, rel=5e-2)
+        assert len(full) > 5 * len(fast)
+        # Left to default, the fast step is six samples per probe period.
+        auto = scanner.return_delay_array(delay_min=-200.0, delay_max=200.0)
+        assert auto[1] - auto[0] == pytest.approx(2 * np.pi / w_probe / 6, rel=5e-2)
+
+    assert not PumpProbe(pump, probe).fast
+    assert not TIPTOE(pump, probe, fast=False).fast
+
+
+def test_fast_delay_samples_determine_the_weak_probe_tiptoe_signal():
+    """A weak-probe TIPTOE signal holds the probe's frequencies and a weak
+    second harmonic, so samples at the default fast step (6 per probe period)
+    rebuild the densely sampled signal by band-limited (sinc) interpolation.
+
+    At 4 per period the second harmonic sits on the Nyquist frequency and the
+    error here is ~1.5e-2; at 6 it is ~1e-4.
+    """
+    params = get_parameters("H_diabatic").to_kernel_params()
+    pump = create_pulse(800.0, 1e14, 0.0, 1.0)
+    probe = create_pulse(700.0, 1e10, 0.0, 1.0)
+    scanner = TIPTOE(pump, probe)
+
+    h = 2 * np.pi / float(probe.get_w0()) / 6  # the default fast step
+    k = 4  # dense samples per fast sample
+    # +/-45 fast steps (~720 a.u.) covers the whole overlap, so the signal has
+    # died away at both ends and the finite sinc sum is not truncated there.
+    dense = np.arange(-45 * k, 45 * k + 1) * (h / k)
+    fast = dense[::k]
+    grid = Grid(t_min=-500.0, t_max=500.0, dt=4.0, dT=0.5, exact_window=True)
+    batch = scanner.precompute(dense, grid=grid, refine=1)
+    sig = np.asarray(scanner.signal(params, batch=batch))
+
+    rebuilt = np.sinc((dense[:, None] - fast[None, :]) / h) @ sig[::k]
+    centre = np.abs(dense) <= 0.5 * dense.max()
+    err = np.abs(rebuilt - sig)[centre].max() / np.abs(sig).max()
+    assert err < 1e-3, err
+
+
 def test_tiptoe_signal_tracks_weak_probe_and_vanishes_for_zero_probe():
     params = get_parameters("H_TDSE_diabatic").to_kernel_params()
     pump = create_pulse(800.0, 1e14, 0.0, 1.0)

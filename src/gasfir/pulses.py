@@ -1764,6 +1764,11 @@ class PumpProbe:
         direction: ``"collinear"`` or ``"orthogonal"`` (alias
             ``"perpendicular"``).  Defaults to ``"orthogonal"`` when
             ``mode="nps"`` and ``"collinear"`` otherwise.
+        fast: Space the default delay grid by the probe frequency alone
+            instead of the fastest of pump, probe and band gap; see
+            :meth:`return_delay_array`.  Defaults to ``True`` for
+            ``"tiptoe"`` and ``"nps"``, which assume a weak probe, and to
+            ``False`` for ``"general"``.
     """
 
     def __init__(
@@ -1773,6 +1778,7 @@ class PumpProbe:
         *,
         mode: str = "general",
         direction: Optional[str] = None,
+        fast: Optional[bool] = None,
     ) -> None:
         mode_norm = mode.strip().lower()
         if mode_norm not in ("general", "tiptoe", "nps"):
@@ -1794,6 +1800,7 @@ class PumpProbe:
         self.probe = probe
         self.mode = mode_norm
         self.direction = dir_norm
+        self.fast = (mode_norm in ("tiptoe", "nps")) if fast is None else bool(fast)
 
         if dir_norm == "orthogonal":
             if pump.n_pol == 1 and probe.n_pol == 1:
@@ -1827,35 +1834,60 @@ class PumpProbe:
         self,
         delay_min: float | None = None,
         delay_max: float | None = None,
-        oversample: int = 4,
+        oversample: Optional[float] = None,
         *,
         E_g: float | str | None = None,
         params=None,
+        fast: Optional[bool] = None,
     ) -> np.ndarray:
-        r"""Delay grid sampled using :math:`\omega_{\max} = \max(\omega_{\mathrm{pump}}, \omega_{\mathrm{probe}}, E_g)`.
+        r"""Evenly spaced delays covering the pump--probe overlap.
 
-        The oscillation period corresponding to the highest frequency scale is
-        :math:`T_0 = 2\pi / \max(\omega_{\mathrm{pump}}, \omega_{\mathrm{probe}}, E_g)`
-        and the delay step is :math:`\Delta\tau = T_0 / \text{oversample}`
-        (with ``oversample=2`` corresponding to the Nyquist rate of :math:`\omega_{\max}`).
+        The delay step is :math:`\Delta\tau = T_0 / \text{oversample}`, where
+        :math:`T_0 = 2\pi / \omega_{\max}` (``oversample=2`` is the Nyquist
+        rate of :math:`\omega_{\max}`).  Which frequency sets
+        :math:`\omega_{\max}` depends on ``fast``:
+
+        * ``fast=True``: :math:`\omega_{\max} = \omega_{\mathrm{probe}}`.  With
+          a weak probe, the TIPTOE yield and the NPS drift current respond
+          linearly to the probe field, so as functions of the delay they
+          contain the probe's frequencies, plus a weak second harmonic from
+          the next, quadratic term (relative amplitude about the ratio of
+          probe to pump field).  The default ``oversample=6`` puts the
+          Nyquist frequency at three times the probe carrier, above that
+          harmonic; at ``oversample=4`` it would sit exactly on it.
+          ``E_g`` and ``params`` are not used.
+        * ``fast=False``: :math:`\omega_{\max} = \max(\omega_{\mathrm{pump}},
+          \omega_{\mathrm{probe}}, E_g)`.  Use this when the probe is strong
+          enough to respond nonlinearly, or to resolve the total
+          probability in ``"general"`` mode.  :math:`E_g` is usually the
+          largest, so this grid is several times denser.
 
         Args:
             delay_min: Start of the delay range in a.u. (default: ``-1.5`` times
                 the touching distance of pump and probe).
             delay_max: End of the delay range in a.u. (default: ``+1.5`` times
                 the touching distance).
-            oversample: Samples per period :math:`T_0` (default 4, i.e. 2x Nyquist).
+            oversample: Samples per period :math:`T_0`.  Default 6 with
+                ``fast``, 4 without (twice the Nyquist rate of
+                :math:`\omega_{\max}`).
             E_g: Material bandgap / ionization potential in a.u. (or an element /
                 parameter-set name such as ``"Ar"`` or ``"SiO2_Ulmic"``).
             params: Optional :class:`~gasfir.kernel.KernelParams` or
                 :class:`~gasfir.parameter_sets.ParameterSet` from which ``E_g``
                 is read if ``E_g`` is not passed directly.
+            fast: Override :attr:`fast` for this call.
         """
-        w_pump = float(self.pump.get_w0())
+        use_fast = self.fast if fast is None else bool(fast)
         w_probe = float(self.probe.get_w0())
-        eg_au = _resolve_eg_au(E_g=E_g, params=params)
-        w_max = max(w_pump, w_probe, eg_au)
+        if use_fast:
+            w_max = w_probe
+        else:
+            w_pump = float(self.pump.get_w0())
+            eg_au = _resolve_eg_au(E_g=E_g, params=params)
+            w_max = max(w_pump, w_probe, eg_au)
 
+        if oversample is None:
+            oversample = 6 if use_fast else 4
         t0_period = 2.0 * np.pi / w_max
         dt_step = t0_period / float(oversample)
 
@@ -1884,8 +1916,9 @@ class PumpProbe:
         dT: Optional[float] = None,
         refine: int = DEFAULT_REFINE,
         window_scale: float = 2.0,
-        oversample: int = 4,
+        oversample: Optional[float] = None,
         chunk_size: int | str | None = "auto",
+        fast: Optional[bool] = None,
     ) -> PumpProbeBatch:
         """Precompute the pump and all delayed pump+probe fields on a shared grid.
 
@@ -1908,10 +1941,12 @@ class PumpProbe:
                 (``GASFIR_MEM_BUDGET`` / ``GASFIR_DELAY_CHUNK`` override);
                 an ``int`` forces it; ``None`` evaluates all delays in one
                 call (the pre-2.0 behaviour -- unsafe for long scans).
+            fast: When ``delays`` is ``None``, override :attr:`fast` for the
+                default delay grid (see :meth:`return_delay_array`).
         """
         if delays is None:
             delays_arr = self.return_delay_array(
-                oversample=oversample, E_g=E_g, params=params
+                oversample=oversample, E_g=E_g, params=params, fast=fast
             )
         else:
             delays_arr = np.asarray(delays, dtype=np.float64)
@@ -2115,14 +2150,26 @@ class PumpProbe:
 
 
 class TIPTOE(PumpProbe):
-    """Collinear pump--probe wrapper configured for TIPTOE yield-modulation scans."""
+    """Collinear pump--probe wrapper configured for TIPTOE yield-modulation scans.
 
-    def __init__(self, pump, probe, *, direction: str = "collinear") -> None:
-        super().__init__(pump, probe, mode="tiptoe", direction=direction)
+    ``fast=True`` (default) samples delays at the probe's rate alone; see
+    :meth:`PumpProbe.return_delay_array`.
+    """
+
+    def __init__(
+        self, pump, probe, *, direction: str = "collinear", fast: bool = True
+    ) -> None:
+        super().__init__(pump, probe, mode="tiptoe", direction=direction, fast=fast)
 
 
 class NPS(PumpProbe):
-    """Orthogonal pump--probe wrapper configured for NPS drift-current scans."""
+    """Orthogonal pump--probe wrapper configured for NPS drift-current scans.
 
-    def __init__(self, pump, probe, *, direction: str = "orthogonal") -> None:
-        super().__init__(pump, probe, mode="nps", direction=direction)
+    ``fast=True`` (default) samples delays at the probe's rate alone; see
+    :meth:`PumpProbe.return_delay_array`.
+    """
+
+    def __init__(
+        self, pump, probe, *, direction: str = "orthogonal", fast: bool = True
+    ) -> None:
+        super().__init__(pump, probe, mode="nps", direction=direction, fast=fast)

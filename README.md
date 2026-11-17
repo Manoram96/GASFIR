@@ -26,7 +26,7 @@ pulses and pump–probe delays, and runs unchanged on CPUs and GPUs:
   Stark polarizability tensors.
 - **Precomputed pump–probe, TIPTOE, and NPS setups.** `PumpProbe`, `TIPTOE`, and
   `NPS` precompute the shared grid and field integrals across an entire delay scan
-  with bandgap-aware Nyquist delay sampling (`return_delay_array`), evaluating
+  with probe-rate Nyquist delay sampling (`return_delay_array`), evaluating
   differential ionization yields or orthogonal residual drift currents in
   vectorized, memory-budgeted batches.
 - **About 1.5× faster than GASFIR v1.x on CPU** on the same grid (51-pulse
@@ -128,11 +128,11 @@ pump = create_pulse(800.0, 1e14, 0.0, 2.0)
 probe = create_pulse(800.0, 1e11, 0.0, 4.0)
 
 tiptoe = TIPTOE(pump, probe)
-delays = tiptoe.return_delay_array(E_g="H_diabatic", oversample=8)
+delays = tiptoe.return_delay_array(oversample=8)
 diff_yield = tiptoe.signal("H_diabatic", delays)
 
 nps = NPS(pump, probe)
-delays_sio2 = nps.return_delay_array(E_g="SiO2_Ulmic", oversample=8)
+delays_sio2 = nps.return_delay_array(oversample=8)
 j_probe = nps.signal("SiO2_Ulmic", delays_sio2, gate_only=True)
 ```
 
