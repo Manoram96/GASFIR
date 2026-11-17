@@ -35,10 +35,10 @@ pulses and pump–probe delays, and runs unchanged on CPUs and GPUs:
 
 Parameter fitting (`gasfir.retrieval`) runs a three-phase pipeline (CMA-ES
 global search, Levenberg–Marquardt local polish, and Goodman–Weare ensemble
-MCMC). The local polish defaults to calibrated finite differences
-(`lm_fd_step=1e-6`), which is 3.34× faster per Jacobian than forward-mode AD
-at one-fifth the memory; forward-mode AD (`"columnwise"` or `"batched"`)
-remains selectable via `RetrievalConfig(lm_jacobian_mode=...)`.
+MCMC). The local polish defaults to finite differences (`lm_fd_step=1e-6`),
+which need no more memory than the residual itself; forward-mode AD
+(`"columnwise"` or `"batched"`) remains selectable via
+`RetrievalConfig(lm_jacobian_mode=...)`.
 
 [`CHANGELOG.md`](CHANGELOG.md) tracks the release history.
 

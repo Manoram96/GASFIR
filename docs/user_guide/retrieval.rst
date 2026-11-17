@@ -46,22 +46,19 @@ sampling        a few 100 steps    error bars, correlations, a slightly better o
 
 **The global phase is repeated, not long.**  By default it runs **16 searches**
 (``1 + cma_restarts = 15``) **from independent starting points sampled in the
-bounds, each with its own seed, and keeps the best.**  This is deliberate and
-measured: on a multimodal test valley with a six-decade ``a0`` bound, a single
-3000-evaluation run found the better basin in 17% of trials, and spending ten
-times the budget on *one* run did not help at all -- it returned the same
-median :math:`\chi^2` as the short run.  The same budget spent on restarts
-moved the median onto the good basin; 15 restarts reached it in 92% of trials.
-So repetition is what buys confidence that the global minimum found is the
-true one, and a wide search box costs restarts, not evaluations per restart.
-If the bounds are well known and the starting point is close, reduce
+bounds, each with its own seed, and keeps the best.**  On a valley with
+several minima, a single run can settle in the wrong one, and running it
+longer only refines the minimum it is already in.  Each restart is an
+independent chance to land in the best basin, so repeating the search is what
+gives confidence that the minimum found is the global one: a wide search box
+costs restarts, not evaluations per restart.  If the bounds are well known and the starting point is close, reduce
 ``cma_restarts`` (4, or even 0); the cheaper and better fix is always to
 narrow the box -- the per-atom bounds for ``a0``, the gap window for ``E_g``.
 
-CMA-ES stalling at the end of each start is not a misconfiguration.  With the
-plateau rule disabled and three times the budget it returns the identical
-:math:`\chi^2` to seven digits.  The stop rule ends a stalled search early;
-the least-squares phase then does the real descent.
+CMA-ES stalling at the end of each start is not a misconfiguration: once it
+has found the basin, more evaluations do not improve :math:`\chi^2`.  The stop
+rule ends a stalled search early, and the least-squares phase then does the
+real descent.
 
 Sampling
 --------
@@ -69,9 +66,11 @@ Sampling
 The third phase samples the posterior around the LM optimum with
 ``max(32, 4 n)`` walkers (Goodman-Weare stretch move), seeded from the Laplace
 covariance when the local phase produced one.  It is gradient-free on purpose:
-a reverse-mode gradient of this objective costs ~32 residual evaluations, so
-one NUTS trajectory would cost on the order of a thousand ensemble sweeps.
-Walkers are the parallel axis, and ``vmap`` takes them directly.
+a reverse-mode gradient of this objective costs ~32 residual evaluations
+(``benchmarks/RESULTS_argon_step1.md``), so one NUTS trajectory would cost on
+the order of a thousand ensemble sweeps.  Walkers are evaluated in batches of
+``mcmc_walker_chunk`` (one at a time on a CPU, where a single evaluation
+already uses every core).
 
 What it produces, and what each output is for:
 
@@ -105,20 +104,19 @@ and worst-20% tails, and the one-way ANOVA that asks whether the bias depends
 on duration, Keldysh regime or wavelength -- live on the :doc:`validation`
 page.
 
-The Jacobian: finite differences, measured
-------------------------------------------
+The Jacobian: finite differences
+--------------------------------
 
 LM needs a Jacobian, and this is the one place where automatic differentiation
-is *not* the default, because it was measured and lost.  On the largest
-hydrogen bucket (6.34M grid elements; one residual evaluation = 904 ms), a
-two-point finite-difference Jacobian costs 5.0 s; forward-mode AD column by
-column costs 16.7 s and doubles peak memory (3.24 GB against 1.62 GB), because
-it holds a tangent copy of the working set and the tangent width also shrinks
-the pulse chunk.  Batching all tangents at once needs 9.7 GB for a single
-pulse and cannot run on a 16 GB machine at all.  Both AD modes remain
-available (``lm_jacobian_mode="columnwise"`` or ``"batched"``) and are useful
-on hardware with more memory per core; the default is simply the measured
-winner here.
+is *not* the default.  A two-point finite-difference Jacobian needs one extra
+residual evaluation per free parameter and no more memory than the residual
+itself.  Forward-mode AD carries a derivative copy of the kernel's working
+memory alongside each evaluation: column by column it needs twice the memory,
+and with all parameters at once ``1 + n_free`` times, which on the largest
+grids does not fit on a typical workstation.  The extra memory also forces
+smaller pulse batches, so AD is slower as well.  Both AD modes remain
+available (``lm_jacobian_mode="columnwise"`` or ``"batched"``) for machines
+with more memory per core.
 
 The finite-difference step is also not scipy's default:
 
@@ -126,11 +124,12 @@ The finite-difference step is also not scipy's default:
 
    RetrievalConfig(lm_fd_step=1e-6)     # not sqrt(eps) ~ 1.5e-8
 
-With fast-math on, the residual carries up to ~1.4e-6 relative noise, so the
-optimal step balances that noise against truncation error.  Swept against the
-AD Jacobian as ground truth, the error minimum sits at ``h = 1e-6``;
-``sqrt(eps)`` lands 73x worse.  If you turn fast-math off
-(``GASFIR_NO_FAST_MATH=1``), the noise floor drops and a smaller step becomes
+With fast-math on, the residual is not accurate to machine precision, and a
+finite difference divides that rounding noise by the step.  The step therefore
+balances noise against truncation error, which puts it well above
+``sqrt(eps)``.  ``benchmarks/compare_jacobian_modes.py`` sweeps the step
+against the AD Jacobian on your machine.  If you turn fast-math off
+(``GASFIR_NO_FAST_MATH=1``), the noise drops and a smaller step becomes
 optimal again.
 
 Bounds, and how strictly they hold
@@ -150,9 +149,9 @@ bound entirely.
    params = apply_bound_taper(params, 0.05, only=["log10_a0", "a2"])
 
 Keep hard: ``a1 > 0`` (a ``0/0``), ``a4 >= -1.5`` (the decay/growth boundary),
-and ``a3``'s floor (``exp()`` overflow).  Softening ``a3`` sent 56% of CMA-ES
-evaluations non-finite, because the search went straight to ``a3 ~ -8.7`` with
-``a1 ~ 50``.
+and ``a3``'s floor (``exp()`` overflow).  With a soft ``a3`` floor, CMA-ES
+heads for large negative ``a3`` together with large ``a1``, where most
+evaluations overflow.
 
 .. _calibration:
 
@@ -168,17 +167,15 @@ element.  On an unfamiliar machine, measure it before committing to a long run:
 
 The figure comes from XLA's own ``memory_analysis``, not from sampling RSS.
 
-.. warning::
+Sampling the process's memory use (RSS) does not work here: XLA reuses its
+buffers between calls, so the high-water mark barely moves.
 
-   An RSS-difference version of this measured **0.4 B/element** against a true
-   ~256, because XLA pools its buffers: the second call to a probe reuses the
-   first's allocation and the high-water mark never moves.  The planner then
-   concluded a 5-tangent ``jacfwd`` over every pulse would fit in 0.0 GB.
+.. note::
 
-   Calibration therefore only ever **raises** the estimate, never lowers it.
-   ``memory_analysis`` covers one executable, while the planner predicts peak
-   *process* memory -- 297 MB against 4.8 GB, measured -- so the measurement is a
-   lower bound by construction.
+   Calibration only ever **raises** the estimate, never lowers it.
+   ``memory_analysis`` covers one compiled program, while the planner predicts
+   the peak memory of the whole process, which can be many times larger, so
+   the measurement is a lower bound.
 
 On a cluster, cgroup limits are honoured.  SLURM often enforces ``--mem`` through
 a cgroup *without* exporting ``SLURM_MEM_PER_NODE``, and the psutil fallback then
@@ -197,12 +194,11 @@ Reproducibility
 
 Runs are also not bit-reproducible across differing memory conditions: the pulse
 chunk changes with the detected budget, which reorders the summation, and
-fast-math permits reassociation.  Expect agreement to ~6 significant figures, not
-to the last bit.
+fast-math permits reassociation.  Expect agreement to rounding level, not to
+the last bit.
 
 .. note::
 
    CMA-ES needs **at least two free parameters**.  At one, cma's bound-transform
-   initialisation is unreliable -- 3 of 15 runs raised ``not yet initialized
-   (dimension needed)`` and the rest succeeded.  ``run_global_search`` refuses
-   rather than failing intermittently; use ``phases="local"`` for a 1-D fit.
+   initialisation intermittently raises ``not yet initialized (dimension
+   needed)``.  ``run_global_search`` refuses rather than failing at random; use ``phases="local"`` for a 1-D fit.
