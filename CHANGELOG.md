@@ -18,6 +18,9 @@ All notable changes to this project are documented here. Format follows
   of your own in `XLA_FLAGS` wins.  The upper limit moves only after each new
   jax minor version has been checked, since XLA aborts on an option it does not
   know.
+- **Documentation**: Getting started keeps the rate and probability of one
+  pulse and the pulse overview.  Differentiation, TIPTOE, comparing mediums,
+  batching and polarization move to their own pages in a new Examples section.
 
 ### Fixed
 

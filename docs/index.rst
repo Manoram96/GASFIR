@@ -48,6 +48,16 @@ batch 444x faster than a single CPU core (``benchmarks/RESULTS_raven.md``).
 
 .. toctree::
    :maxdepth: 2
+   :caption: Examples
+
+   examples/differentiation
+   examples/tiptoe
+   examples/comparing_mediums
+   examples/batching
+   examples/polarization
+
+.. toctree::
+   :maxdepth: 2
    :caption: Fitting
 
    user_guide/retrieval
