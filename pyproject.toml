@@ -20,10 +20,11 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Physics",
 ]
 dependencies = [
-    # Below 0.12: jax 0.12 runs code inside compiled loops (lax.map, lax.scan)
-    # on one CPU core, which makes TIPTOE, batch fits and MCMC about 5x slower
-    # on a CPU (benchmarks/RESULTS_jax_loop_threads.md).
-    "jax>=0.4.35,<0.12",
+    # Below 0.13: each new jax minor version is checked before it is allowed.
+    # jax 0.12 needed an XLA option to keep compiled loops on all CPU cores
+    # (gasfir.resources.keep_loops_parallel); a later version may rename it,
+    # and XLA aborts on an option it does not know.
+    "jax>=0.4.35,<0.13",
     "numpy>=1.26.4,<3",
 ]
 

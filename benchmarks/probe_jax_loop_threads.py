@@ -12,13 +12,21 @@ TIPTOE scans, batch fits and sampling.  Three measurements:
 3. The README TIPTOE case: 389 delays, warm signal.
 
 "Cores" is CPU time divided by wall time for the process, so about 1.0 means
-one core did the work.  Run it once per jax version and compare; see
-``RESULTS_jax_loop_threads.md``.
+one core did the work.  "first_ms" is the first call, compiling included.
+Run it once per jax version and compare; see ``RESULTS_jax_loop_threads.md``.
 
     python benchmarks/probe_jax_loop_threads.py
+
+Since 2.0.1, importing gasfir sets XLA's small-loop threshold back to 1024
+under jax 0.12 (``gasfir.resources.keep_loops_parallel``).  To see jax 0.12's
+own default instead, set it yourself:
+
+    XLA_FLAGS=--xla_backend_extra_options=xla_cpu_small_while_loop_byte_threshold=1000000000 \
+        python benchmarks/probe_jax_loop_threads.py
 """
 
 import json
+import os
 import platform
 import resource
 import time
@@ -45,14 +53,21 @@ def cpu_seconds() -> float:
 
 
 def timed(f, *args, reps: int = 3) -> dict:
-    """Compile once, then the mean wall time and cores of ``reps`` calls."""
+    """The first call (with compiling), then the mean wall time and cores of
+    ``reps`` more calls."""
+    t0 = time.perf_counter()
     jax.block_until_ready(f(*args))
+    first = time.perf_counter() - t0
     w0, c0 = time.perf_counter(), cpu_seconds()
     for _ in range(reps):
         jax.block_until_ready(f(*args))
     wall = (time.perf_counter() - w0) / reps
     cores = (cpu_seconds() - c0) / reps / wall
-    return {"wall_ms": round(wall * 1e3), "cores": round(cores, 1)}
+    return {
+        "first_ms": round(first * 1e3),
+        "wall_ms": round(wall * 1e3),
+        "cores": round(cores, 1),
+    }
 
 
 def kern(a):
@@ -119,6 +134,7 @@ if __name__ == "__main__":
         "jax": jax.__version__,
         "jaxlib": jaxlib.__version__,
         "gasfir": gasfir.__version__,
+        "XLA_FLAGS": os.environ.get("XLA_FLAGS", ""),
         "machine": f"{platform.system()} {platform.machine()}",
         "minimal_loops": minimal_loops(),
         "gasfir_batch": gasfir_batch(),

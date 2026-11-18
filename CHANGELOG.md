@@ -6,6 +6,19 @@ All notable changes to this project are documented here. Format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **Allows jax 0.12** (`jax < 0.13`).  jax 0.12 runs the body of every
+  compiled loop (`lax.map`, `lax.scan`) on one CPU core, because it raised
+  XLA's `xla_cpu_small_while_loop_byte_threshold` from 1024 bytes to 1e9.
+  Importing gasfir now sets it back to 1024 under jax 0.12
+  (`gasfir.resources.keep_loops_parallel`), which makes jax 0.12 as fast as
+  0.11.2: the README TIPTOE scan takes 15.9 s on about 8 cores, against 75.2 s
+  on one core without it (`benchmarks/RESULTS_jax_loop_threads.md`).  A value
+  of your own in `XLA_FLAGS` wins.  The upper limit moves only after each new
+  jax minor version has been checked, since XLA aborts on an option it does not
+  know.
+
 ### Fixed
 
 - The README and the package metadata link to the online documentation at

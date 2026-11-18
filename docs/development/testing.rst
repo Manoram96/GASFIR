@@ -73,6 +73,8 @@ file                               what it pins
 ``test_points_plot``               the data-and-fit figure for scans.
 ``test_resources_calibration``     the memory model and cgroup detection.
 ``test_compilation_cache``         that the cache is off by default and bounded.
+``test_xla_loop_threshold``        the XLA small-loop threshold under jax 0.12, and
+                                   that older jax and your own value are left alone.
 =================================  ====================================================
 
 Two things the suite deliberately does not do

@@ -9,6 +9,17 @@ What is on by default
 1e-15 relative.  It matches the fast-math flags Numba uses in GASFIR v1.x.
 Disable with ``GASFIR_NO_FAST_MATH=1``.
 
+**Parallel compiled loops under jax 0.12** -- jax 0.12 runs the body of every
+compiled loop (``lax.map``, ``lax.scan``) on one CPU core, because it raised
+XLA's ``xla_cpu_small_while_loop_byte_threshold`` from 1024 bytes to 1e9.
+gasfir loops over pulses and MCMC walkers that way, so importing gasfir sets
+the option back to 1024, the value jax 0.11 uses.  The README TIPTOE scan takes
+15.9 s on about 8 cores with it and 75.2 s on one core without
+(``benchmarks/RESULTS_jax_loop_threads.md``).  A value of your own wins:
+``XLA_FLAGS=--xla_backend_extra_options=xla_cpu_small_while_loop_byte_threshold=<bytes>``.
+Older jax is left alone.  Like fast-math, it only takes effect if gasfir is
+imported before the first JAX computation.
+
 **Automatic dT** -- ``dT="auto"`` takes the excursion step from each duration
 bucket's power spectrum, but never coarser than :data:`~gasfir.grids.DT_MAX`
 (0.0625 a.u.), which keeps a small ``a1`` resolved.  At the default accuracy

@@ -24,9 +24,14 @@ parameters change; Layer 1 is reused untouched.
 # resulting change in the probability is far below the 1e-3 accuracy the grid
 # is sized for (see gasfir.resources.FAST_MATH_FLAGS).
 # GASFIR_NO_FAST_MATH=1 disables it.
+# Under jax 0.12, also set XLA's small-loop threshold back to the 1024 bytes of
+# jax 0.11; without it every compiled loop body runs on one CPU core (see
+# gasfir.resources.LOOP_THRESHOLD_OPTION).  A value of your own in XLA_FLAGS wins.
 from .resources import enable_fast_math as _enable_fast_math  # noqa: E402
+from .resources import keep_loops_parallel as _keep_loops_parallel  # noqa: E402
 
 _enable_fast_math()
+_keep_loops_parallel()
 
 import jax as _jax
 

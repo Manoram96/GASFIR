@@ -51,7 +51,7 @@ import math
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Callable, Optional, Tuple
 
 __all__ = [
     "SystemProfile",
@@ -62,6 +62,8 @@ __all__ = [
     "get_tangent_width",
     "jacobian_mode",
     "enable_fast_math",
+    "keep_loops_parallel",
+    "LOOP_THRESHOLD_OPTION",
     "FAST_MATH_FLAGS",
     "FAST_MATH_FLAGS_SAFE",
     "BYTES_PER_KERNEL_ELEMENT",
@@ -790,7 +792,6 @@ def enable_fast_math(safe: bool = False, force: bool = False) -> Optional[str]:
     Returns:
         The flag string appended, or ``None`` if nothing was done.
     """
-    import sys
     import warnings
 
     if _truthy(
@@ -803,22 +804,15 @@ def enable_fast_math(safe: bool = False, force: bool = False) -> Optional[str]:
     if "xla_cpu_enable_fast_math" in existing:
         return None  # caller already chose; do not second-guess
 
-    if not force and "jax" in sys.modules:
-        try:
-            import jax
-
-            # A live backend has already read XLA_FLAGS; later flags are ignored.
-            if jax.lib.xla_bridge.backends.cache_info().currsize:  # type: ignore[attr-defined]
-                warnings.warn(
-                    "gasfir: XLA backend already initialised, so fast-math "
-                    "flags will not take effect.  Import gasfir before "
-                    "running any JAX computation, or set XLA_FLAGS yourself.",
-                    RuntimeWarning,
-                    stacklevel=2,
-                )
-                return None
-        except Exception:
-            pass  # cannot tell; proceed rather than silently skip
+    if not force and _backend_started():
+        warnings.warn(
+            "gasfir: XLA backend already initialised, so fast-math "
+            "flags will not take effect.  Import gasfir before "
+            "running any JAX computation, or set XLA_FLAGS yourself.",
+            RuntimeWarning,
+            stacklevel=2,
+        )
+        return None
 
     flags = FAST_MATH_FLAGS_SAFE if safe else FAST_MATH_FLAGS
     added = " ".join(flags)
@@ -828,3 +822,96 @@ def enable_fast_math(safe: bool = False, force: bool = False) -> Optional[str]:
 
 def _truthy(value: Optional[str]) -> bool:
     return (value or "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _backend_started() -> bool:
+    """Whether a JAX backend exists, i.e. ``XLA_FLAGS`` has already been read."""
+    import sys
+
+    if "jax" not in sys.modules:
+        return False
+    try:
+        import jax
+
+        return bool(jax.lib.xla_bridge.backends.cache_info().currsize)  # type: ignore[attr-defined]
+    except Exception:
+        return False  # cannot tell; proceed rather than silently skip
+
+
+# ---------------------------------------------------------------------------
+# XLA:CPU loop threshold (jax >= 0.12)
+# ---------------------------------------------------------------------------
+
+#: XLA:CPU runs a compiled loop (``lax.map``, ``lax.scan``, ``fori_loop``)
+#: whose body moves fewer bytes per step than this option as one sequential
+#: call, on one core.  jax 0.12 raised the default from 1024 to 1e9
+#: (openxla/xla#50040), so every loop counts as small, including gasfir's
+#: loops over pulses and MCMC walkers, whose bodies are large: TIPTOE scans,
+#: batch fits and sampling ran about 5x slower on a CPU.  Setting it back to
+#: 1024, the value jax 0.11 uses, restores the speed
+#: (``benchmarks/RESULTS_jax_loop_threads.md``).
+LOOP_THRESHOLD_OPTION = "xla_cpu_small_while_loop_byte_threshold"
+LOOP_THRESHOLD_BYTES = 1024
+_EXTRA_OPTIONS = "--xla_backend_extra_options="
+
+
+def _jaxlib_version() -> Optional[Tuple[int, int]]:
+    """``(major, minor)`` of the installed jaxlib, without importing it."""
+    from importlib.metadata import PackageNotFoundError, version
+
+    try:
+        major, minor = version("jaxlib").split(".")[:2]
+        return int(major), int(minor)
+    except (PackageNotFoundError, ValueError):
+        return None
+
+
+def keep_loops_parallel(force: bool = False) -> Optional[str]:
+    """Set :data:`LOOP_THRESHOLD_OPTION` back to 1024 bytes under jax 0.12.
+
+    Without it, jax 0.12 runs the body of every compiled loop on one CPU core.
+    Does nothing on older jaxlib, which already uses 1024 (or lacks the option:
+    XLA aborts on an option it does not know), or if ``XLA_FLAGS`` already
+    names the option, so a value of your own wins.  Adds the option to an
+    existing ``--xla_backend_extra_options`` entry rather than a second one,
+    since XLA keeps only the last.
+
+    Like :func:`enable_fast_math`, it must run before the XLA backend
+    initialises; importing :mod:`gasfir` does this for you.
+
+    Args:
+        force: Add the option even if a backend already exists (it will not
+            take effect for that backend).
+
+    Returns:
+        The ``key=value`` option added, or ``None`` if nothing was done.
+    """
+    import warnings
+
+    existing = os.environ.get("XLA_FLAGS", "")
+    if LOOP_THRESHOLD_OPTION in existing:
+        return None
+    jaxlib = _jaxlib_version()
+    if jaxlib is None or jaxlib < (0, 12):
+        return None
+    if not force and _backend_started():
+        warnings.warn(
+            "gasfir: XLA backend already initialised, so compiled loops may "
+            "run on one CPU core under jax 0.12.  Import gasfir before "
+            "running any JAX computation.",
+            RuntimeWarning,
+            stacklevel=2,
+        )
+        return None
+
+    option = f"{LOOP_THRESHOLD_OPTION}={LOOP_THRESHOLD_BYTES}"
+    tokens = existing.split()
+    for i in reversed(range(len(tokens))):  # XLA reads the last entry
+        if tokens[i].startswith(_EXTRA_OPTIONS):
+            value = tokens[i][len(_EXTRA_OPTIONS) :].strip(",")
+            tokens[i] = _EXTRA_OPTIONS + (f"{value},{option}" if value else option)
+            break
+    else:
+        tokens.append(_EXTRA_OPTIONS + option)
+    os.environ["XLA_FLAGS"] = " ".join(tokens)
+    return option
