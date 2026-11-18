@@ -29,7 +29,7 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://gitlab.mpcdf.mpg.de/gaf/gasfir"
+Homepage = "https://gasfir.readthedocs.io"
 Documentation = "https://gasfir.readthedocs.io"
 Repository = "https://gitlab.mpcdf.mpg.de/gaf/gasfir.git"
 Changelog = "https://gitlab.mpcdf.mpg.de/gaf/gasfir/-/blob/main/CHANGELOG.md"

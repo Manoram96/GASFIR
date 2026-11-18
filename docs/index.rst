@@ -1,8 +1,34 @@
 GASFIR
 ======
 
+|pipeline| |coverage| |pypi| |python| |docs| |doi| |license|
+
 **General Approximator for Strong Field Ionization Rates** (Agarwal, Scrinzi &
 Yakovlev, *Phys. Rev. A* **113**, L021101, 2026).
+
+**Source code:** https://gitlab.mpcdf.mpg.de/gaf/gasfir
+
+.. |pipeline| image:: https://gitlab.mpcdf.mpg.de/gaf/gasfir/badges/main/pipeline.svg
+   :target: https://gitlab.mpcdf.mpg.de/gaf/gasfir/-/pipelines
+   :alt: Pipeline status
+.. |coverage| image:: https://gitlab.mpcdf.mpg.de/gaf/gasfir/badges/main/coverage.svg
+   :target: https://gitlab.mpcdf.mpg.de/gaf/gasfir/-/pipelines
+   :alt: Test coverage
+.. |pypi| image:: https://img.shields.io/pypi/v/gasfir.svg
+   :target: https://pypi.org/project/gasfir/
+   :alt: PyPI version
+.. |python| image:: https://img.shields.io/badge/python-3.11+-blue.svg
+   :target: https://www.python.org/downloads/
+   :alt: Python 3.11+
+.. |docs| image:: https://readthedocs.org/projects/gasfir/badge/?version=latest
+   :target: https://gasfir.readthedocs.io/en/latest/
+   :alt: Documentation status
+.. |doi| image:: https://img.shields.io/badge/DOI-10.1103%2Fvxgm--kdtt-blue
+   :target: https://doi.org/10.1103/vxgm-kdtt
+   :alt: DOI 10.1103/vxgm-kdtt
+.. |license| image:: https://img.shields.io/badge/License-MIT-yellow.svg
+   :target: https://opensource.org/licenses/MIT
+   :alt: MIT license
 
 GASFIR computes sub-cycle ionization rates and total ionization probabilities for a
 laser pulse in gases and solids by integrating an oscillatory kernel over a

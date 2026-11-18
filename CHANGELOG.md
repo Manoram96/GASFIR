@@ -29,6 +29,9 @@ All notable changes to this project are documented here. Format follows
   Documentation, Repository and Changelog links, and the README's links to
   documentation pages, benchmark results and the changelog no longer point to
   files that only exist in a source checkout.
+- PyPI's Homepage link opens the documentation.  The documentation's front page
+  shows the status badges and the link to the GitLab repository, and every page
+  links to its source on GitLab.
 
 ## [2.0.0] - 2026-11-18
 

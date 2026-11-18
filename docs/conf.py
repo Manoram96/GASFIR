@@ -80,5 +80,14 @@ html_theme_options = {
     "navigation_depth": 3,
     "collapse_navigation": False,
 }
+# "Edit on GitLab" at the top of every page, linking to its source.
+html_context = {
+    "display_gitlab": True,
+    "gitlab_host": "gitlab.mpcdf.mpg.de",
+    "gitlab_user": "gaf",
+    "gitlab_repo": "gasfir",
+    "gitlab_version": "main",
+    "conf_py_path": "/docs/",
+}
 
 nitpicky = False
