@@ -1,12 +1,21 @@
 # GASFIR (v2.0)
 
+[![PyPI version](https://badge.fury.io/py/gasfir.svg)](https://pypi.org/project/gasfir/)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+[![Documentation Status](https://readthedocs.org/projects/gasfir/badge/?version=latest)](https://gasfir.readthedocs.io/en/latest/?badge=latest)
+[![Pipeline](https://gitlab.mpcdf.mpg.de/gaf/gasfir/badges/main/pipeline.svg)](https://gitlab.mpcdf.mpg.de/gaf/gasfir/-/pipelines)
+[![Coverage](https://gitlab.mpcdf.mpg.de/gaf/gasfir/badges/main/coverage.svg)](https://gitlab.mpcdf.mpg.de/gaf/gasfir/-/pipelines)
+[![DOI](https://img.shields.io/badge/DOI-10.1103%2Fvxgm--kdtt-blue)](https://doi.org/10.1103/vxgm-kdtt)
+
 **General Approximator for Strong Field Ionization Rates** — JAX-native differentiable
 strong-field ionization rates in gases and solids (Agarwal, Scrinzi & Yakovlev,
 *Phys. Rev. A* **113**, L021101, 2026).
 
-**Documentation:** with `pip install -e ".[docs]"`, build via
-`sphinx-build -b html -W docs docs/_build/html`, or browse [`docs/`](docs/)
-(start at [`docs/user_guide/getting_started.rst`](docs/user_guide/getting_started.rst)).
+**Documentation:** <https://gasfir.readthedocs.io> (start with
+[Getting started](https://gasfir.readthedocs.io/en/latest/user_guide/getting_started.html)). To build it
+locally: `pip install -e ".[docs]"`, then
+`sphinx-build -b html -W docs docs/_build/html`.
 
 ## Overview
 
@@ -31,7 +40,7 @@ pulses and pump–probe delays, and runs unchanged on CPUs and GPUs:
   vectorized, memory-budgeted batches.
 - **About 1.5× faster than GASFIR v1.x on CPU** on the same grid (51-pulse
   scan: 1093 vs. 1652 ms per evaluation at `dT = 0.125`;
-  [`benchmarks/RESULTS_v1_speedup.md`](benchmarks/RESULTS_v1_speedup.md)), and
+  [`benchmarks/RESULTS_v1_speedup.md`](https://gitlab.mpcdf.mpg.de/gaf/gasfir/-/blob/main/benchmarks/RESULTS_v1_speedup.md)), and
   **444× faster on an NVIDIA A100 GPU** than a single CPU core on 100-pulse
   batches (904 pulses/s).  The default `dT` is twice as fine as v1's, to keep a
   small `a1` resolved, so a default evaluation costs more than v1's did.
@@ -43,7 +52,7 @@ which need no more memory than the residual itself; forward-mode AD
 (`"columnwise"` or `"batched"`) remains selectable via
 `RetrievalConfig(lm_jacobian_mode=...)`.
 
-[`CHANGELOG.md`](CHANGELOG.md) tracks the release history.
+[`CHANGELOG.md`](https://gitlab.mpcdf.mpg.de/gaf/gasfir/-/blob/main/CHANGELOG.md) tracks the release history.
 
 ## Install
 
@@ -180,7 +189,7 @@ One batch of 100 pulses (2-cycle, 400–1200 nm, 1e14 W/cm², Argon, float64,
 - **Full-rate float64 throughput is critical:** consumer GPUs with 1/32-rate
   float64 (e.g., Quadro P400, 17.7 s on the same batch) are slower than CPU.
 
-Full benchmark details and caveats: [`benchmarks/RESULTS_raven.md`](benchmarks/RESULTS_raven.md).
+Full benchmark details and caveats: [`benchmarks/RESULTS_raven.md`](https://gitlab.mpcdf.mpg.de/gaf/gasfir/-/blob/main/benchmarks/RESULTS_raven.md).
 
 ## The layered design
 
@@ -215,6 +224,6 @@ sphinx-build -b html -W docs docs/_build/html
 formatters on commit.
 
 The test suite is property-based: published constants, analytic limits, round trips
-and invariants. See [`docs/development/contributing.rst`](docs/development/contributing.rst)
-for contributor guidelines, and [`docs/examples/performance.rst`](docs/examples/performance.rst)
+and invariants. See [`docs/development/contributing.rst`](https://gasfir.readthedocs.io/en/latest/development/contributing.html)
+for contributor guidelines, and [`docs/examples/performance.rst`](https://gasfir.readthedocs.io/en/latest/examples/performance.html)
 for default optimizations and memory tuning.

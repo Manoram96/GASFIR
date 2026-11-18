@@ -4,6 +4,16 @@ All notable changes to this project are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this project uses
 [semantic versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- The README and the package metadata link to the online documentation at
+  <https://gasfir.readthedocs.io> again, as in v1. PyPI shows the
+  Documentation, Repository and Changelog links, and the README's links to
+  documentation pages, benchmark results and the changelog no longer point to
+  files that only exist in a source checkout.
+
 ## [2.0.0] - 2026-11-18
 
 GASFIR v2.0 is a complete JAX-native architecture succeeding GASFIR v1.1.1,

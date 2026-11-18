@@ -27,6 +27,12 @@ dependencies = [
     "numpy>=1.26.4,<3",
 ]
 
+[project.urls]
+Homepage = "https://gitlab.mpcdf.mpg.de/gaf/gasfir"
+Documentation = "https://gasfir.readthedocs.io"
+Repository = "https://gitlab.mpcdf.mpg.de/gaf/gasfir.git"
+Changelog = "https://gitlab.mpcdf.mpg.de/gaf/gasfir/-/blob/main/CHANGELOG.md"
+
 [project.optional-dependencies]
 # Everything the retrieval pipeline imports lazily.  Each of these is imported
 # inside the function that needs it, so the package works without them and the
