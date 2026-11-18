@@ -1,45 +1,83 @@
 Releasing
 =========
 
-Version
--------
+GASFIR uses **hatchling** as its build backend and publishes to both
+**TestPyPI** and **PyPI** via GitLab CI/CD.
 
-The version lives in ``pyproject.toml`` and is read from installed metadata by
-``docs/conf.py``, so it does not have to be remembered in two places.
+Version Numbering
+-----------------
 
-Checklist
----------
+Versions follow `SemVer <https://semver.org/>`_: ``MAJOR.MINOR.PATCH``.
 
-.. code-block:: bash
+The version is set in two places, which must agree::
 
-   # 1. everything green
-   black --check src tests benchmarks && isort --check-only src tests benchmarks
-   flake8 src tests benchmarks && mypy
-   pytest tests/ -q
+    pyproject.toml           version = "X.Y.Z"
+    src/gasfir/__init__.py   __version__ = "X.Y.Z"
 
-   # 2. the docs build without warnings
-   sphinx-build -b html -W docs docs/_build/html
+The documentation reads it from the installed package.
 
-   # 3. bump the version and update the changelog
-   $EDITOR pyproject.toml CHANGELOG.md
+Release Process
+---------------
 
-   # 4. tag, with X.Y.Z the version from pyproject.toml
-   git tag -a vX.Y.Z -m "..." && git push origin vX.Y.Z
+1. Update the version in both files.
+2. Update ``CHANGELOG.md``: move the items from *Unreleased* to a new section
+   for the version, with today's date.
+3. Commit with message ``release: X.Y.Z`` on ``main``, push, and wait for the
+   pipeline to pass.
+4. Optionally, publish a release candidate to TestPyPI first.  On a commit
+   that sets the version to ``X.Y.ZrcN`` in both files::
 
-CI takes it from there: a tag matching ``v*.*.*`` builds a wheel and offers a
-manual PyPI publish; pre-release tags go to TestPyPI automatically.
+       git tag -a vX.Y.Z-rcN -m "GASFIR X.Y.Z release candidate N"
+       git push origin vX.Y.Z-rcN
 
-What to put in the changelog
-----------------------------
+   Push only the tag; ``main`` keeps ``X.Y.Z``.  A version can be uploaded
+   only once, so each candidate needs a new ``N``.
+5. Tag ``main`` and push the tag::
 
-Behaviour changes, and anything a reader would otherwise discover the hard way.
-Two categories that matter more here than in most packages:
+       git tag -a vX.Y.Z -m "GASFIR X.Y.Z"
+       git push origin vX.Y.Z
 
-**Changed defaults.**  Fast-math, spectral ``dT``, the finite-difference Jacobian
-and the compilation cache being off are all defaults that change numbers or
-timings.  Each belongs in the changelog with the measurement that justified it.
+6. In GitLab, start the manual ``publish-pypi`` job of the tag's pipeline.
 
-**Convention or model changes.**  Any release that alters a mathematical or
-numerical convention should say so in the changelog, because published
-parameters were fitted against a particular convention and do not transfer
-across a change to it.
+Fixes to version 1 are released from the ``release/1.x`` branch, with tags
+``v1.1.Z``.
+
+CI Publishing Rules
+-------------------
+
+.. list-table::
+   :header-rows: 1
+
+   * - Tag / branch
+     - Published to
+     - Approval required
+   * - ``main`` (no tag)
+     - nothing; the documentation is rebuilt on Read the Docs
+     - No
+   * - ``vX.Y.Z-rcN``, ``-alpha``, ``-beta``
+     - TestPyPI
+     - No
+   * - ``vX.Y.Z`` (stable)
+     - PyPI
+     - **Yes — start the publish-pypi job in GitLab**
+
+Verifying the TestPyPI Release
+------------------------------
+
+Download only the gasfir wheel from TestPyPI and take its dependencies from
+PyPI, so that no other package is installed from TestPyPI::
+
+    pip download --no-deps -d dist_test --index-url https://test.pypi.org/simple/ \
+                 gasfir==X.Y.ZrcN
+    pip install "dist_test/gasfir-X.Y.ZrcN-py3-none-any.whl[dev]"
+    pytest -m "not slow"
+
+Run the tests from a copy of ``tests/`` outside the source tree, so they
+import the installed package.
+
+What Goes in the Changelog
+--------------------------
+
+Changes in behaviour, changed defaults with the measurement behind them, and
+any change of a numerical convention.  The published parameter sets were
+fitted under a given convention and do not carry over to a different one.

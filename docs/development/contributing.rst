@@ -1,88 +1,72 @@
 Contributing
 ============
 
-Setup
------
+We welcome contributions via merge requests on GitLab:
+https://gitlab.mpcdf.mpg.de/gaf/gasfir.
 
-.. code-block:: bash
+Workflow
+--------
 
-   conda env create -f environment.yml && conda activate gasfir
-   pip install -e ".[dev,docs]"
-   pre-commit install --hook-type pre-commit --hook-type pre-push
+1. Fork the repository and create a feature branch from ``main``::
 
-The hooks run ``black``, ``isort`` and ``flake8`` on commit, using the versions
-pinned in ``[dev]``, so a clean local commit is guaranteed to pass the CI lint
-stage.
+       git checkout -b feature/my-feature
 
-The four checks
+2. Install the development environment::
+
+       conda env create -f environment.yml
+       conda activate gasfir
+       pip install -e ".[dev,docs]"
+       pre-commit install --hook-type pre-commit --hook-type pre-push
+
+   The pre-commit hooks run black, isort and flake8 on every commit, with the
+   same versions CI uses.
+
+3. Make your changes, add tests, and verify locally::
+
+       pytest -m "not slow"
+       black src tests benchmarks docs
+       isort src tests benchmarks docs
+       flake8 src tests benchmarks
+       mypy
+
+   If you changed the documentation, check that it builds without warnings::
+
+       sphinx-build -b html -W docs docs/_build/html
+
+4. Add a line to the *Unreleased* section of ``CHANGELOG.md``.
+
+5. Open a merge request against ``main``.  The CI pipeline runs the lint
+   checks, the fast tests and the documentation build on it.
+
+Code Style
+----------
+
+* **Formatter**: `black <https://black.readthedocs.io>`_ (line length 88)
+* **Import order**: `isort <https://pycqa.github.io/isort/>`_ (Black-compatible profile)
+* **Linter**: flake8 (configuration in ``.flake8``)
+* **Type checking**: mypy on ``src/gasfir`` (configuration in ``pyproject.toml``)
+* **Docstrings**: Google style, processed by Sphinx napoleon extension
+
+Performance changes
+-------------------
+
+A change made for speed or memory needs a measurement.  Add the script to
+``benchmarks/`` and the before and after numbers to a ``RESULTS_*.md`` file
+there, and keep the change only if it is measured to be faster.  If a default
+or constant was chosen from a measurement, name the benchmark in its docstring
+so it can be measured again.
+
+Commit Messages
 ---------------
 
-.. code-block:: bash
+Follow the `Conventional Commits <https://www.conventionalcommits.org/>`_
+specification:
 
-   black --check src tests benchmarks
-   isort --check-only src tests benchmarks
-   flake8 src tests benchmarks
-   mypy
-
-To fix formatting: ``black src tests benchmarks && isort src tests benchmarks``.
-A failure there is a *formatting* problem, not a broken-code problem.
-
-What CI runs
-------------
-
-``.gitlab-ci.yml`` in four stages: **lint** (the four checks above, on its own so
-a formatting slip fails in seconds rather than after JAX installs), **test**
-(``pytest -m "not slow"`` with a 70 % branch-coverage floor, a 3.11/3.12 matrix
-and the slow tests on the default branch, plus ``bandit``), **build** (wheel,
-``twine check``, and the docs under ``-W``), and **publish** (tag-gated, manual
-for PyPI).
-
-Two things worth knowing before you edit it:
-
-* The docs are built with ``-W`` here *and* with ``fail_on_warning: true`` in
-  ``.readthedocs.yaml``.  Keep the two in step, or a build that passes CI will
-  still fail on Read the Docs.
-* ``[dev]`` pulls in ``[inference]`` and ``[plots]`` so that the lazy-import
-  branches -- ``cma``, ``h5py``, ``matplotlib``, ``corner`` -- actually execute
-  in CI rather than skipping, and the job asserts the imports succeed before
-  running anything.
-
-House style
------------
-
-**Comments say why, not what.**  The code already says what.  A comment earns its
-place by recording a decision, a measurement, or a trap.
-
-**Record the basis of a constant.**  Several constants here exist because
-something was measured -- ``lm_fd_step = 1e-6`` because a sweep put the error
-minimum there, ``BAKE_INDEX_MAX_ELEMENTS`` because precomputing the gather
-indices stops paying above it.  Say why in the docstring and name the benchmark
-script that measures it, so the number can be re-measured rather than trusted.
-A constant with no stated basis cannot be revisited.
-
-**Prefer a property to a reference.**  Frozen output can only say "the same as
-before", never "correct", and it goes stale the moment a convention deliberately
-changes.  Closed forms, known limits and invariants do not.
-
-**Do not optimise without measuring.**  Cutting the number of kernel elements
-does not by itself make anything faster: cost follows the *valid* elements, and
-masked ones are already nearly free.  Measure in one process with before and
-after baselines; wall-clock times compared across separate runs drift too much
-to trust.
-
-Adding a test
--------------
-
-Fast and property-based by preference.  Analytic residuals run in milliseconds,
-need no reference data, and use little enough memory to run alongside a long
-fit without putting it at risk.
-
-Mark anything slower:
-
-.. code-block:: python
-
-   @pytest.mark.slow
-   def test_full_pipeline():
-       ...
-
-Then ``pytest -m "not slow"`` stays the default loop, as it is in CI.
+* ``feat:`` — new feature
+* ``fix:`` — bug fix
+* ``perf:`` — faster or leaner, with the measurement in the message
+* ``docs:`` — documentation only
+* ``refactor:`` — code restructuring without behaviour change
+* ``test:`` — adding or updating tests
+* ``build:`` — packaging and CI
+* ``chore:`` — maintenance (dependencies, scripts)

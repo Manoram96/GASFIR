@@ -21,6 +21,8 @@ All notable changes to this project are documented here. Format follows
 - **Documentation**: Getting started keeps the rate and probability of one
   pulse and the pulse overview.  Differentiation, TIPTOE, comparing mediums,
   batching and polarization move to their own pages in a new Examples section.
+  The development pages follow v1's again: how to contribute through a merge
+  request, how to run the tests, and how a release is made.
 
 ### Fixed
 

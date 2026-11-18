@@ -1,108 +1,90 @@
 Testing
 =======
 
-.. code-block:: bash
+Running the Test Suite
+----------------------
 
-   pytest tests/ -q                       # everything
-   pytest tests/ -m "not slow"            # what CI gates on
-   pytest tests/ --cov --cov-report=term-missing
+Run the fast tests, which is what CI runs on every merge request::
 
-Two tests skip by design on macOS: one needs ``/dev/shm``, and one asserts the
-error message you get *without* matplotlib.
+    pytest -m "not slow"
 
-Coverage
---------
+Run all tests, including the slow ones::
 
-The last command above prints branch coverage per module.  CI fails below 70 %
-overall: a floor against regression, not a target.  The modules that sit lowest
-do so for a reason.  ``keldysh`` and ``quasistatic`` are mostly asymptotic
-formulae, checked through a handful of limits rather than line by line, and
-much of ``pulses`` is envelope shapes that no current dataset uses.
-``retrieval`` is the module to watch, since it is the one that changes most.
+    pytest
 
-How the suite is organised
---------------------------
+With coverage report::
 
-By *concern*, not by module:
+    pytest -m "not slow" --cov --cov-report=term-missing
 
-=================================  ====================================================
-file                               what it pins
-=================================  ====================================================
-``test_infrastructure``            failures that are silent and look like physics,
-                                   such as a float32 downgrade.
-``test_units``                     every conversion, twice: round trip *and* a
-                                   published value.  A round trip alone passes a
-                                   pair of mutually consistent errors.
-``test_normalization``             per-atom ``a0``, and that a supercell of the
-                                   same material gives the same published value.
-``test_parameter_sets``            the published sets, and that their ``a0`` values
-                                   sit on one comparable scale.
-``test_pulses``                    pulse classes, their diagnostics, and the
-                                   pump--probe setups.
-``test_polarization``              ``n_pol`` 1/2/3 agreeing where they must.
-``test_keldysh``                   the tunnelling and multiphoton limits, the ADK
-                                   exponent, and that the GASFIR closed form
-                                   reduces to Keldysh at ``beta = 0``.
-``test_quasistatic``               quasi-static and monochromatic rates, ADK and
-                                   Tong--Lin.
-``test_grids``                     index arithmetic, the ``valid`` mask, lattice
-                                   exactness, spectral ``dT``.
-``test_quadrature``                the oscillatory integrator against analytic
-                                   results.
-``test_stark_consistency``         the grid kernel against closed-form
-                                   quasi-static moments, at ``alpha_pol != 0``.
-``test_gradients``                 that derivatives exist, are finite, and match
-                                   central differences.
-``test_datasets``                  table to ``Dataset``, and the sigma floor.
-``test_cma_restarts``              that restarts make a wide parameter box usable.
-``test_jacobian_modes``            all three Jacobian modes against an analytic
-                                   Jacobian; FD at a cliff and at a bound.
-``test_bound_taper``               hard walls, soft tapers, and that a stricter
-                                   taper really does hold the fit closer to the
-                                   bound.
-``test_mcmc_convergence``          that sampling continues until the chain is long
-                                   enough by its autocorrelation time.
-``test_mcmc_progress``             progress reporting and chain checkpointing,
-                                   including that a crash still leaves a chain.
-``test_snap_jointly``              rounding fitted values jointly, so the rounded
-                                   point stays on a correlated ridge.
-``test_snap_start``                that rounding after sampling starts from the
-                                   best point, not from the posterior medians.
-``test_validation_report``         metrics, cross-tabulation, both renderers.
-``test_report_plots``              corner/trace/LaTeX, and a real ``pdflatex`` run.
-``test_points_plot``               the data-and-fit figure for scans.
-``test_resources_calibration``     the memory model and cgroup detection.
-``test_compilation_cache``         that the cache is off by default and bounded.
-``test_xla_loop_threshold``        the XLA small-loop threshold under jax 0.12, and
-                                   that older jax and your own value are left alone.
-=================================  ====================================================
+Run a specific file::
 
-Two things the suite deliberately does not do
----------------------------------------------
+    pytest tests/test_pulses.py -v
 
-**No golden reference data.**  The port was first checked against v1 output
-stored as reference files; those were retired once the property tests above
-covered the same ground.  Frozen output can only say "the same as before", and
-it goes stale the moment a convention changes on purpose.
+Tests that take more than a few seconds are marked ``@pytest.mark.slow``.
 
-**No unseeded randomness.**  Every stochastic test pins its seed.  Note that
-``cma_seed = 0`` does **not** pin anything: cma treats 0 as "seed from the
-clock", so use any non-zero seed.  ``retrieve`` warns when it sees 0.
+On macOS the test that needs ``/dev/shm`` is skipped, and the test of the
+error message without matplotlib is skipped whenever matplotlib is installed.
 
-Writing a test that will still be useful
-----------------------------------------
+Test Structure
+--------------
 
-Prefer an assertion that would fail for the *right* reason.  Some examples from
-this suite where the first attempt did not:
+.. list-table::
+   :header-rows: 1
 
-* comparing ``keldysh_f`` either side of its series/exact branch switch shows a
-  difference even with no seam, because the two probe points differ in
-  ``gamma`` and ``f`` has a slope there.  Subtract the slope times the probe
-  spacing, then assert.  Done that way, the test exposed wrong series
-  coefficients whose seam had first been put down to rounding.
-* a bilinear test residual made a one-sided difference *algebraically exact* at any
-  step, so a huge ``h`` looked better than a small one and a step-size bug would
-  have passed.  It needed a cubic term to have curvature at all.
-* ``Grid.indices`` clips out-of-window entries rather than wrapping, so a
-  bracketing identity holds only where ``valid`` -- which is the mask's whole
-  purpose.
+   * - File
+     - Contents
+   * - ``test_infrastructure.py``
+     - float64 and complex128 throughout, jit-compatibility, grid validation
+   * - ``test_units.py``
+     - unit conversions, as round trips and against published values
+   * - ``test_normalization.py``
+     - per-atom normalization of ``a0``; a supercell gives the same value
+   * - ``test_parameter_sets.py``
+     - the published parameter sets
+   * - ``test_pulses.py``
+     - pulse classes and the pump--probe setups (TIPTOE, NPS)
+   * - ``test_polarization.py``
+     - linear, in-plane and 3-D polarization agree where they should
+   * - ``test_keldysh.py``
+     - Keldysh rates: tunnelling and multiphoton limits, ADK exponent
+   * - ``test_quasistatic.py``
+     - quasi-static and monochromatic rates, ADK, Tong--Lin
+   * - ``test_grids.py``
+     - the time grid, its index arithmetic and the automatic ``dT``
+   * - ``test_quadrature.py``
+     - the oscillatory integrator against analytic results
+   * - ``test_stark_consistency.py``
+     - the kernel against closed-form quasi-static results at ``alpha_pol != 0``
+   * - ``test_gradients.py``
+     - derivatives are finite and match finite differences
+   * - ``test_datasets.py``
+     - building datasets from tables
+   * - ``test_cma_restarts.py``, ``test_jacobian_modes.py``, ``test_bound_taper.py``
+     - the global search, the local fit and the parameter bounds
+   * - ``test_mcmc_convergence.py``, ``test_mcmc_progress.py``
+     - MCMC stopping rule, progress output and chain checkpoints
+   * - ``test_snap_jointly.py``, ``test_snap_start.py``
+     - rounding the fitted parameters after sampling
+   * - ``test_validation_report.py``, ``test_report_plots.py``, ``test_points_plot.py``
+     - validation reports and figures
+   * - ``test_resources_calibration.py``
+     - the memory model used to size batches
+   * - ``test_compilation_cache.py``
+     - the optional compilation cache
+   * - ``test_xla_loop_threshold.py``
+     - the XLA setting that keeps compiled loops parallel under jax 0.12
+
+Writing Tests
+-------------
+
+Test against analytic results, known limits and invariants rather than stored
+reference output.  Seed every random test.  Note that ``cma`` treats
+``cma_seed = 0`` as "seed from the clock", so use a non-zero seed.
+
+CI Coverage
+-----------
+
+The GitLab CI pipeline runs the fast tests with coverage on every merge
+request and on every push to ``main``, and fails below 70 % coverage.  On
+``main`` it also runs them on Python 3.11 and 3.12, and runs the slow tests.
+Coverage reports are published as CI artefacts.
