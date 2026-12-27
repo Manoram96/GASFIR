@@ -13,6 +13,8 @@ All notable changes to this project are documented here. Format follows
   tag's before anything is uploaded.
 - `CITATION.cff` gives the software and the paper to cite, and the README
   says that GitLab is where the code is developed (other copies are mirrors).
+- The software has a Zenodo DOI, 10.5281/zenodo.25691991 (every version), shown as
+  a badge in the README and the docs and in a new "Citing GASFIR" section.
 
 ## [2.1.0] - 2026-12-27
 

@@ -1,7 +1,7 @@
 GASFIR
 ======
 
-|pipeline| |coverage| |pypi| |python| |docs| |doi| |license|
+|pipeline| |coverage| |pypi| |python| |docs| |doi| |zenodo| |license|
 
 **General Approximator for Strong Field Ionization Rates** (Agarwal, Scrinzi &
 Yakovlev, *Phys. Rev. A* **113**, L021101, 2026).
@@ -25,7 +25,10 @@ Yakovlev, *Phys. Rev. A* **113**, L021101, 2026).
    :alt: Documentation status
 .. |doi| image:: https://img.shields.io/badge/DOI-10.1103%2Fvxgm--kdtt-blue
    :target: https://doi.org/10.1103/vxgm-kdtt
-   :alt: DOI 10.1103/vxgm-kdtt
+   :alt: Paper DOI 10.1103/vxgm-kdtt
+.. |zenodo| image:: https://zenodo.org/badge/DOI/10.5281/zenodo.25691991.svg
+   :target: https://doi.org/10.5281/zenodo.25691991
+   :alt: Software DOI 10.5281/zenodo.25691991
 .. |license| image:: https://img.shields.io/badge/License-MIT-yellow.svg
    :target: https://opensource.org/licenses/MIT
    :alt: MIT license

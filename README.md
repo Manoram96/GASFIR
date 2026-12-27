@@ -6,7 +6,8 @@
 [![Documentation Status](https://readthedocs.org/projects/gasfir/badge/?version=latest)](https://gasfir.readthedocs.io/en/latest/?badge=latest)
 [![Pipeline](https://gitlab.mpcdf.mpg.de/gaf/gasfir/badges/main/pipeline.svg)](https://gitlab.mpcdf.mpg.de/gaf/gasfir/-/pipelines)
 [![Coverage](https://gitlab.mpcdf.mpg.de/gaf/gasfir/badges/main/coverage.svg)](https://gitlab.mpcdf.mpg.de/gaf/gasfir/-/pipelines)
-[![DOI](https://img.shields.io/badge/DOI-10.1103%2Fvxgm--kdtt-blue)](https://doi.org/10.1103/vxgm-kdtt)
+[![Paper DOI](https://img.shields.io/badge/DOI-10.1103%2Fvxgm--kdtt-blue)](https://doi.org/10.1103/vxgm-kdtt)
+[![Software DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25691991.svg)](https://doi.org/10.5281/zenodo.25691991)
 
 GASFIR (General Approximator for Strong Field Ionization Rates) is a Python
 library for strong-field ionization in gases and solids (Agarwal, Scrinzi & Yakovlev,
@@ -19,7 +20,20 @@ locally: `pip install -e ".[docs]"`, then
 
 **Source:** developed at <https://gitlab.mpcdf.mpg.de/gaf/gasfir>. A copy
 elsewhere, such as on GitHub, is a read-only mirror: please open issues and
-merge requests on GitLab. To cite GASFIR, see `CITATION.cff`.
+merge requests on GitLab.
+
+## Citing GASFIR
+
+If you use GASFIR, please cite the paper:
+
+> M. Agarwal, A. Scrinzi and V. S. Yakovlev, General approximator for
+> strong-field ionization rates, *Phys. Rev. A* **113**, L021101 (2026),
+> [doi:10.1103/vxgm-kdtt](https://doi.org/10.1103/vxgm-kdtt).
+
+To cite the software, or the exact version you used, use its Zenodo DOI:
+[doi:10.5281/zenodo.25691991](https://doi.org/10.5281/zenodo.25691991) always points to
+the latest version, and each version has its own DOI on that page. The same
+details are in `CITATION.cff`.
 
 ## Overview
 
