@@ -17,6 +17,10 @@ library for strong-field ionization in gases and solids (Agarwal, Scrinzi & Yako
 locally: `pip install -e ".[docs]"`, then
 `sphinx-build -b html -W docs docs/_build/html`.
 
+**Source:** developed at <https://gitlab.mpcdf.mpg.de/gaf/gasfir>. A copy
+elsewhere, such as on GitHub, is a read-only mirror: please open issues and
+merge requests on GitLab. To cite GASFIR, see `CITATION.cff`.
+
 ## Overview
 
 GASFIR computes the sub-cycle ionization rate and the total ionization

@@ -10,10 +10,14 @@ Version Numbering
 
 Versions follow `SemVer <https://semver.org/>`_: ``MAJOR.MINOR.PATCH``.
 
-The version is set in two places, which must agree::
+The version is set in one place, ``src/gasfir/__init__.py``::
 
-    pyproject.toml           version = "X.Y.Z"
-    src/gasfir/__init__.py   __version__ = "X.Y.Z"
+    __version__ = "X.Y.Z"
+
+hatchling reads it from there when it builds the package.  On a tag, the CI
+``build`` job checks that the built version is the tag's (``vX.Y.Z`` gives
+``X.Y.Z``, ``vX.Y.Z-rcN`` gives ``X.Y.ZrcN``) and fails before anything is
+uploaded if they differ.
 
 The documentation reads it from the installed package.
 
@@ -21,7 +25,7 @@ Release Process
 ---------------
 
 1. Optionally, publish a release candidate to TestPyPI first.  On a
-   temporary branch, set the version to ``X.Y.ZrcN`` in both files, commit,
+   temporary branch, set the version to ``X.Y.ZrcN``, commit,
    and push only the tag::
 
        git tag -a vX.Y.Z-rcN -m "GASFIR X.Y.Z release candidate N"
@@ -30,9 +34,10 @@ Release Process
    The branch itself is not pushed.  A version can be uploaded only once, so
    each candidate needs a new ``N``.  Check it as described in
    `Verifying the TestPyPI release`_.
-2. On ``main``, set the version to ``X.Y.Z`` in both files.
+2. On ``main``, set the version to ``X.Y.Z``.
 3. In ``CHANGELOG.md``, move the items from *Unreleased* to a new section for
-   the version, with today's date.
+   the version, with today's date, and set ``version`` and ``date-released``
+   in ``CITATION.cff``.
 4. Commit with message ``release: X.Y.Z``, push, and wait for the pipeline to
    pass.
 5. Tag ``main`` and push the tag::

@@ -1,0 +1,35 @@
+cff-version: 1.2.0
+message: >-
+  If you use GASFIR, please cite the paper below.  To cite a specific
+  version of the software, use the metadata of this file.
+title: "GASFIR: General Approximator for Strong Field Ionization Rates"
+type: software
+authors:
+  - family-names: Agarwal
+    given-names: Manoram
+    affiliation: Max Planck Institute of Quantum Optics
+version: 2.1.0
+date-released: 2026-12-27
+license: MIT
+repository-code: "https://gitlab.mpcdf.mpg.de/gaf/gasfir"
+url: "https://gasfir.readthedocs.io"
+keywords:
+  - strong-field physics
+  - ionization
+  - JAX
+  - automatic differentiation
+preferred-citation:
+  type: article
+  title: General approximator for strong-field ionization rates
+  authors:
+    - family-names: Agarwal
+      given-names: Manoram
+    - family-names: Scrinzi
+      given-names: Armin
+    - family-names: Yakovlev
+      given-names: Vladislav S.
+  journal: Physical Review A
+  volume: 113
+  start: L021101  # article number
+  year: 2026
+  doi: 10.1103/vxgm-kdtt

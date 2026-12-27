@@ -6,6 +6,14 @@ All notable changes to this project are documented here. Format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The version is set once, in `src/gasfir/__init__.py`; `pyproject.toml`
+  reads it from there.  On a tag, CI checks that the built version is the
+  tag's before anything is uploaded.
+- `CITATION.cff` gives the software and the paper to cite, and the README
+  says that GitLab is where the code is developed (other copies are mirrors).
+
 ## [2.1.0] - 2026-12-27
 
 ### Added
