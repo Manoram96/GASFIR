@@ -445,6 +445,12 @@ def rate_vs_theta(
         d2 = jax.grad(jax.grad(phi, holomorphic=True), holomorphic=True)(T_s)
         width = jnp.sqrt(2.0 * jnp.pi / (-d2))
         r = jnp.real(f_from_moments(mom, T_s, params) * jnp.exp(phi(T_s)) * width)
+        # Keep XLA from fusing the rate with the convergence test.  With the
+        # fast-math flags, jax 0.12.1 and 0.12.2 compiled the fused step so that
+        # points that had converged exactly came out as rate 0 (about one point
+        # in six at 800 nm; tests/test_keldysh.py).  The barrier changes no value.
+        r, resid, T_s = jax.lax.optimization_barrier((r, resid, T_s))
+        ok = (resid < tol) & (jnp.imag(T_s) > 0.0)
 
         # A converged root on the wrong branch (Im T_s <= 0) is a failure too:
         # report it as an infinite residual so callers see the flag.

@@ -20,11 +20,15 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Physics",
 ]
 dependencies = [
-    # Below 0.13: each new jax minor version is checked before it is allowed.
-    # jax 0.12 needed an XLA option to keep compiled loops on all CPU cores
+    # Only tested releases: each new jax version, patch releases included, is
+    # checked before the upper limit moves.  jax 0.12.1 and 0.12.2 are excluded:
+    # they run the batched kernel about 2x slower than 0.12.0.1 on the same
+    # number of cores, and they miscompiled gasfir.keldysh.rate_vs_theta under
+    # the fast-math flags (now worked around; tests/test_keldysh.py).
+    # jax 0.12 also needs an XLA option to keep compiled loops on all CPU cores
     # (gasfir.resources.keep_loops_parallel); a later version may rename it,
     # and XLA aborts on an option it does not know.
-    "jax>=0.4.35,<0.13",
+    "jax>=0.4.35,<0.12.1",
     "numpy>=1.26.4,<3",
 ]
 
@@ -45,7 +49,7 @@ inference = [
     "psutil>=5.9",      # memory budgeting outside cgroups
     "pandas>=2.0",      # dataset tables
 ]
-# Report figures: corner plot, walker traces, validation heatmaps.
+# Report figures: corner plot, walker traces, error map.
 plots = [
     "matplotlib>=3.8",
     "corner>=2.2",
@@ -56,7 +60,8 @@ retrieval = [
 ]
 # scipy is a test dependency: it is the reference for the quadrature
 # equivalence checks.  The package imports it only in
-# retrieval.anova_oneway (for the F-distribution p-value, NaN without scipy).
+# retrieval.anova_oneway (for the F-distribution p-value, NaN without scipy)
+# and in generate_error_map (cubic interpolation, linear without scipy).
 #
 # dev pulls in inference and plots so that CI actually executes the lazy-import
 # branches rather than skipping them -- a test that skips is not a test.
