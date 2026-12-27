@@ -41,10 +41,12 @@ You **never** need to configure or pass internal dimension arguments (like ``n_p
    P_circ  = p_circ.ionization_probability("H_diabatic")
    t, rate = p_ellip.ionization_rate("H_diabatic", return_time=True)
 
-At equal peak *intensity*, the three polarization states drive very different
-sub-cycle dynamics -- the linear pulse ionizes in sharp bursts at the field maxima,
-the circular pulse at a steady envelope-following rate (and, carrying the same
-intensity in two components, a larger total probability):
+``intensity_Wcm2`` is the intensity along the major axis, so at the same value
+the circular pulse carries twice the total intensity of the linear one.  The
+linear pulse ionizes in bursts at the field maxima.  The field magnitude of
+the circular pulse stays at its peak value through each cycle, so it ionizes
+at a rate that follows the envelope, and its total probability is larger
+(0.087 against 0.024 for ``H_diabatic``):
 
 .. image:: ../_static/gs_polarization.png
    :alt: Field traces of linear, elliptical and circular 800 nm pulses, and the sub-cycle ionization rates and total probabilities they produce in hydrogen
@@ -59,6 +61,6 @@ intensity in two components, a larger total probability):
    data there because of Coulomb corrections that GASFIR's SFA-inspired
    formulation does not carry.
 
-When combining multiple pulses with :class:`~gasfir.SumOfPulses`, collinear pulses
+When combining multiple pulses with :class:`~gasfir.pulses.SumOfPulses`, collinear pulses
 remain 1-D, while cross-polarized pulses automatically promote to 2-D or 3-D.
 See :doc:`../user_guide/pulses` for in-depth details on crystal frames and tensor projections.

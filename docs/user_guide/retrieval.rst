@@ -31,29 +31,27 @@ the corner plot.
 What to expect from each phase
 ------------------------------
 
-The numbers in this section come from the hydrogen test problem used
-throughout development: the 51-pulse TDSE slice (800 nm grid at one intensity,
-duration and CEP) with 5 free parameters.  They are indicative of the shape of
-a run, not guarantees for another medium.
+==============  ==========================================================
+phase           what it achieves
+==============  ==========================================================
+CMA-ES          finds the basin, then stalls; the plateau rule stops it
+LM              descends to the minimum of that basin
+sampling        error bars and correlations; the reported values become
+                posterior medians
+==============  ==========================================================
 
-==============  =================  ====================================================
-phase           cost               what it achieves
-==============  =================  ====================================================
-CMA-ES          ~200 evals/start   :math:`\chi^2` 4.9e5 -> 1.1e5, then stalls
-LM              ~40-60 iterations  1.1e5 -> 9.2e3, a further 12x
-sampling        a few 100 steps    error bars, correlations, a slightly better optimum
-==============  =================  ====================================================
+A CMA-ES start runs at least 50 generations (the default plateau window), so
+with five free parameters it costs several hundred evaluations.
 
-**The global phase is repeated, not long.**  By default it runs **16 searches**
-(``1 + cma_restarts = 15``) **from independent starting points sampled in the
-bounds, each with its own seed, and keeps the best.**  On a valley with
-several minima, a single run can settle in the wrong one, and running it
-longer only refines the minimum it is already in.  Each restart is an
-independent chance to land in the best basin, so repeating the search is what
-gives confidence that the minimum found is the global one: a wide search box
-costs restarts, not evaluations per restart.  If the bounds are well known and the starting point is close, reduce
-``cma_restarts`` (4, or even 0); the cheaper and better fix is always to
-narrow the box -- the per-atom bounds for ``a0``, the gap window for ``E_g``.
+The global phase is repeated rather than run long.  By default it runs 16
+searches (``1 + cma_restarts``, with ``cma_restarts = 15``) from independent
+starting points sampled in the bounds, each with its own seed, and keeps the
+best.  On a surface with several minima a single run can settle in the wrong
+one, and running it longer only refines that minimum.  A wide search box
+therefore costs restarts, not evaluations per restart.  If the bounds are well
+known and the starting point is close, reduce ``cma_restarts`` (to 4, or 0).
+Narrowing the box is cheaper still: the per-atom bounds for ``a0``, the gap
+window for ``E_g``.
 
 CMA-ES stalling at the end of each start is not a misconfiguration: once it
 has found the basin, more evaluations do not improve :math:`\chi^2`.  The stop
@@ -66,9 +64,9 @@ Sampling
 The third phase samples the posterior around the LM optimum with
 ``max(32, 4 n)`` walkers (Goodman-Weare stretch move), seeded from the Laplace
 covariance when the local phase produced one.  It is gradient-free on purpose:
-a reverse-mode gradient of this objective costs ~32 residual evaluations
-(``benchmarks/RESULTS_argon_step1.md``), so one NUTS trajectory would cost on
-the order of a thousand ensemble sweeps.  Walkers are evaluated in batches of
+a reverse-mode gradient of this objective costs about 32 residual evaluations
+(``benchmarks/RESULTS_argon_step1.md``), so a 32-step NUTS trajectory costs
+about 1000 evaluations, as much as 30 ensemble sweeps of 32 walkers.  Walkers are evaluated in batches of
 ``mcmc_walker_chunk`` (one at a time on a CPU, where a single evaluation
 already uses every core).
 
@@ -153,9 +151,9 @@ bound entirely.
 
    from gasfir.retrieval import apply_bound_taper
 
-   # 5% of each box width past the edge costs 1 in chi2 -- but keep the physical
-   # limits hard, whatever the rest does.
-   params = apply_bound_taper(params, 0.05, only=["log10_a0", "a2"])
+   # 5% of each box width past the edge costs 1 in chi2.  Other parameters
+   # keep hard bounds.
+   params = apply_bound_taper(params, 0.05, only=["a0", "a2"])
 
 Keep hard: ``a1 > 0`` (a ``0/0``), ``a4 >= -1.5`` (the decay/growth boundary),
 and ``a3``'s floor (``exp()`` overflow).  With a soft ``a3`` floor, CMA-ES

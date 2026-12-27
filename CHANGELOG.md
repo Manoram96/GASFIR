@@ -8,6 +8,18 @@ All notable changes to this project are documented here. Format follows
 
 ### Changed
 
+- **`probability_from_pulse`, `ionization_probability`, `ionization_rate` and
+  the pulse methods `.ionization_probability()` / `.ionization_rate()` default
+  to `dT="auto"`**, like `rate_from_pulse` already did.  Before, they used
+  `dT=0.25`, so the rate and the probability of one pulse came from different
+  grids.  For an optical pulse `"auto"` picks `dT = 0.0625`, which moves the
+  README's hydrogen probability from 1.064600e-02 to 1.065502e-02 and uses
+  four times as many excursion-time points.  Pass `dT=0.25` for the old
+  behaviour.
+- Automatic `dT` works under `jax.grad`.  A pulse built inside the
+  differentiated function cannot have its spectrum read, so `dT_for_pulses`
+  falls back to `DT_MAX`, the value it gives any pulse above about 150 nm
+  anyway.  The gradient matches a finite difference to about 1e-11.
 - **Allows jax 0.12** (`jax < 0.13`).  jax 0.12 runs the body of every
   compiled loop (`lax.map`, `lax.scan`) on one CPU core, because it raised
   XLA's `xla_cpu_small_while_loop_byte_threshold` from 1024 bytes to 1e9.
@@ -26,6 +38,29 @@ All notable changes to this project are documented here. Format follows
 
 ### Fixed
 
+- `DataPulse` honours a CEP shift.  It used to ignore the `cep_shift` that
+  `SumOfPulses(cep_shifts=...)` and `PumpProbe.at_delay` pass to it, so a
+  CEP scan with a measured pulse returned the same field at every phase.  The
+  shift now rotates the carrier phase of the samples (analytic signal); for a
+  sampled `cos^N` pulse it matches the closed form to about 1e-8.
+- `rate_vs_theta` reports a saddle on the wrong branch (`Im T_s <= 0`) as
+  `residual = inf`.  Such points were already set to zero rate, but their
+  residual could be below `tol`, so they were not flagged.
+- `GASFIR_MEM_FRACTION` now also applies when the memory budget comes from
+  psutil or a cgroup limit; those paths always used 0.6.
+- `apply_bound_taper(only=...)` raises on a parameter name it does not know
+  instead of skipping it.
+- `test_gradients.py` and `test_polarization.py` import their helpers
+  relative to the test package, so the test suite also runs from a copy of
+  `tests/` outside the source tree (the TestPyPI check in the release guide).
+- `plan_delay_chunk` is listed in `gasfir.resources.__all__`.
+- Documentation errors found in an audit against the code: missing `a5`/`a6`
+  terms in the theory pages, the quarter-cycle average in
+  `cycle_averaged_rate`, the conditions on the β expansion, pulse envelopes,
+  `DataPulse` spacing, stale numbers in the retrieval and TIPTOE pages, and the
+  speed comparison with v1.  Cross-references that pointed to `gasfir.X`
+  instead of the module page now resolve, and the build fails on one that does
+  not (`nitpicky`).  A new API page lists everything importable from `gasfir`.
 - The README and the package metadata link to the online documentation at
   <https://gasfir.readthedocs.io> again, as in v1. PyPI shows the
   Documentation, Repository and Changelog links, and the README's links to
@@ -34,6 +69,13 @@ All notable changes to this project are documented here. Format follows
 - PyPI's Homepage link opens the documentation.  The documentation's front page
   shows the status badges and the link to the GitLab repository, and every page
   links to its source on GitLab.
+
+### Removed
+
+- `RetrievalConfig.evosax_strategy` and `RetrievalConfig.global_method`.  The
+  evosax path could not run (it converted traced arrays with `np.asarray`
+  inside `jax.jit`) and was never tested; `global_method` was never read.
+  Phase 1 always uses the `cma` driver.
 
 ## [2.0.0] - 2026-11-18
 

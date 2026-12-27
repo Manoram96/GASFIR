@@ -311,7 +311,7 @@ def adk_matching_a4(Ip, Z: float = 1.0, m: int = 0):
 
 
 def sfa_params(E_g, a0=1.0, a1=1e-9, a4=0.0):
-    """A :class:`KernelParams` reduced to plain SFA.
+    """A :class:`~gasfir.kernel.KernelParams` reduced to plain SFA.
 
     ``a1 -> 0`` removes both the Gaussian smearing and the ``a1*(a2*xi1 + ...)``
     damping, leaving exactly the SFA action.  ``a1`` is set to a tiny non-zero
@@ -417,8 +417,9 @@ def rate_vs_theta(
     maximum: the iteration stalls short of the root and returns a bogus,
     far-too-large rate.
 
-    Points whose residual exceeds ``tol`` are returned as rate 0 and flagged in
-    ``residual``, never silently passed off as a value.
+    Points whose residual exceeds ``tol``, or whose saddle lands on the wrong
+    branch (:math:`\operatorname{Im} T_s \le 0`, reported as ``residual = inf``),
+    are returned as rate 0.
     """
     m_eff, alpha_pol = _medium(params, m_eff, alpha_pol)
 
@@ -440,9 +441,18 @@ def rate_vs_theta(
         d2 = jax.grad(jax.grad(phi, holomorphic=True), holomorphic=True)(T_s)
         width = jnp.sqrt(2.0 * jnp.pi / (-d2))
         r = jnp.real(f_from_moments(mom, T_s, params) * jnp.exp(phi(T_s)) * width)
+        # Keep XLA from fusing the rate with the convergence test.  With the
+        # fast-math flags, jax 0.12.1 and 0.12.2 compiled the fused step so that
+        # points that had converged exactly came out as rate 0 (about one point
+        # in six at 800 nm; tests/test_keldysh.py).  The barrier changes no value.
+        r, resid, T_s = jax.lax.optimization_barrier((r, resid, T_s))
+        ok = (resid < tol) & (jnp.imag(T_s) > 0.0)
 
+        # A converged root on the wrong branch (Im T_s <= 0) is a failure too:
+        # report it as an infinite residual so callers see the flag.
+        flag = jnp.where(jnp.imag(T_s) > 0.0, resid, jnp.inf)
         # keep a sane seed for the next step even if this one failed
-        return jnp.where(ok, T_s, T_prev), (jnp.where(ok, r, 0.0), resid)
+        return jnp.where(ok, T_s, T_prev), (jnp.where(ok, r, 0.0), flag)
 
     theta = jnp.linspace(0.0, theta_max, n_theta)
     T0 = sfa_saddle_seed(E0, omega, params.E_g)  # exact at the field maximum

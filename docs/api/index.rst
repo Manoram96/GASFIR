@@ -1,7 +1,8 @@
 API reference
 =============
 
-Generated from the docstrings in the source.
+Generated from the docstrings in the source.  :doc:`toplevel` lists the
+names that can be imported from ``gasfir`` directly.
 
 The package is layered.  Reading in this order matches how a calculation flows:
 
@@ -59,6 +60,7 @@ The package is layered.  Reading in this order matches how a calculation flows:
 .. toctree::
    :maxdepth: 1
 
+   toplevel
    units
    atomic_data
    normalization

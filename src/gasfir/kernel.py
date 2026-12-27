@@ -29,7 +29,7 @@ For ``n_pol >= 2`` it carries the dependence on helicity.
 .. note::
    The weight :math:`\sqrt{a_5 a_6}` on the antisymmetric term is the one that
    makes it consistent with the diagonal ``a5``/``a6`` terms when the bracket
-   is written in factored form; see :func:`_helicity_weight`.  It equals 1 at
+   is written in factored form; see ``_helicity_weight``.  It equals 1 at
    ``a5 = a6 = 1``, where it agrees with v1 ``kernels_circ.py`` (which uses 1
    on the off-diagonal terms for all ``a5``, ``a6``).  It only affects
    ``n_pol >= 2``.
@@ -57,11 +57,6 @@ BAKE_INDEX_MAX_ELEMENTS = 2_000_000
 
 class KernelParams(NamedTuple):
     """Fitted kernel parameters.  A ``NamedTuple`` is already a valid pytree.
-
-    Grid-resolution knobs (``div_p``, ``div_theta``) and ``T_thresh``
-    deliberately do **not** live here: they are static configuration, and
-    putting them in the traced parameter set would force a recompile on every
-    resolution change.
 
     ``m_eff`` and ``alpha_pol`` live here, not outside, because they are
     **fitted** like everything else (every solid-state parameter set varies

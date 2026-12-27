@@ -4,7 +4,7 @@ channels:
 dependencies:
   - python=3.12
   - numpy>=1.26,<3
-  - scipy>=1.15        # tests only (quadrature reference), not a runtime dep
+  - scipy>=1.15        # tests; optional at run time (validation ANOVA p-value)
   - pytest>=7
   - pip
   - pip:
@@ -15,5 +15,5 @@ dependencies:
       # Do NOT install jax-metal: it cannot do float64, which this code
       # requires (the kernel differences large cumulative integrals by a small
       # T), and it fails quietly rather than loudly.
-      - jax>=0.4.35,<0.13  # see pyproject.toml
+      - jax>=0.4.35,<0.12.1  # see pyproject.toml
       - -e .

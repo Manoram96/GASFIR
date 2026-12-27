@@ -12,7 +12,6 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from conftest import PARAM_SETS, build_case, kernel_params
 
 from gasfir.grids import Grid
 from gasfir.observables import (
@@ -21,6 +20,8 @@ from gasfir.observables import (
     probability_from_pulse,
 )
 from gasfir.pulses import create_pulse
+
+from .conftest import PARAM_SETS, build_case, kernel_params
 
 PARAM_NAMES = ["a0", "a1", "a2", "E_g", "a3", "a4", "a5", "a6"]
 

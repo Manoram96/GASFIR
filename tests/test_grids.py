@@ -249,3 +249,30 @@ def test_dT_for_pulses_never_coarser_than_target_or_ceiling():
             assert abs(dt / dT - round(dt / dT)) < 1e-9
             # and it is the coarsest such step
             assert dt / (round(dt / dT) - 1) > want if round(dt / dT) > 1 else True
+
+
+def test_auto_dT_is_the_same_inside_and_outside_jax_grad():
+    """A traced pulse cannot be inspected, so auto dT must fall back to the
+    value it gives an optical pulse anyway, keeping probability_from_pulse
+    differentiable with its default grid."""
+    import jax
+
+    from gasfir.grids import DT_MAX, Grid
+    from gasfir.observables import probability_from_pulse
+    from gasfir.pulses import create_pulse
+
+    seen = []
+
+    def f(cep):
+        pulse = create_pulse(800.0, 1e14, cep, 2.0)
+        seen.append(Grid.from_pulse(pulse, dt=2.0, dT="auto").dT)
+        return probability_from_pulse(pulse, "H_QS")
+
+    concrete = Grid.from_pulse(
+        create_pulse(800.0, 1e14, 0.3, 2.0), dt=2.0, dT="auto"
+    ).dT
+    g = float(jax.grad(f)(0.3))
+    assert seen[0] == concrete == DT_MAX
+    h = 1e-4
+    fd = (float(f(0.3 + h)) - float(f(0.3 - h))) / (2 * h)
+    assert g == pytest.approx(fd, rel=1e-6)

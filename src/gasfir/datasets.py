@@ -21,7 +21,6 @@ from pathlib import Path
 import jax.numpy as jnp
 import numpy as np
 
-from .atomic_data import ALPHA_POL, IP_EV  # noqa: F401
 from .grids import Grid
 from .observables import prepare, stack_fields
 from .pulses import create_pulse
@@ -34,8 +33,9 @@ class Dataset:
 
     Attributes:
         fields: Stacked :class:`~gasfir.pulses.PulseFields` with a leading
-            batch axis -- the cached Layer-1 field integrals.  The medium
-            contraction (Layer 2) runs inside the kernel on each evaluation.
+            batch axis: the field integrals that depend only on the pulse.
+            The contraction with the medium tensors runs inside the kernel on
+            each evaluation.
         grid: The shared static grid.
         target: Measured/simulated ionization probabilities, shape ``(n,)``.
         sigma: Per-point uncertainty, shape ``(n,)`` or scalar.
@@ -107,7 +107,7 @@ def build_dataset(
     exact_window: bool = False,
     dT_target: float = 1e-3,
 ) -> Dataset:
-    """Precompute the Layer-1 field integrals for a pulse table or sequence of pulses.
+    """Precompute the pulse-only field integrals for a pulse table or list of pulses.
 
     After this returns, an optimiser step runs only the medium contraction and
     the kernel.

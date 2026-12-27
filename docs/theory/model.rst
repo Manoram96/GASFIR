@@ -74,17 +74,19 @@ parameters, and fit those to reference data.  The GASFIR ansatz is
 
 .. math::
     g(t,T) = \pi^{3/2}\, a_0\, \Theta^{3/2 + a_4}
-        \Big[\, 2\Theta - 4\xi_1 - 4\,\Theta^2 T^2 \xi_2 \,\Big]
+        \Big[\, 2\Theta - 4a_6\,\xi_1 - 4a_5\,\Theta^2 T^2 \xi_2 \,\Big]
         \exp\!\Big\{-a_1\Big(a_2\,\xi_1
             + a_3\,\xi_2\,\frac{T}{T + i a_1}\Big)\Big\},
 
 where :math:`\Theta \equiv \frac{i}{T + i a_1}` and the field quantities
 :math:`\xi_1,\ \xi_2` are defined in the next section.
-:math:`a_1` plays the role of the inverse squared width of the dipole in
-momentum space (corresponding to a squared width in time) -- it damps long
-excursions and moves the pole of :math:`\Theta` off the real axis -- while
-:math:`a_2,\ a_3` weight the two damping channels and :math:`a_4` modifies
-the exponent of :math:`\Theta`.  Setting the damping aside
+The closed form is that of a Gaussian dipole,
+:math:`d_z(\mathbf{p}) \propto p_z\, e^{-a_1 p^2/2}`, whose momentum width is
+:math:`a_1^{-1/2}`.  :math:`a_1` therefore has units of time.  It damps long
+excursions and moves the pole of :math:`\Theta` off the real axis.
+:math:`a_2,\ a_3` weight the two damping channels, :math:`a_4` modifies
+the exponent of :math:`\Theta`, and :math:`a_5,\ a_6` weight the
+:math:`\xi_2` and :math:`\xi_1` terms of the bracket.  Setting the damping aside
 (:math:`a_1 \to 0`) recovers the SFA exponent identically -- see :doc:`keldysh`.
 
 .. note::
@@ -159,12 +161,12 @@ The pre-exponential
 with the polarization matrix
 
 .. math::
-    M_{jk} = 2\,\Theta\,\delta_{jk} - u_j u_k
-        - \Theta^2 T^2\, v_j v_k
-        - i\,\Theta\,T\,(u_j v_k - v_j u_k).
+    M_{jk} = 2\,\Theta\,\delta_{jk} - a_6\, u_j u_k
+        - a_5\,\Theta^2 T^2\, v_j v_k
+        - i\sqrt{a_5 a_6}\,\Theta\,T\,(u_j v_k - v_j u_k).
 
 For linear polarization (``n_pol == 1``) the contraction collapses to
-:math:`E_+ E_- (2\Theta - 4\xi_1 - 4\Theta^2T^2\xi_2)`; the final,
+:math:`E_+ E_- (2\Theta - 4a_6\xi_1 - 4a_5\Theta^2T^2\xi_2)`; the final,
 antisymmetric term carries the helicity and is structurally zero for linear
 fields.  Linear, elliptical, and full 3-D fields share this unified formulation
 (:func:`gasfir.kernel.gasfir_M`).
@@ -177,12 +179,15 @@ parameter        meaning
 ===============  ============================================================
 ``a0``           Overall normalization, **per atom** (density times
                  Wigner--Seitz volume for solids).
-``a1``           Tunnelling-time / inverse momentum-width constant.  Sets the
-                 damping scale and the pole of :math:`\Theta`.
+``a1``           Gaussian dipole exponent (units of time; inverse squared
+                 momentum width).  Sets the damping scale and the pole of
+                 :math:`\Theta`.
 ``a2``           Weight of the drift damping :math:`\xi_1`.
 ``a3``           Weight of the non-adiabatic damping :math:`\xi_2`; vanishes
                  at the field maxima, active away from them.
 ``a4``           Extra power on the pre-exponential factor :math:`\Theta`.
+``a5``, ``a6``   Weights of the :math:`v_j v_k` and :math:`u_j u_k` terms of
+                 :math:`M_{jk}`.
 ``E_g``          Ionization potential / band gap (a.u.).
 ``m_eff``        Isotropic effective mass (or a :math:`(3\times 3)` effective-mass tensor).
 ``alpha_pol``    Static polarizability (or a :math:`(3\times 3)` polarizability tensor).
@@ -199,10 +204,8 @@ also be passed directly to :func:`~gasfir.observables.prepare` and
 :func:`~gasfir.pulses.contract_medium`).  For any linear pulse (``n_pol == 1``)
 along an arbitrary crystal direction, the :math:`(3\times 3)` tensor projects
 once per evaluation into a scalar (:math:`\hat{\mathbf{e}}^T \mathbf{M}^{-1} \hat{\mathbf{e}}`),
-preserving the fast 1-D scalar kernel reduction.  The numerator weights ``a5`` and
-``a6`` (on the :math:`v_j v_k` and :math:`u_j u_k` terms of :math:`M_{jk}`)
-also exist on :class:`~gasfir.kernel.KernelParams` and default to ``1.0``
-across all published sets.
+preserving the fast 1-D scalar kernel reduction.  ``a5`` and ``a6`` default
+to ``1.0``, and no published set changes them.
 
 Limits and reductions
 ---------------------
@@ -262,9 +265,12 @@ The analytic :math:`T_s` above is kept as the initial Newton seed
     and :func:`gasfir.quasistatic.solve_saddle` solve :math:`\phi'(T) = 0`
     numerically by Newton's method, computing :math:`\phi'(T)` and
     :math:`\phi''(T)` via holomorphic automatic differentiation
-    (``jax.grad(..., holomorphic=True)``).  As a result, the quasi-static limit
-    evaluation remains valid without re-derivation for arbitrary kernels that
-    may be implemented in the future.
+    (``jax.grad(..., holomorphic=True)``), so the saddle search and the width
+    need no hand-derived derivatives.  The phase and pre-exponential it
+    differentiates, :func:`gasfir.quasistatic.phase_from_moments` and
+    :func:`gasfir.quasistatic.f_from_moments`, are hand-written scalar copies of
+    the kernel in :mod:`gasfir.kernel`.  A change to the kernel must be repeated
+    there.
 
 Monochromatic (non-adiabatic) rate
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -300,7 +306,7 @@ each phase :math:`\theta` yields the sub-cycle non-adiabatic rate
 (:func:`gasfir.keldysh.instantaneous_rate` and
 :func:`gasfir.quasistatic.monochromatic_rate`).  Because the monochromatic rate
 is even and periodic in :math:`\theta`, integrating by continuation across the
-half-cycle :math:`\theta \in [0, \pi/2]` yields the cycle-averaged rate
+quarter cycle :math:`\theta \in [0, \pi/2]` yields the cycle-averaged rate
 (:func:`gasfir.keldysh.cycle_averaged_rate`).  See :doc:`keldysh` for the
 step-by-step monochromatic saddle-point derivation and comparison with Keldysh,
 ADK, PPT, Tong--Lin, and Yudin--Ivanov theories.
@@ -361,7 +367,7 @@ few percent across the field maxima.
 
 Evaluating the cycle-averaged saddle-point rate requires analytically
 continuing the stationary point :math:`T_s(\theta)` from the field maximum
-(:math:`\theta = 0`) across the half-cycle to the field node (:math:`\theta = \pi/2`)
+(:math:`\theta = 0`) across the quarter cycle to the field node (:math:`\theta = \pi/2`)
 (:func:`~gasfir.keldysh.rate_vs_theta`).  At **short wavelengths** (large
 :math:`\beta = a_1 a_2 \omega`), this analytic continuation breaks down before
 reaching :math:`\theta = \pi/2`, terminating at a cutoff phase
@@ -384,25 +390,33 @@ grid integral** (:func:`~gasfir.observables.ionization_rate`) integrates
 directly along the real :math:`T` axis without analytic continuation or root
 finding, and therefore remains well-behaved at short wavelengths.
 
-3. Long wavelengths: single-excursion saddle vs. multi-cycle returns
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+3. Long wavelengths: single saddle vs. inter-cycle saddles
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 For a periodic field, the stationary-phase condition :math:`\partial_T\phi = 0`
 in principle possesses an infinite series of equivalent saddle points shifted by
 half optical cycles (:math:`\operatorname{Re} T_s \approx n\pi/\omega`,
-:math:`n = 0, 1, 2, \dots`), corresponding to electron trajectories that revisit
-the parent ion after :math:`n` half-cycles.  A complete saddle-point evaluation
+:math:`n = 0, 1, 2, \dots`).  The two times :math:`t \pm T` of the kernel are
+ionization times, so a saddle at :math:`\operatorname{Re} T \approx n\pi/\omega`
+pairs ionization bursts :math:`n` optical cycles apart.  These saddles describe
+interference between bursts, not returning trajectories; the kernel contains no
+rescattering.  A complete saddle-point evaluation
 would sum coherently over all of these saddle points, whose inter-cycle
 interference produces multiphoton **channel-closing oscillations** whenever the
 ponderomotively shifted threshold :math:`E_g + U_p` crosses an integer multiple
 of the photon energy (:math:`E_g + U_p = N\omega`).  The saddle-point routines
 in :mod:`gasfir.keldysh`, however, retain only the single :math:`n = 0` primary
-saddle and drop all :math:`n \ge 1` returns.
+saddle and drop all :math:`n \ge 1` saddles.
 
-Conversely, the direct real-axis :math:`T` integral never converges for an
-idealized, infinitely long monochromatic wave, because the drift damping
-:math:`\xi_1(0, T) = A_0^2\sin^2(\omega T)` vanishes at every half-cycle
-:math:`T_n = n\pi/\omega`.  For a finite laser pulse, however, the pulse
+Conversely, for an idealized, infinitely long monochromatic wave the drift
+damping :math:`\xi_1(0, T) = A_0^2\sin^2(\omega T)` vanishes at every
+:math:`T_n = n\pi/\omega`, and the window around :math:`T_n` contributes to
+the direct real-axis :math:`T` integral with magnitude
+:math:`\propto T_n^{-(3/2 + a_4)}`.  The integral therefore converges
+absolutely only for :math:`a_4 > -1/2`.  For :math:`-3/2 < a_4 \le -1/2` it
+converges only through the oscillating phase between windows, and not at
+channel closings; for :math:`a_4 \le -3/2` (the alkali sets) it diverges.
+For a finite laser pulse, however, the pulse
 envelope cuts off the integral at large :math:`T`, while the real-axis
 integration across the half-cycles within the pulse **automatically accounts
 for the multi-cycle interference** that in a saddle-point treatment would come
@@ -413,7 +427,7 @@ wavelengths:
 
 1. **Single-saddle approximation** (:math:`\Gamma_\mathrm{SPA}`): keeps only the
    :math:`n = 0` primary imaginary saddle :math:`T_s = i\tau_s` and omits the
-   multi-cycle return saddles near :math:`\operatorname{Re} T \approx n\pi/\omega`,
+   inter-cycle saddles near :math:`\operatorname{Re} T \approx n\pi/\omega`,
    yielding the **smooth single-excursion envelope** without channel-closing
    oscillations.
 2. **Unwindowed monochromatic real-axis integral**: integrates over the undamped
@@ -435,10 +449,12 @@ wavelengths:
 In the saddle-point approximation, as the instantaneous field approaches a node
 (:math:`\theta \to \pi/2`, :math:`E(t) = E_0\cos\theta \to 0`), the tunneling
 time diverges (:math:`\operatorname{Im} T_s \to \infty`) and the local saddle
-rate vanishes exponentially; :func:`~gasfir.keldysh.instantaneous_rate` and
-:func:`~gasfir.quasistatic.monochromatic_rate` explicitly set the rate to zero
-once :math:`|E(t)| < 10^{-2} E_0` (``FIELD_CUTOFF``) so Newton's method cannot
-jump to the unphysical mirror branch (:math:`\operatorname{Im} T_s < 0`).
+rate vanishes exponentially.  :func:`~gasfir.keldysh.instantaneous_rate` sets
+the rate to zero once :math:`|E(t)| \le 10^{-2} E_0` (``FIELD_CUTOFF``), where
+it is exponentially negligible, and also returns zero for any saddle on the
+unphysical mirror branch (:math:`\operatorname{Im} T_s \le 0`).
+:func:`~gasfir.quasistatic.monochromatic_rate` has no cutoff; it returns zero
+only where :math:`E(t) = 0` exactly.
 
 By contrast, the numerical grid integral at ionization moment :math:`t` couples
 the electric field at the two endpoints :math:`t - T` and :math:`t + T` through

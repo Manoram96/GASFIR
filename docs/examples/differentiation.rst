@@ -14,11 +14,11 @@ parameter (intensity, CEP, FWHM, delay, or :math:`a_0 \ldots a_6`):
 
    dP_dI = jax.grad(
        lambda I: probability_from_pulse(create_pulse(800.0, I, 0.0, 2.0), params)
-   )(1e14)   # 5.169048e-16 per W/cm^2
+   )(1e14)   # 5.173704e-16 per W/cm^2
 
 Differentiation does not stop at named parameters: the **sampled waveform
 itself** is a differentiable input.  Hand the field samples to
-:class:`~gasfir.DataPulse` inside the differentiated function and ``jax.grad``
+:class:`~gasfir.pulses.DataPulse` inside the differentiated function and ``jax.grad``
 returns the sensitivity of any output -- the total probability, or the rate at
 one ionization moment -- to the field at every sample time, finite everywhere
 (no NaNs to mask):

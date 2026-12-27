@@ -11,8 +11,8 @@ To integrate coherently with the rest of GASFIR:
   :mod:`~gasfir.parameter_sets` names/aliases first (returning their exact
   stored ``E_g``), then periodic-table symbols or English element names, and
   finally dataset target keys (:data:`IP_EV`).
-* :data:`IP_EV` and :data:`ALPHA_POL` provide the single source of truth used
-  by :mod:`~gasfir.datasets`.
+* :data:`IP_EV` and :data:`ALPHA_POL` are lookup tables keyed by dataset
+  target name.
 """
 
 from __future__ import annotations
@@ -156,8 +156,8 @@ IONIZATION_POTENTIALS_EV: dict[str, float] = {
 #: Alias retained for v1 compatibility.
 IONIZATION_POTENTIALS_eV = IONIZATION_POTENTIALS_EV
 
-#: Dataset target ionization potentials / bandgaps in eV: the NIST table plus
-#: the simulation-specific species used in stored TDSE/haCC tables.  Element
+#: Ionization potentials and band gaps in eV, keyed by dataset target name.
+#: The NIST table plus the species used in the stored TDSE/haCC tables.  Element
 #: symbols take the NIST value (real hydrogen is 13.5984 eV, not 0.5 Ha; use a
 #: parameter-set name such as ``"H_diabatic"`` for the TDSE value).
 IP_EV: dict[str, float] = {

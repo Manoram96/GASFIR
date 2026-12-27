@@ -44,3 +44,4 @@ outcmaes/
 # archived locally, not part of the v2.0 release.
 Data_to_archive/First_principles_formulation/
 Data_to_archive/outcmaes/
+docs/api/_toplevel_table.rst

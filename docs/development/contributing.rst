@@ -1,13 +1,13 @@
 Contributing
 ============
 
-We welcome contributions via merge requests on GitLab:
-https://gitlab.mpcdf.mpg.de/gaf/gasfir.
+Send merge requests to https://gitlab.mpcdf.mpg.de/gaf/gasfir.
 
 Workflow
 --------
 
-1. Fork the repository and create a feature branch from ``main``::
+1. Fork the repository and create a branch from ``main``.  CI also runs on
+   pushes to branches named ``feature/*`` or ``hotfix/*``::
 
        git checkout -b feature/my-feature
 
@@ -35,24 +35,25 @@ Workflow
 
 4. Add a line to the *Unreleased* section of ``CHANGELOG.md``.
 
-5. Open a merge request against ``main``.  The CI pipeline runs the lint
-   checks, the fast tests and the documentation build on it.
+5. Open a merge request against ``main``.  CI runs the lint checks and the
+   fast tests when the merge request touches ``src/``, ``tests/``,
+   ``benchmarks/``, ``pyproject.toml`` or ``.flake8``, and builds the
+   documentation when it touches ``docs/``, ``src/`` or ``CHANGELOG.md``.
 
 Code Style
 ----------
 
-* **Formatter**: `black <https://black.readthedocs.io>`_ (line length 88)
-* **Import order**: `isort <https://pycqa.github.io/isort/>`_ (Black-compatible profile)
-* **Linter**: flake8 (configuration in ``.flake8``)
-* **Type checking**: mypy on ``src/gasfir`` (configuration in ``pyproject.toml``)
-* **Docstrings**: Google style, processed by Sphinx napoleon extension
+Code is formatted with `black <https://black.readthedocs.io>`_ (line length
+88) and `isort <https://pycqa.github.io/isort/>`_ (black profile), and checked
+with flake8 (``.flake8``) and mypy (``[tool.mypy]`` in ``pyproject.toml``).
+Docstrings use Google style; Sphinx renders them with napoleon.
 
 Performance changes
 -------------------
 
 A change made for speed or memory needs a measurement.  Add the script to
 ``benchmarks/`` and the before and after numbers to a ``RESULTS_*.md`` file
-there, and keep the change only if it is measured to be faster.  If a default
+there, and keep the change only if the measurement shows an improvement.  If a default
 or constant was chosen from a measurement, name the benchmark in its docstring
 so it can be measured again.
 
@@ -70,3 +71,4 @@ specification:
 * ``test:`` — adding or updating tests
 * ``build:`` — packaging and CI
 * ``chore:`` — maintenance (dependencies, scripts)
+* ``release:`` — version bump (see :doc:`releasing`)

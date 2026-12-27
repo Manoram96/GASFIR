@@ -67,7 +67,7 @@ def ionization_rate(
     params=None,
     *,
     dt: float = 2.0,
-    dT: float = 0.25,
+    dT: float | str = "auto",
     return_time: bool = False,
 ):
     """Sub-cycle diabatic ionization rate :math:`\\Gamma(t)`.
@@ -84,7 +84,7 @@ def ionization_rate(
 
     Args:
         fields: Either precomputed fields from :func:`prepare` or a pulse object
-            (e.g. from :func:`~gasfir.create_pulse`).
+            (e.g. from :func:`~gasfir.pulses.create_pulse`).
         grid: :class:`~gasfir.grids.Grid` when ``fields`` is precomputed fields,
             or medium parameters when ``fields`` is a pulse object.
         params: Kernel parameters (when ``grid`` is a :class:`~gasfir.grids.Grid`).
@@ -122,7 +122,7 @@ def ionization_probability(
     return_electron_density: bool = False,
     *,
     dt: float = 2.0,
-    dT: float = 0.25,
+    dT: float | str = "auto",
 ):
     """Total ionization probability for one pulse.
 
@@ -137,7 +137,7 @@ def ionization_probability(
 
     Args:
         fields: Either precomputed fields from :func:`prepare` or a pulse object
-            (e.g. from :func:`~gasfir.create_pulse`).
+            (e.g. from :func:`~gasfir.pulses.create_pulse`).
         grid: :class:`~gasfir.grids.Grid` when ``fields`` is precomputed fields,
             or medium parameters when ``fields`` is a pulse object.
         params: Kernel parameters (when ``grid`` is a :class:`~gasfir.grids.Grid`).
@@ -195,12 +195,14 @@ def prepare(
         inv_mass: Optional explicit ``(n_pol, n_pol)`` or ``(3, 3)`` inverse-mass
             tensor.  If a ``(3, 3)`` crystal tensor is supplied, it is automatically
             projected into the pulse's polarization basis via :math:`B^T M^{-1} B`.
-            Supplying this (with ``alpha``) pre-contracts for a **fixed**
-            medium, which saves a cheap per-evaluation step but makes ``m_eff`` and
-            ``alpha_pol`` non-fittable.  Use it only for anisotropic media,
-            which the scalar ``KernelParams`` fields cannot express, or when
-            the medium is genuinely fixed.
-        alpha: Optional explicit ``(n_pol, n_pol)`` or ``(3, 3)`` polarisability tensor.
+            Supplying a tensor contracts the fields for a fixed medium, so
+            ``m_eff`` and ``alpha_pol`` in the parameters are then ignored.
+            Use it for anisotropic media, which the scalar ``KernelParams``
+            fields cannot express.  If only ``inv_mass`` is given, ``alpha``
+            is set to zero.
+        alpha: Optional explicit ``(n_pol, n_pol)`` or ``(3, 3)`` polarisability
+            tensor, projected in the same way.  If only ``alpha`` is given,
+            ``inv_mass`` is set to the identity (``m_eff = 1``).
         refine: Quadrature refinement, see
             :func:`~gasfir.pulses.precompute_fields`.
         dt: Ionization-moment spacing in a.u. when ``grid=None`` (default ``2.0``).
@@ -268,7 +270,7 @@ def probability_from_pulse(
     *,
     grid: Grid | None = None,
     dt: float = 2.0,
-    dT: float = 0.25,
+    dT: float | str = "auto",
 ):
     """Probability straight from a pulse and medium parameters.
 
@@ -284,12 +286,13 @@ def probability_from_pulse(
     :class:`~gasfir.parameter_sets.ParameterSet`, a parameter ``dict``, or a
     published medium name string such as ``"H_diabatic"``.
 
-    Everything -- including the field precompute -- happens inside the traced
-    region, so ``jax.grad`` reaches the pulse parameters (intensity, CEP, FWHM,
-    delay).  Each evaluation therefore recomputes the dense-grid field
-    integrals and costs more than Mode A; use :func:`prepare` +
-    :func:`ionization_probability` when the pulse is fixed and evaluated across
-    many parameter sets.
+    The field precompute runs inside the traced region, so ``jax.grad``
+    reaches the pulse parameters.  Intensity and CEP work with the automatic
+    grid.  FWHM and delay change the grid itself, so differentiating with
+    respect to them needs an explicit ``grid`` that covers every value of
+    interest.  Each call recomputes the field integrals; when the pulse is
+    fixed and many parameter sets are evaluated, call :func:`prepare` once and
+    then :func:`ionization_probability`.
     """
     if isinstance(grid_or_params, Grid):
         resolved_grid = grid_or_params

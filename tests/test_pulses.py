@@ -731,3 +731,24 @@ def test_pump_probe_signals_accept_a_medium_name():
     by_name = nps.signal("SiO2_Ulmic", delays, gate_only=True)
     by_set = nps.signal(get_parameters("SiO2_Ulmic"), delays, gate_only=True)
     np.testing.assert_array_equal(np.asarray(by_name), np.asarray(by_set))
+
+
+@pytest.mark.parametrize("fwhm_cycles", [2.0, 6.0])
+def test_data_pulse_cep_shift_matches_closed_form(fwhm_cycles):
+    """A CEP shift on sampled data must rotate the carrier, not be dropped."""
+    ref = create_pulse(800.0, 1e14, 0.3, fwhm_cycles)
+    lo, hi = ref.time_interval()
+    t = np.linspace(lo, hi, 4001)
+    A = np.asarray(jax.vmap(ref.vector_potential)(jnp.asarray(t)))[:, 0]
+    dp = DataPulse(t, A=A)
+    tt = jnp.linspace(0.6 * lo, 0.6 * hi, 201)
+    for shift in (0.7, np.pi / 2):
+        want = jax.vmap(
+            create_pulse(800.0, 1e14, 0.3 + shift, fwhm_cycles).vector_potential
+        )(tt)
+        got = jax.vmap(lambda x: dp.vector_potential(x, cep_shift=shift))(tt)
+        assert float(jnp.max(jnp.abs(got - want))) < 1e-6 * float(
+            jnp.max(jnp.abs(want))
+        )
+    summed = SumOfPulses([dp], cep_shifts=[0.7])
+    assert jnp.allclose(summed.vector_potential(5.0), dp.vector_potential(5.0, 0.7))

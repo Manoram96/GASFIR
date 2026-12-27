@@ -1,18 +1,13 @@
 #!/usr/bin/env bash
-# Friendly pre-push nudge (non-blocking) — reminds contributors to run the
-# local checks before a push triggers the CI pipeline.
+# Pre-push reminder (non-blocking): the checks CI runs, to run locally first.
 cat <<'MSG'
 
-────────────────────────────────────────────────────────────────────
-🔔  Heads-up before this push hits CI — quick local checks:
+Before this push reaches CI, run the same checks locally:
 
-      black src tests && isort src tests     # auto-format (fixes lint)
-      flake8 src tests                        # style
-      pytest -m "not slow"                    # the test suite
-
-    One-time: `pre-commit install` makes black/isort run on every commit,
-    so formatting never breaks CI again.
-────────────────────────────────────────────────────────────────────
+    black src tests benchmarks docs && isort src tests benchmarks docs
+    flake8 src tests benchmarks
+    mypy
+    pytest -m "not slow"
 
 MSG
 exit 0
