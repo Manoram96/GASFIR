@@ -120,7 +120,7 @@ from .retrieval import (  # noqa: E402
 )
 from .units import AtomicUnits, OptCyc_au, optical_cycles_to_au  # noqa: E402
 
-__version__ = "2.0.0"
+__version__ = "2.1.0"
 
 __all__ = [
     "A0_PER_ATOM_BOUNDS",

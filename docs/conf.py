@@ -19,8 +19,8 @@ try:
     release = _pkg_version("gasfir")
     version = ".".join(release.split(".")[:2])
 except Exception:
-    release = "2.0.0"
-    version = "2.0"
+    release = "2.1.0"
+    version = "2.1"
 
 # -- General ----------------------------------------------------------------
 

@@ -117,7 +117,7 @@ Print the version, and the devices, cores and memory budget GASFIR detects:
 
 .. code-block:: text
 
-   2.0.0
+   2.1.0
    cpu: 1 device(s) x 1 process(es), 10 cores, 3.9 GB budget (psutil available memory)
 
 On a cluster, check the memory budget: it sets how many pulses are evaluated

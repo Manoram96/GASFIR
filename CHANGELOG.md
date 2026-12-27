@@ -6,6 +6,36 @@ All notable changes to this project are documented here. Format follows
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-27
+
+### Added
+
+- **`gasfir.retrieval.fit(pulses, Y, medium)`** fits a parameter set to the
+  yields of any list of pulses, as GASFIR 1.x's `retrieve(data_NA=...)` did,
+  without writing a residual or a `Parameters` object.  The defaults come from
+  the medium: a published set gives the starting values, `E_g` and cell; a new
+  element gets `E_g` from the NIST table; a new solid needs `E_g` and a cell
+  and is fitted to `n_e` per atom.  The pulses are split into duration groups
+  with their own grids, and the search boxes are `FIT_BOUNDS`.  `start`,
+  `fixed`, `bounds`, `sigma`, `config` and `phases` change the defaults.
+  `a0` is searched linearly; `log_a0=True` searches `log10(a0)` and reports
+  `a0`.
+- **`gasfir.datasets.load_yields(table)`** returns `(pulses, Y)` from a
+  DataFrame or CSV file.  Tables take an optional `shape` column (`cos8` by
+  default, `cos4`, ...; `cosN` is read as `N`), also in `build_dataset`.
+- `build_dataset` takes `sigma=`, the absolute uncertainty of each target.
+- **`fit()` validates and reports, as GASFIR 1.x's `retrieve` did.**
+  `validation=(pulses, Y)` predicts held-out pulses with the result and
+  prints the RMS relative error by regime (Keldysh parameter below and above
+  1, photon order below and above 4, duration, and for a solid the electron
+  density), with the fitted pulses as a baseline.
+  At the end of a fit `write_fit_report` writes to `output_dir` (by default
+  the medium name) the LaTeX fit summary (`generate_fit_summary`: parameters,
+  validation table, correlation matrix, figures), the corner plot with the
+  adopted values and correlations (`generate_publication_corner`), the trace
+  plot, the relative-error map of every pulse (`generate_error_map`, the
+  thesis figure) and the result as JSON.  `report=False` writes nothing.
+
 ### Changed
 
 - **jax limited to tested releases (`jax < 0.12.1`).**  Patch releases are now
@@ -87,10 +117,10 @@ All notable changes to this project are documented here. Format follows
   instead of the module page now resolve, and the build fails on one that does
   not (`nitpicky`).  A new API page lists everything importable from `gasfir`.
 - The README and the package metadata link to the online documentation at
-  <https://gasfir.readthedocs.io> again, as in v1. PyPI shows the
-  Documentation, Repository and Changelog links, and the README's links to
-  documentation pages, benchmark results and the changelog no longer point to
-  files that only exist in a source checkout.
+  <https://gasfir.readthedocs.io> again, as in v1.  PyPI shows the Homepage,
+  Documentation, Repository and Changelog links (2.0.0 was uploaded without
+  them).  The Changelog link and the README's links open the documentation:
+  GitLab's file pages ask anonymous visitors to sign in.
 - PyPI's Homepage link opens the documentation.  The documentation's front page
   shows the status badges and the link to the GitLab repository, and every page
   links to its source on GitLab.
@@ -110,32 +140,6 @@ quasi-static / Keldysh models end-to-end differentiable and vectorised across
 CPUs and GPUs.
 
 ### Added
-
-- **`gasfir.retrieval.fit(pulses, Y, medium)`** fits a parameter set to the
-  yields of any list of pulses, as GASFIR 1.x's `retrieve(data_NA=...)` did,
-  without writing a residual or a `Parameters` object.  The defaults come from
-  the medium: a published set gives the starting values, `E_g` and cell; a new
-  element gets `E_g` from the NIST table; a new solid needs `E_g` and a cell
-  and is fitted to `n_e` per atom.  The pulses are split into duration groups
-  with their own grids, and the search boxes are `FIT_BOUNDS`.  `start`,
-  `fixed`, `bounds`, `sigma`, `config` and `phases` change the defaults.
-  `a0` is searched linearly; `log_a0=True` searches `log10(a0)` and reports
-  `a0`.
-- **`gasfir.datasets.load_yields(table)`** returns `(pulses, Y)` from a
-  DataFrame or CSV file.  Tables take an optional `shape` column (`cos8` by
-  default, `cos4`, ...; `cosN` is read as `N`), also in `build_dataset`.
-- `build_dataset` takes `sigma=`, the absolute uncertainty of each target.
-- **`fit()` validates and reports, as GASFIR 1.x's `retrieve` did.**
-  `validation=(pulses, Y)` predicts held-out pulses with the result and
-  prints the RMS relative error by regime (Keldysh parameter below and above
-  1, photon order below and above 4, duration, and for a solid the electron
-  density), with the fitted pulses as a baseline.
-  At the end of a fit `write_fit_report` writes to `output_dir` (by default
-  the medium name) the LaTeX fit summary (`generate_fit_summary`: parameters,
-  validation table, correlation matrix, figures), the corner plot with the
-  adopted values and correlations (`generate_publication_corner`), the trace
-  plot, the relative-error map of every pulse (`generate_error_map`, the
-  thesis figure) and the result as JSON.  `report=False` writes nothing.
 
 - **JAX-native architecture (`gasfir` v2.0.0)**: end-to-end differentiable and
   vectorised kernel, layered field precomputation (`PulseFields`,
