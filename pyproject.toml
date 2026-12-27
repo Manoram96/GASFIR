@@ -20,11 +20,15 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Physics",
 ]
 dependencies = [
-    # Below 0.13: each new jax minor version is checked before it is allowed.
-    # jax 0.12 needed an XLA option to keep compiled loops on all CPU cores
+    # Only tested releases: each new jax version, patch releases included, is
+    # checked before the upper limit moves.  jax 0.12.1 and 0.12.2 are excluded:
+    # they run the batched kernel about 2x slower than 0.12.0.1 on the same
+    # number of cores, and they miscompiled gasfir.keldysh.rate_vs_theta under
+    # the fast-math flags (now worked around; tests/test_keldysh.py).
+    # jax 0.12 also needs an XLA option to keep compiled loops on all CPU cores
     # (gasfir.resources.keep_loops_parallel); a later version may rename it,
     # and XLA aborts on an option it does not know.
-    "jax>=0.4.35,<0.13",
+    "jax>=0.4.35,<0.12.1",
     "numpy>=1.26.4,<3",
 ]
 
