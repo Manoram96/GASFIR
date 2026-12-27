@@ -4,7 +4,7 @@ channels:
 dependencies:
   - python=3.12
   - numpy>=1.26,<3
-  - scipy>=1.15        # tests only (quadrature reference), not a runtime dep
+  - scipy>=1.15        # tests; optional at run time (validation ANOVA p-value)
   - pytest>=7
   - pip
   - pip:

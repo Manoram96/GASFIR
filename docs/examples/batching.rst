@@ -2,9 +2,9 @@ Batching many pulses at once
 ============================
 
 You can pass a list of arbitrary pulse objects (even mixing different pulse shapes)
-directly to :func:`~gasfir.ionization_rate_batch` and
-:func:`~gasfir.ionization_probability_batch`.  If you do not supply a
-:class:`~gasfir.Grid`, a shared grid covering all pulses in the list (with
+directly to :func:`~gasfir.observables.ionization_rate_batch` and
+:func:`~gasfir.observables.ionization_probability_batch`.  If you do not supply a
+:class:`~gasfir.grids.Grid`, a shared grid covering all pulses in the list (with
 ``dT="auto"``, set by the shortest spectral wavelength in the batch and capped
 at :data:`~gasfir.grids.DT_MAX`) is
 created automatically:
@@ -33,7 +33,7 @@ created automatically:
 
 When evaluating the same pulse list across many parameter sets (e.g. during an
 optimisation or parameter sweep), precompute and stack the fields once with
-:func:`~gasfir.prepare_batch` (optionally passing an explicit ``grid``):
+:func:`~gasfir.observables.prepare_batch` (optionally passing an explicit ``grid``):
 
 .. code-block:: python
 

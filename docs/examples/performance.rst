@@ -28,7 +28,7 @@ on an optical or infrared scan ``"auto"`` is 0.0625 throughout: twice as fine as
 v1's usual 0.125.  The per-bucket choice saves work only where the spectrum
 asks for less than the cap, with a tighter target or at shorter wavelengths.
 
-**Against GASFIR v1.x** -- on the same grid, about **1.5x faster** per
+Against GASFIR v1.x: on the same grid, about 1.5 times faster per
 evaluation on CPU: 1093 against 1652 ms at ``dT = 0.125``, and 2254 against
 3466 ms at 0.0625 (51-pulse Argon scan, ``benchmarks/RESULTS_v1_speedup.md``).
 Because the default grid is twice as fine, a default evaluation (2254 ms) costs

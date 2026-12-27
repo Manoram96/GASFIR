@@ -20,30 +20,23 @@ locally: `pip install -e ".[docs]"`, then
 ## Overview
 
 GASFIR computes sub-cycle ionization rates and total ionization probabilities for
-arbitrary laser pulses by integrating an oscillatory kernel over a two-dimensional
-grid of ionization moment `t` and excursion half-time `T`. Version 2.0 is built on
-JAX so that the entire computation is end-to-end differentiable, vectorized across
-pulses and pump–probe delays, and runs unchanged on CPUs and GPUs:
+a laser pulse in gases and solids by integrating an oscillatory kernel over a
+two-dimensional grid of ionization moment `t` and excursion half-time `T`.
+Version 2.0 is written in JAX, so results can be differentiated with respect to
+the pulse (intensity, CEP, and, on a fixed grid, FWHM and delay) and to the
+medium parameters (`a0` to `a6`, `m_eff`, `alpha_pol`), and the same code runs
+on CPUs and GPUs.
 
-- **Derivatives with respect to pulse and medium parameters.**
-  `∂P/∂(intensity, CEP, FWHM, delay)` and `∂P/∂(a0..a6, m_eff, alpha_pol)` are
-  available via automatic differentiation — enabling gradient-based pulse
-  characterization, TIPTOE, and NPS waveform retrieval.
-- **Unified arbitrary-polarization tensor kernel.** Linear (`n_pol=1`), in-plane
-  elliptical/circular (`n_pol=2`), and full 3-D (`n_pol=3`) fields share a single
-  bilinear-form code path, with support for anisotropic inverse effective-mass and
-  Stark polarizability tensors.
-- **Precomputed pump–probe, TIPTOE, and NPS setups.** `PumpProbe`, `TIPTOE`, and
-  `NPS` precompute the shared grid and field integrals across an entire delay scan
-  with probe-rate Nyquist delay sampling (`return_delay_array`), evaluating
-  differential ionization yields or orthogonal residual drift currents in
-  vectorized, memory-budgeted batches.
-- **About 1.5× faster than GASFIR v1.x on CPU** on the same grid (51-pulse
-  scan: 1093 vs. 1652 ms per evaluation at `dT = 0.125`;
-  [`benchmarks/RESULTS_v1_speedup.md`](https://gitlab.mpcdf.mpg.de/gaf/gasfir/-/blob/main/benchmarks/RESULTS_v1_speedup.md)), and
-  **444× faster on an NVIDIA A100 GPU** than a single CPU core on 100-pulse
-  batches (904 pulses/s).  The default `dT` is twice as fine as v1's, to keep a
-  small `a1` resolved, so a default evaluation costs more than v1's did.
+Linear, elliptical and three-dimensional polarization share one code path,
+which also handles anisotropic effective-mass and polarizability tensors.
+`TIPTOE` and `NPS` compute pump–probe delay scans.
+
+On a CPU and on the same grid, an evaluation of the 51-pulse benchmark takes
+1093 ms against 1652 ms in GASFIR 1.x. The default `dT` is half that of 1.x,
+so with default settings it takes 2254 ms
+([`benchmarks/RESULTS_v1_speedup.md`](https://gitlab.mpcdf.mpg.de/gaf/gasfir/-/blob/main/benchmarks/RESULTS_v1_speedup.md)).
+An NVIDIA A100 GPU evaluates a 100-pulse batch 444 times faster than one CPU
+core.
 
 Parameter fitting (`gasfir.retrieval`) runs a three-phase pipeline (CMA-ES
 global search, Levenberg–Marquardt local polish, and Goodman–Weare ensemble
@@ -102,7 +95,7 @@ from gasfir import create_pulse, get_parameters, probability_from_pulse
 
 pulse  = create_pulse(800.0, 1e14, 0.0, 2.0)   # nm, W/cm², CEP, cycles FWHM
 params = get_parameters("H_diabatic")
-P      = probability_from_pulse(pulse, params) # 1.064600e-02
+P      = probability_from_pulse(pulse, params) # 1.065502e-02
 ```
 
 Gradients with respect to pulse parameters:
@@ -111,7 +104,7 @@ Gradients with respect to pulse parameters:
 import jax
 
 jax.grad(lambda I: probability_from_pulse(create_pulse(800.0, I, 0.0, 2.0), params))(1e14)
-# 5.169048e-16 per W/cm²
+# 5.173704e-16 per W/cm²
 ```
 
 When the pulse is fixed and evaluated across many medium parameter sets (e.g.

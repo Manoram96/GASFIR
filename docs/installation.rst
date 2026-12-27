@@ -77,8 +77,9 @@ Dependencies and optional extras
 
 ``dev``
    ``gasfir[inference,plots]`` plus ``pytest``, ``pytest-cov``, ``black``,
-   ``isort``, ``flake8``, ``mypy``, ``pre-commit``, and ``scipy`` (``scipy`` is a
-   test-only reference for quadrature checks and is never imported by the package).
+   ``isort``, ``flake8``, ``mypy``, ``pre-commit``, and ``scipy``.  The tests use
+   ``scipy`` as a reference for the quadrature.  The package imports it only
+   for the p-value of the validation ANOVA, which is NaN without it.
 
 ``docs``
    Sphinx, ``sphinx-rtd-theme``, ``sphinx-copybutton``, and ``myst-parser``.

@@ -54,7 +54,13 @@ All notable changes to this project are documented here. Format follows
   relative to the test package, so the test suite also runs from a copy of
   `tests/` outside the source tree (the TestPyPI check in the release guide).
 - `plan_delay_chunk` is listed in `gasfir.resources.__all__`.
-
+- Documentation errors found in an audit against the code: missing `a5`/`a6`
+  terms in the theory pages, the quarter-cycle average in
+  `cycle_averaged_rate`, the conditions on the β expansion, pulse envelopes,
+  `DataPulse` spacing, stale numbers in the retrieval and TIPTOE pages, and the
+  speed comparison with v1.  Cross-references that pointed to `gasfir.X`
+  instead of the module page now resolve, and the build fails on one that does
+  not (`nitpicky`).  A new API page lists everything importable from `gasfir`.
 - The README and the package metadata link to the online documentation at
   <https://gasfir.readthedocs.io> again, as in v1. PyPI shows the
   Documentation, Repository and Changelog links, and the README's links to

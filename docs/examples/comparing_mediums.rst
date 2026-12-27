@@ -1,7 +1,7 @@
 Comparing mediums efficiently
 =============================
 
-Calling :func:`~gasfir.rate_from_pulse` or :func:`~gasfir.probability_from_pulse`
+Calling :func:`~gasfir.observables.rate_from_pulse` or :func:`~gasfir.observables.probability_from_pulse`
 directly is ideal when a pulse only needs to be evaluated for a single medium,
 because it builds the time grid and integrates the pulse's vector potential and
 electric field on the fly.
@@ -9,9 +9,9 @@ electric field on the fly.
 When you want to **compare multiple materials** (such as ``"Argon_SAE"`` and
 ``"H_diabatic"``) under the **exact same laser pulse**, recomputing the pulse's
 field integrals for each medium is unnecessary work.  Instead, precompute the
-grid and field integrals **once** with :class:`~gasfir.Grid` and
-:func:`~gasfir.prepare`, and pass the cached ``fields`` to
-:func:`~gasfir.ionization_rate` and :func:`~gasfir.ionization_probability`:
+grid and field integrals **once** with :class:`~gasfir.grids.Grid` and
+:func:`~gasfir.observables.prepare`, and pass the cached ``fields`` to
+:func:`~gasfir.observables.ionization_rate` and :func:`~gasfir.observables.ionization_probability`:
 
 .. code-block:: python
 
@@ -67,13 +67,13 @@ for full details on parameter fitting).
 Here the four objects play distinct roles:
 
 * **Pulse** -- defines :math:`\mathbf{A}(t)` in time.
-* **Grid** (:class:`~gasfir.Grid`) -- the ``(T, t)`` lattice of ionization moments
+* **Grid** (:class:`~gasfir.grids.Grid`) -- the ``(T, t)`` lattice of ionization moments
   ``t`` (spaced by ``dt``) and excursion half-times ``T`` (spaced by ``dT``).
   ``dt`` must be an integer multiple of ``dT`` so the kernel can gather field
   samples at :math:`t \pm T` by integer index offset.
-* **Fields** (:func:`~gasfir.prepare`) -- precomputes :math:`\mathbf{A}`,
+* **Fields** (:func:`~gasfir.observables.prepare`) -- precomputes :math:`\mathbf{A}`,
   :math:`\mathbf{E}`, :math:`\int \mathbf{A}\,\mathrm{d}t`,
   :math:`\int A_i A_j\,\mathrm{d}t`, and :math:`\int E_i E_j\,\mathrm{d}t` on the
   dense grid once.
-* **KernelParams** (:class:`~gasfir.KernelParams`) -- the medium parameters
+* **KernelParams** (:class:`~gasfir.kernel.KernelParams`) -- the medium parameters
   evaluated by the compiled ``(n_T, n_t)`` kernel hot loop.

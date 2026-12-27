@@ -210,16 +210,17 @@ all factors, the steepest-descent rate at the field maximum is
 .. math::
     \begin{aligned}
     r_\mathrm{GASFIR}(E_0) = \pi^{3/2} a_0\, \Theta_s^{3/2 + a_4}\,
-        &E_0^2\cosh^2 s\, \left(2\Theta_s + 4 A_0^2\sinh^2 s\right)
+        &E_0^2\cosh^2 s\, \left(2\Theta_s + 4 a_6 A_0^2\sinh^2 s\right)
         \\
         &\times \sqrt{\frac{2\pi}{A_0^2\omega\left(\sinh 2s + 2\beta\cosh 2s\right)}}\,
         \exp\!\left[-\frac{2I_p}{\omega}f(\gamma, \beta)\right].
     \end{aligned}
 
-For fitted atomic parameter sets at 800 nm, :math:`\beta \approx 0.4\text{--}0.8`,
-which is comparable in size to :math:`\gamma` over typical strong-field
-intensities; in this regime GASFIR is not a small perturbation around
-:math:`f_K(\gamma)`.
+At 800 nm the published hydrogen and noble-gas sets have
+:math:`\beta \approx 0.4\text{--}0.8` and the alkali sets (K, Rb, Cs, Fr)
+have :math:`\beta \approx 2.8\text{--}3.5`.  Both are comparable to or larger
+than :math:`\gamma` at typical strong-field intensities, so GASFIR is not a
+small perturbation around :math:`f_K(\gamma)`.
 
 Perturbative expansion in :math:`\beta` and parameter roles
 -----------------------------------------------------------
@@ -253,6 +254,12 @@ Expanding to second order in :math:`\beta` therefore gives
 .. math::
     f(\gamma, \beta) = f_K(\gamma) - \beta + \beta^2\frac{\sqrt{1+\gamma^2}}{\gamma} + O(\beta^3).
 
+The ratio of the second-order to the first-order term is
+:math:`\beta\sqrt{1+\gamma^2}/\gamma`, so the expansion requires
+:math:`\beta \ll \gamma/\sqrt{1+\gamma^2}`.  The tunneling-limit form of the
+:math:`O(\beta^2)` term below also requires :math:`\gamma \ll 1`; together,
+:math:`\beta \ll \gamma \ll 1`.
+
 * **Order** :math:`\beta`: Shifts the exponent by
   :math:`+(2I_p/\omega)\beta = +2I_p a_1 a_2`, which is independent of both field
   amplitude and frequency and is therefore absorbed into the overall
@@ -261,7 +268,7 @@ Expanding to second order in :math:`\beta` therefore gives
   :math:`-\frac{2I_p}{\omega}\beta^2\frac{\sqrt{1+\gamma^2}}{\gamma} \xrightarrow{\gamma\ll 1} -\kappa a_1^2 a_2^2 E_0`
   (:math:`\kappa = \sqrt{2I_p}`), a linear-in-:math:`E_0` correction to the
   tunneling exponent with the same functional form as the Tong--Lin empirical
-  barrier-suppression term.
+  barrier-suppression term.  This holds only for :math:`\beta \ll \gamma \ll 1`.
 
 ================  ==============================================================
 parameter         effect on the monochromatic rate
@@ -393,9 +400,10 @@ Comparison with Keldysh, ADK, PPT, and Tong--Lin
 * **Tong--Lin:** The :math:`O(\beta^2)` term in :math:`f(\gamma, \beta)` has
   the linear-in-:math:`E_0` form of Tong--Lin's empirical suppression, with
   implied coefficient :math:`\alpha_\mathrm{eff} = \frac{1}{2}a_1^2 a_2^2\kappa^6`
-  (for :math:`Z = 1`).  Because :math:`\beta \sim 0.4\text{--}0.8` is not small
-  for fitted parameters at 800 nm, this correspondence is structural rather than
-  quantitatively equal to fitted Tong--Lin constants.
+  (for :math:`Z = 1`).  The correspondence requires :math:`\beta \ll \gamma \ll 1`.
+  Fitted sets at 800 nm have :math:`\beta \approx 0.4\text{--}0.8` (2.8--3.5 for
+  the alkali sets), which is not small, so the correspondence is structural and
+  does not reproduce fitted Tong--Lin constants quantitatively.
 
 Implementation in :mod:`gasfir.keldysh`
 ---------------------------------------
@@ -406,7 +414,13 @@ differentiation and Newton continuation on the full kernel phase:
 the numerical saddle point, :func:`~gasfir.keldysh.gasfir_f_closed` evaluates
 the closed form :math:`f(\gamma, \beta)`, :func:`~gasfir.keldysh.gasfir_beta`
 returns :math:`\beta = a_1 a_2 \omega`, and
-:func:`~gasfir.keldysh.cycle_averaged_rate` integrates the sub-cycle rate across
-the half-cycle.  See :doc:`../api/keldysh` for the full API.  The algebraic
+:func:`~gasfir.keldysh.cycle_averaged_rate` integrates the sub-cycle rate over
+the quarter cycle :math:`\theta \in [0, 0.995\,\pi/2]` by continuation in
+:math:`\theta` and multiplies by :math:`2/\pi`, which uses the evenness and
+:math:`\pi`-periodicity of the rate in :math:`\theta`.  Phases where the
+saddle continuation fails contribute zero, so the result omits the tail beyond
+the last converged phase :math:`\theta^*`; that tail grows with :math:`\beta`.
+:func:`~gasfir.keldysh.cycle_averaged_rate_with_bound` returns the same average
+together with a bound on the omitted fraction (see :doc:`model`).  See :doc:`../api/keldysh` for the full API.  The algebraic
 identities and limiting expansions above are symbolically verified with SymPy in
 ``derivations/keldysh_derivation.py``.

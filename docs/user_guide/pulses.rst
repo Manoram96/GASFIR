@@ -4,7 +4,7 @@ Pulses
 The common case
 ---------------
 
-:func:`~gasfir.create_pulse` takes the four numbers an experiment quotes:
+:func:`~gasfir.pulses.create_pulse` takes the four numbers an experiment quotes:
 
 .. code-block:: python
 
@@ -18,9 +18,9 @@ The common case
    )
    t_min, t_max = pulse.time_interval()
 
-The envelope is ``cos^N``, with ``N`` chosen so the intensity FWHM matches what
-was asked for.  ``time_interval()`` returns the window outside which the field
-has decayed, which is what a :class:`~gasfir.Grid` needs.
+The envelope is :math:`\cos^N` with ``N = 8`` by default (argument ``N``); its
+width is set so that the intensity FWHM matches ``fwhm_cycles``.  ``time_interval()`` returns the window outside which the field
+has decayed, which is what a :class:`~gasfir.grids.Grid` needs.
 
 Every pulse class also provides physical diagnostics:
 ``pulse.keldysh_parameter(Ip)`` (accepting ``Ip`` in atomic units or a target /
@@ -31,7 +31,7 @@ element name such as ``"Ar"`` or ``"SiO2_Ulmic"``),
 Flat-top and flat-frequency (sinc) pulses
 -----------------------------------------
 
-:class:`~gasfir.FlatTopPulse` (or :func:`~gasfir.create_flattop_pulse`) builds a
+:class:`~gasfir.pulses.FlatTopPulse` (or :func:`~gasfir.pulses.create_flattop_pulse`) builds a
 constant-amplitude plateau with smooth cubic Hermite turn-on and turn-off ramps:
 
 .. code-block:: python
@@ -46,7 +46,7 @@ constant-amplitude plateau with smooth cubic Hermite turn-on and turn-off ramps:
        flat_cycles=4.0,
    )
 
-:class:`~gasfir.FlatFrequencyPulse` (also aliased as :class:`~gasfir.SincPulse`)
+:class:`~gasfir.pulses.FlatFrequencyPulse` (also aliased as :class:`~gasfir.pulses.SincPulse`)
 builds a Tukey-windowed sinc electric field corresponding to a flat-top spectrum
 from DC up to ``bandwidth_au``, with the DC offset subtracted via Simpson
 quadrature so the vector potential vanishes at both ends of the window:
@@ -68,8 +68,8 @@ Polarization
 
 Polarization directions are specified as crystallographic directions ``[u, v, w]``.
 For atoms and cubic crystals these coincide with Cartesian axes; for non-cubic
-crystals, pass ``cell=`` (a :class:`~gasfir.Cell`, a
-:class:`~gasfir.ParameterSet`, or a medium name such as ``"SiO2_TBmBJ"``) and
+crystals, pass ``cell=`` (a :class:`~gasfir.normalization.Cell`, a
+:class:`~gasfir.parameter_sets.ParameterSet`, or a medium name such as ``"SiO2_TBmBJ"``) and
 ``[u, v, w]`` is mapped through the cell's lattice vectors into the orthonormal
 crystal Cartesian frame -- the same frame in which effective-mass and
 polarizability tensors are defined.
@@ -126,18 +126,18 @@ non-coplanar pulse combinations                      3             full 3-D tens
    )
    circ = create_circular_pulse(800.0, 1e14, 0.0, 2.0, handedness="right")
 
-:class:`~gasfir.SumOfPulses` computes the minimal joint subspace of its constituents:
+:class:`~gasfir.pulses.SumOfPulses` computes the minimal joint subspace of its constituents:
 summing two collinear pulses (e.g. collinear pump and probe) remains 1-D, while
 cross-polarized pulses (e.g. pump along :math:`x` and probe along :math:`y`)
 automatically promote to 2-D.
 
 All polarizations share one bilinear-form code path, and any 1-D pulse can be
-embedded along an arbitrary direction with :class:`~gasfir.PolarizedPulse`.
+embedded along an arbitrary direction with :class:`~gasfir.pulses.PolarizedPulse`.
 
 Two-colour, arbitrary fields, and pump--probe (TIPTOE & NPS)
 ------------------------------------------------------------
 
-:class:`~gasfir.SumOfPulses` adds pulses coherently, with optional per-pulse
+:class:`~gasfir.pulses.SumOfPulses` adds pulses coherently, with optional per-pulse
 ``delays`` (a.u.) and ``cep_shifts`` (rad):
 
 .. code-block:: python
@@ -152,13 +152,14 @@ Two-colour, arbitrary fields, and pump--probe (TIPTOE & NPS)
        cep_shifts=[0.0, 0.5],
    )
 
-:class:`~gasfir.DataPulse` takes a measured or externally computed field instead,
-sampled on an arbitrary time grid, and interpolates it with cubic Hermite splines
+:class:`~gasfir.pulses.DataPulse` takes a measured or externally computed field instead,
+sampled on a uniform time grid (it raises ``ValueError`` otherwise), and
+interpolates it with cubic Hermite splines
 so the field and its integrals stay differentiable.
 
-For delay scans, :class:`~gasfir.PumpProbe` (along with the convenience subclasses
-:class:`~gasfir.TIPTOE` and :class:`~gasfir.NPS`) precomputes the shared
-:class:`~gasfir.Grid` and ``ContractedFields`` batch across all delays in
+For delay scans, :class:`~gasfir.pulses.PumpProbe` (along with the convenience subclasses
+:class:`~gasfir.pulses.TIPTOE` and :class:`~gasfir.pulses.NPS`) precomputes the shared
+:class:`~gasfir.grids.Grid` and ``ContractedFields`` batch across all delays in
 vectorised, memory-budgeted batches, and picks the delay step by Nyquist
 sampling:
 
@@ -196,7 +197,7 @@ Which frequency sets :math:`\omega_{\max}` is the ``fast`` flag:
 The same flag sets the window of ionization moments, which is what each delay
 costs: every moment in the window is evaluated, and its excursion time
 :math:`T` runs until :math:`t \pm T` leaves the window.
-:meth:`~gasfir.PumpProbe.time_window` takes the window from the pulse
+:meth:`~gasfir.pulses.PumpProbe.time_window` takes the window from the pulse
 durations:
 
 * ``fast=True``: the pump's interval plus ``PUMP_PROBE_MARGIN_AU`` (20 a.u.) on
@@ -215,10 +216,10 @@ zero; where the signal is large the error is 1.8e-5
 (``benchmarks/RESULTS_tiptoe_window.md``).  Pass your own ``grid`` to
 ``precompute`` to override the window.
 
-* **TIPTOE** (:class:`~gasfir.TIPTOE`, or ``PumpProbe(..., mode="tiptoe")``) uses
+* **TIPTOE** (:class:`~gasfir.pulses.TIPTOE`, or ``PumpProbe(..., mode="tiptoe")``) uses
   collinear polarization (``n_pol=1``) and computes the differential ionization
   yield :math:`S_{\mathrm{TIPTOE}}(\tau) = P(\mathrm{pump} + \mathrm{probe}(\tau)) - P(\mathrm{pump})`.
-* **NPS** (:class:`~gasfir.NPS`, or ``PumpProbe(..., mode="nps")``) embeds the pump
+* **NPS** (:class:`~gasfir.pulses.NPS`, or ``PumpProbe(..., mode="nps")``) embeds the pump
   along :math:`\hat{x}` and the probe along :math:`\hat{y}` (``n_pol=2``) and
   evaluates the residual drift current
 
@@ -247,10 +248,11 @@ zero; where the signal is large the error is 1.8e-5
 
 .. note::
 
-   A two-colour or pump--probe field needs a finer ``dT`` than its reddest
-   component alone, and the spectral selection handles this automatically:
-   ``dT_for_pulses`` looks at the p90 point of the cumulative power spectrum, so a
-   400 nm harmonic pulls the step down as it must.
+   ``dT_for_pulses`` takes, for each pulse, the wavelength at the p90 point of
+   its cumulative power spectrum and keeps the smallest step, so a blue
+   component that carries enough of the energy lowers ``dT``.  At
+   the default ``target`` this changes nothing for optical pulses, since the
+   cap :data:`~gasfir.grids.DT_MAX` applies above about 150 nm (see below).
 
 Choosing dt and dT
 ------------------

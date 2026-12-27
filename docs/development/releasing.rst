@@ -1,8 +1,9 @@
 Releasing
 =========
 
-GASFIR uses **hatchling** as its build backend and publishes to both
-**TestPyPI** and **PyPI** via GitLab CI/CD.
+GASFIR is built with hatchling and published to TestPyPI and PyPI from GitLab
+CI.  The publishing jobs run only when the ``TEST_PYPI_TOKEN`` and
+``PYPI_TOKEN`` CI variables are set.
 
 Version Numbering
 -----------------
@@ -19,19 +20,21 @@ The documentation reads it from the installed package.
 Release Process
 ---------------
 
-1. Update the version in both files.
-2. Update ``CHANGELOG.md``: move the items from *Unreleased* to a new section
-   for the version, with today's date.
-3. Commit with message ``release: X.Y.Z`` on ``main``, push, and wait for the
-   pipeline to pass.
-4. Optionally, publish a release candidate to TestPyPI first.  On a commit
-   that sets the version to ``X.Y.ZrcN`` in both files::
+1. Optionally, publish a release candidate to TestPyPI first.  On a
+   temporary branch, set the version to ``X.Y.ZrcN`` in both files, commit,
+   and push only the tag::
 
        git tag -a vX.Y.Z-rcN -m "GASFIR X.Y.Z release candidate N"
        git push origin vX.Y.Z-rcN
 
-   Push only the tag; ``main`` keeps ``X.Y.Z``.  A version can be uploaded
-   only once, so each candidate needs a new ``N``.
+   The branch itself is not pushed.  A version can be uploaded only once, so
+   each candidate needs a new ``N``.  Check it as described in
+   `Verifying the TestPyPI release`_.
+2. On ``main``, set the version to ``X.Y.Z`` in both files.
+3. In ``CHANGELOG.md``, move the items from *Unreleased* to a new section for
+   the version, with today's date.
+4. Commit with message ``release: X.Y.Z``, push, and wait for the pipeline to
+   pass.
 5. Tag ``main`` and push the tag::
 
        git tag -a vX.Y.Z -m "GASFIR X.Y.Z"
@@ -52,28 +55,29 @@ CI Publishing Rules
      - Published to
      - Approval required
    * - ``main`` (no tag)
-     - nothing; the documentation is rebuilt on Read the Docs
+     - nothing; Read the Docs rebuilds the documentation if ``RTD_TOKEN`` is
+       set
      - No
    * - ``vX.Y.Z-rcN``, ``-alpha``, ``-beta``
      - TestPyPI
      - No
    * - ``vX.Y.Z`` (stable)
      - PyPI
-     - **Yes — start the publish-pypi job in GitLab**
+     - Yes: start the ``publish-pypi`` job in GitLab
 
-Verifying the TestPyPI Release
+Verifying the TestPyPI release
 ------------------------------
 
 Download only the gasfir wheel from TestPyPI and take its dependencies from
-PyPI, so that no other package is installed from TestPyPI::
+PyPI, so that no other package is installed from TestPyPI.  Then run the tests
+from a copy of ``tests/`` outside the source tree, so that they import the
+installed package and not ``src/``::
 
     pip download --no-deps -d dist_test --index-url https://test.pypi.org/simple/ \
                  gasfir==X.Y.ZrcN
     pip install "dist_test/gasfir-X.Y.ZrcN-py3-none-any.whl[dev]"
-    pytest -m "not slow"
-
-Run the tests from a copy of ``tests/`` outside the source tree, so they
-import the installed package.
+    mkdir /tmp/gasfir_check && cp -r tests /tmp/gasfir_check/
+    cd /tmp/gasfir_check && pytest tests -m "not slow"
 
 What Goes in the Changelog
 --------------------------

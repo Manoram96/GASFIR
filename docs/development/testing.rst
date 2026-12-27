@@ -4,7 +4,7 @@ Testing
 Running the Test Suite
 ----------------------
 
-Run the fast tests, which is what CI runs on every merge request::
+Run the fast tests, as CI does::
 
     pytest -m "not slow"
 
@@ -22,8 +22,9 @@ Run a specific file::
 
 Tests that take more than a few seconds are marked ``@pytest.mark.slow``.
 
-On macOS the test that needs ``/dev/shm`` is skipped, and the test of the
-error message without matplotlib is skipped whenever matplotlib is installed.
+Two tests are skipped in most setups: the one that needs ``/dev/shm`` (absent
+on macOS), and the one that checks the error message when matplotlib is
+missing (``[dev]`` installs matplotlib).
 
 Test Structure
 --------------
@@ -84,7 +85,7 @@ reference output.  Seed every random test.  Note that ``cma`` treats
 CI Coverage
 -----------
 
-The GitLab CI pipeline runs the fast tests with coverage on every merge
-request and on every push to ``main``, and fails below 70 % coverage.  On
+When a merge request or a push to ``main`` changes code, tests or packaging,
+GitLab CI runs the fast tests with branch coverage and fails below 70 %.  On
 ``main`` it also runs them on Python 3.11 and 3.12, and runs the slow tests.
 Coverage reports are published as CI artefacts.

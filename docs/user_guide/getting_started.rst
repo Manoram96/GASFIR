@@ -4,15 +4,13 @@ Getting started
 Sub-cycle ionization rate and probability from a pulse
 ------------------------------------------------------
 
-The most important output of GASFIR is the **time-dependent sub-cycle ionization
-rate** :math:`\Gamma(t)`, along with the integrated **total ionization
-probability** :math:`P = 1 - \exp\!\left(-\int \Gamma(t)\,\mathrm{d}t\right)`.
-
-In the simplest case, you only need a pulse and a medium—you do not need to
-construct a time grid or precompute field integrals yourself.
-:func:`~gasfir.rate_from_pulse` and :func:`~gasfir.probability_from_pulse` (or
-equivalently :func:`~gasfir.ionization_rate` and
-:func:`~gasfir.ionization_probability`) handle everything automatically:
+GASFIR computes the sub-cycle ionization rate :math:`\Gamma(t)` and the total
+ionization probability :math:`P = 1 - \exp\!\left(-\int \Gamma(t)\,\mathrm{d}t\right)`.
+For a single pulse, :func:`~gasfir.observables.rate_from_pulse` and
+:func:`~gasfir.observables.probability_from_pulse` build the time grid and the
+field integrals themselves.  :func:`~gasfir.observables.ionization_rate` and
+:func:`~gasfir.observables.ionization_probability` do the same when given a
+pulse:
 
 .. code-block:: python
 
@@ -27,7 +25,7 @@ equivalently :func:`~gasfir.ionization_rate` and
    pulse  = create_pulse(800.0, 1e14, 0.0, 2.0)   # nm, W/cm^2, CEP (rad), FWHM (cycles)
    params = get_parameters("H_diabatic")
 
-Called with no argument, :func:`~gasfir.get_parameters` lists the available
+Called with no argument, :func:`~gasfir.parameter_sets.get_parameters` lists the available
 materials; with a name it returns that published, fitted set, and
 :meth:`~gasfir.parameter_sets.ParameterSet.to_kernel_params` is the explicit
 conversion to the kernel's parameter pytree (done for you when you pass the
@@ -68,7 +66,7 @@ set, or just its name, to any rate function):
    E_t  = pulse.electric_field(t)
 
    # 2. Total ionization probability after the pulse has passed (scalar):
-   P = probability_from_pulse(pulse, params)      # 1.064600e-02
+   P = probability_from_pulse(pulse, params)      # 1.065502e-02
 
 You can also pass the medium name directly as a string
 (``rate_from_pulse(pulse, "H_diabatic", return_time=True)`` and
@@ -81,7 +79,7 @@ the pulse object -- and overlay the rate on the driving field:
    import numpy as np
 
    t, rate = pulse.ionization_rate("H_diabatic", return_time=True)
-   P       = pulse.ionization_probability("H_diabatic")      # 1.064600e-02
+   P       = pulse.ionization_probability("H_diabatic")      # 1.065502e-02
 
    t_fs = AtomicUnits.au_to_fs(t)
    fig, ax_e = plt.subplots(figsize=(7.5, 3.4))
@@ -104,30 +102,24 @@ cycle-averaged rate cannot resolve this sub-cycle structure by definition.
 Pulse options at a glance
 -------------------------
 
-GASFIR provides a family of differentiable pulse representations (see :doc:`pulses`
-for full details):
+:doc:`pulses` describes each pulse class.  In short:
 
-* **Cosine-power envelope** (:class:`~gasfir.CosNPulse` / :func:`~gasfir.create_pulse`)
-  -- standard :math:`\cos^N` pulse specified by wavelength (nm), peak intensity
-  (:math:`\mathrm{W/cm^2}`), CEP (rad), and intensity FWHM in optical cycles.
-  Supports linear (``n_pol=1``), elliptical/circular (``n_pol=2``,
-  ``ellipticity``), and 3-D (``n_pol=3``) polarization.
-* **Flat-top envelope** (:class:`~gasfir.FlatTopPulse` /
-  :func:`~gasfir.create_flattop_pulse`) -- constant-amplitude plateau with smooth
-  :math:`\sin^2` turn-on and turn-off ramps.
-* **Flat-frequency / sinc pulse** (:class:`~gasfir.FlatFrequencyPulse`, alias
-  :class:`~gasfir.SincPulse`) -- Tukey-windowed sinc electric field corresponding to
-  a flat-top spectrum up to ``bandwidth_au``.
-* **Arbitrary / measured waveforms** (:class:`~gasfir.DataPulse`) -- takes a
-  sampled vector potential :math:`A(t)` on a uniform grid and interpolates it with
-  cubic Hermite splines so the field and its integrals remain smooth and
-  differentiable.
-* **Multi-colour & delayed combinations** (:class:`~gasfir.SumOfPulses`,
-  :class:`~gasfir.PolarizedPulse`) -- coherently superimpose any combination of
-  pulses with per-pulse ``delays``, ``cep_shifts``, and polarization vectors.
-* **Pump--probe setups** (:class:`~gasfir.PumpProbe`, :class:`~gasfir.TIPTOE`,
-  :class:`~gasfir.NPS`) -- vectorised delay scans with bandgap-aware Nyquist delay
-  sampling.
+* :func:`~gasfir.pulses.create_pulse` (:class:`~gasfir.pulses.CosNPulse`): a
+  :math:`\cos^N` envelope (``N = 8`` by default) from wavelength, peak
+  intensity, CEP and intensity FWHM in optical cycles.
+* :func:`~gasfir.pulses.create_flattop_pulse`
+  (:class:`~gasfir.pulses.FlatTopPulse`): a plateau with cubic
+  (:math:`3q^2 - 2q^3`) ramps.
+* :class:`~gasfir.pulses.FlatFrequencyPulse` (alias
+  :class:`~gasfir.pulses.SincPulse`): a Tukey-windowed sinc field, i.e. a flat
+  spectrum up to ``bandwidth_au``.
+* :class:`~gasfir.pulses.DataPulse`: a sampled vector potential on a uniform
+  time grid, interpolated with cubic Hermite splines.
+* :class:`~gasfir.pulses.SumOfPulses` and
+  :class:`~gasfir.pulses.PolarizedPulse`: coherent sums with per-pulse delays,
+  CEP shifts and polarization vectors.
+* :class:`~gasfir.pulses.PumpProbe`, :class:`~gasfir.pulses.TIPTOE` and
+  :class:`~gasfir.pulses.NPS`: delay scans.
 
 Pulses can be linearly, elliptically or circularly polarized, and in a solid
 they can point along any crystal direction; see
