@@ -119,7 +119,7 @@ def ionization_probability(
     fields,
     grid=None,
     params=None,
-    return_electron_density: bool = False,
+    return_electron_density: bool | None = None,
     *,
     dt: float = 2.0,
     dT: float | str = "auto",
@@ -141,8 +141,13 @@ def ionization_probability(
         grid: :class:`~gasfir.grids.Grid` when ``fields`` is precomputed fields,
             or medium parameters when ``fields`` is a pulse object.
         params: Kernel parameters (when ``grid`` is a :class:`~gasfir.grids.Grid`).
-        return_electron_density: Return the bare time-integral of the rate
-            instead of ``1 - exp(-integral)``.
+        return_electron_density: Return the electron density
+            :math:`n_e = \\int \\Gamma\\,\\mathrm{d}t` instead of the
+            probability :math:`1 - \\exp(-n_e)`.  ``None`` (default) chooses
+            :math:`n_e` for a published solid, given by name or as a
+            :class:`~gasfir.parameter_sets.ParameterSet`, since those sets are
+            fitted to :math:`n_e`.  A bare ``KernelParams`` carries no cell, so
+            pass ``True`` for a solid given that way.
         dt: Ionization-moment spacing in a.u. when building an automatic grid.
         dT: Excursion-time spacing in a.u. when building an automatic grid.
 
@@ -159,7 +164,7 @@ def ionization_probability(
             fields,
             grid,
             _resolve_params(params),
-            return_electron_density,
+            _electron_density_default(return_electron_density, params),
         )
     return probability_from_pulse(
         fields,
@@ -233,6 +238,24 @@ def prepare(
     )
 
 
+def _is_solid(params) -> bool:
+    """Whether ``params`` names a published solid (a set that carries a cell).
+
+    A bare ``KernelParams`` or ``dict`` carries no cell, so it counts as an
+    atom here; pass ``return_electron_density=True`` explicitly for a solid.
+    """
+    if isinstance(params, str):
+        from .parameter_sets import get_parameters
+
+        return get_parameters(params).cell is not None
+    return getattr(params, "cell", None) is not None
+
+
+def _electron_density_default(flag, params) -> bool:
+    """Resolve ``return_electron_density=None`` from the parameters."""
+    return _is_solid(params) if flag is None else bool(flag)
+
+
 def _resolve_params(params) -> KernelParams:
     """Coerce ``KernelParams``, ``ParameterSet``, ``dict``, or medium name ``str`` to ``KernelParams``."""
     if isinstance(params, KernelParams):
@@ -266,7 +289,7 @@ def probability_from_pulse(
     pulse,
     grid_or_params=None,
     params=None,
-    return_electron_density: bool = False,
+    return_electron_density: bool | None = None,
     *,
     grid: Grid | None = None,
     dt: float = 2.0,
@@ -296,18 +319,20 @@ def probability_from_pulse(
     """
     if isinstance(grid_or_params, Grid):
         resolved_grid = grid_or_params
-        resolved_params = _resolve_params(params)
+        raw_params = params
     else:
-        resolved_params = _resolve_params(
-            params if grid_or_params is None else grid_or_params
-        )
+        raw_params = params if grid_or_params is None else grid_or_params
         if grid is not None:
             resolved_grid = grid
         else:
             resolved_grid = Grid.from_pulse(pulse, dt=float(dt), dT=dT)
+    resolved_params = _resolve_params(raw_params)
     fields = prepare(pulse, resolved_grid)
     return _ionization_probability_jit(
-        fields, resolved_grid, resolved_params, return_electron_density
+        fields,
+        resolved_grid,
+        resolved_params,
+        _electron_density_default(return_electron_density, raw_params),
     )
 
 
@@ -552,7 +577,7 @@ def ionization_probability_batch(
     fields_batch,
     grid=None,
     params=None,
-    return_electron_density: bool = False,
+    return_electron_density: bool | None = None,
     chunk_size: int | str | None = None,
     *,
     dt: float = 2.0,
@@ -599,12 +624,12 @@ def ionization_probability_batch(
     if not isinstance(fields_batch, (PulseFields, ContractedFields)):
         if isinstance(grid, Grid):
             resolved_grid = grid
-            resolved_params = _resolve_params(params)
+            raw_params = params
             fields_batch, resolved_grid = prepare_batch(
                 fields_batch, grid=resolved_grid, refine=refine
             )
         else:
-            resolved_params = _resolve_params(params if grid is None else grid)
+            raw_params = params if grid is None else grid
             fields_batch, resolved_grid = prepare_batch(
                 fields_batch, dt=dt, dT=dT, refine=refine
             )
@@ -615,7 +640,11 @@ def ionization_probability_batch(
                 "the second argument must be a Grid."
             )
         resolved_grid = grid
-        resolved_params = _resolve_params(params)
+        raw_params = params
+    resolved_params = _resolve_params(raw_params)
+    return_electron_density = _electron_density_default(
+        return_electron_density, raw_params
+    )
 
     if chunk_size == "auto":
         # Sized from the machine, not a constant: peak memory goes as
@@ -654,8 +683,14 @@ def residuals(
     target,
     sigma=5e-2,
     chunk_size: int | None = None,
+    return_electron_density: bool | None = None,
 ):
     """Normalised residual vector ``(model - target) / sigma``.
+
+    The model is the probability, or for a solid the electron density
+    :math:`n_e` (see :func:`ionization_probability`).  A fit usually passes a
+    bare ``KernelParams``, which carries no cell, so pass
+    ``return_electron_density=True`` when fitting solid data.
 
     This is the function to hand to a least-squares solver.  Because
     ``n_params`` is small and ``n_pulses`` is large, differentiate it with
@@ -664,7 +699,11 @@ def residuals(
     kernel arrays for a backward pass.
     """
     model = ionization_probability_batch(
-        fields_batch, grid, params, chunk_size=chunk_size
+        fields_batch,
+        grid,
+        params,
+        chunk_size=chunk_size,
+        return_electron_density=return_electron_density,
     )
     return (model - target) / sigma
 
@@ -676,7 +715,10 @@ def chi2(
     target,
     sigma=5e-2,
     chunk_size: int | None = None,
+    return_electron_density: bool | None = None,
 ):
     """Scalar sum of squared normalised residuals."""
-    r = residuals(fields_batch, grid, params, target, sigma, chunk_size)
+    r = residuals(
+        fields_batch, grid, params, target, sigma, chunk_size, return_electron_density
+    )
     return jnp.sum(r * r)

@@ -8,6 +8,16 @@ All notable changes to this project are documented here. Format follows
 
 ### Changed
 
+- **Solids return the electron density.**  The published solid sets are
+  fitted to the excited electron density per atom, `n_e = ∫Γ dt`, not to
+  `1 - exp(-n_e)`.  `probability_from_pulse`, `ionization_probability`,
+  `ionization_probability_batch`, the pulse method `.ionization_probability()`
+  and the TIPTOE probabilities now return `n_e` when given a solid set (one
+  with a cell) or its name.  `return_electron_density` defaults to `None` for
+  this and still overrides it.  A bare `KernelParams` carries no cell, so it
+  still gives the probability; `residuals` and `chi2` take
+  `return_electron_density` for fitting solid data.
+
 - **`probability_from_pulse`, `ionization_probability`, `ionization_rate` and
   the pulse methods `.ionization_probability()` / `.ionization_rate()` default
   to `dT="auto"`**, like `rate_from_pulse` already did.  Before, they used
@@ -37,6 +47,10 @@ All notable changes to this project are documented here. Format follows
   request, how to run the tests, and how a release is made.
 
 ### Fixed
+
+- `benchmarks/scan_retrieval.py` fits a solid to `n_e`, as the published solid
+  sets were fitted.  It compared `1 - exp(-n_e)` with the target, which differs
+  once `n_e` is no longer small (about 3 % at `n_e = 0.07`).
 
 - `DataPulse` honours a CEP shift.  It used to ignore the `cep_shift` that
   `SumOfPulses(cep_shifts=...)` and `PumpProbe.at_delay` pass to it, so a

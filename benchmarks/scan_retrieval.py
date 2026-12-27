@@ -413,7 +413,9 @@ def stratum_metrics(r, sigma, target, mask):
     return residual_metrics(r[mask], sigma[mask], target[mask])
 
 
-def evaluate_table(table, n_buckets, chunk, e_g, values, dTT=DTT, label=""):
+def evaluate_table(
+    table, n_buckets, chunk, e_g, values, dTT=DTT, label="", electron_density=False
+):
     """Residual over ``table``, one duration bucket at a time.
 
     Buckets are built, evaluated and released in turn so peak memory is one
@@ -433,7 +435,7 @@ def evaluate_table(table, n_buckets, chunk, e_g, values, dTT=DTT, label=""):
         b = build_dataset(
             sub, dt=DT, dT=dTT, refine=REFINE, relative_sigma=RELATIVE_SIGMA
         )
-        fn = make_residual([b], chunk, e_g)
+        fn = make_residual([b], chunk, e_g, electron_density)
         parts.append(np.asarray(fn(values)))
         rows.append(sub)
         sig.append(np.asarray(b.sigma))
@@ -490,14 +492,19 @@ def to_kernel(values):
     return out
 
 
-def make_residual(buckets, chunk, e_g):
+def make_residual(buckets, chunk, e_g, electron_density=False):
+    """Residual over ``buckets``.  ``electron_density``: model n_e (solids)."""
     fns = []
     for b in buckets:
 
         @jax.jit
         def one(d, _f=b.fields, _g=b.grid, _t=b.target, _s=b.sigma):
             model = ionization_probability_batch(
-                _f, _g, KernelParams(E_g=e_g, **d), chunk_size=chunk
+                _f,
+                _g,
+                KernelParams(E_g=e_g, **d),
+                chunk_size=chunk,
+                return_electron_density=electron_density,
             )
             return (model - _t) / _s
 
@@ -639,6 +646,8 @@ def main() -> None:
     args = ap.parse_args()
 
     spec = MEDIA[args.medium]
+    # Solids are fitted to the electron density n_e, atoms to 1 - exp(-n_e).
+    solid = spec.get("cell") is not None
     table, val_table = load_scan(spec, args.min_photon_order)
     print(
         f"{args.medium} scan [{spec['csv']}]: {len(table)} pulses "
@@ -707,7 +716,7 @@ def main() -> None:
         for b in sorted(buckets, key=lambda x: x.grid.n_T * x.grid.n_t)[:2]:
             ge = b.grid.n_T * b.grid.n_t
             for chunk in (1, 2):
-                fn = make_residual([b], chunk, spec["E_g"])
+                fn = make_residual([b], chunk, spec["E_g"], solid)
                 try:
                     compiled = jax.jit(fn).lower(d0).compile()
                 except Exception as e:  # noqa: BLE001
@@ -728,7 +737,7 @@ def main() -> None:
         )
         print(f"    {detect().describe()}")
 
-    residual = make_residual(buckets, args.chunk, spec["E_g"])
+    residual = make_residual(buckets, args.chunk, spec["E_g"], solid)
     t0 = time.perf_counter()
     r = jax.block_until_ready(residual(d0))
     print(f"  first residual (incl. compile) {time.perf_counter()-t0:.1f}s")
@@ -901,7 +910,13 @@ def main() -> None:
     best_all = {k: res.params[k].value for k in res.params}
     t0 = time.perf_counter()
     r_v, rows_v, sig_v, tgt_v = evaluate_table(
-        val_table, args.val_buckets, args.chunk, spec["E_g"], best_all, label="val"
+        val_table,
+        args.val_buckets,
+        args.chunk,
+        spec["E_g"],
+        best_all,
+        label="val",
+        electron_density=solid,
     )
     print(f"    evaluated in {time.perf_counter()-t0:.0f}s")
     n_bad = int(np.sum(~np.isfinite(r_v)))
@@ -1036,7 +1051,9 @@ def main() -> None:
             try:
                 bs, _ = build_buckets(table, args.buckets, dTT=dTT)
                 t0 = time.perf_counter()
-                r = np.asarray(make_residual(bs, args.chunk, spec["E_g"])(best_all))
+                r = np.asarray(
+                    make_residual(bs, args.chunk, spec["E_g"], solid)(best_all)
+                )
                 c = float(np.sum(r**2))
                 work = sum(len(b) * b.grid.n_T * b.grid.n_t for b in bs) / 1e6
                 print(

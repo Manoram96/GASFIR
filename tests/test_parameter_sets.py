@@ -7,6 +7,7 @@ edit breaks that, the default a0 bound stops being defensible.
 
 from __future__ import annotations
 
+import numpy as np
 import pytest
 
 from gasfir.normalization import A0_PER_ATOM_BOUNDS, Cell, convert_units
@@ -213,3 +214,48 @@ def test_to_kernel_params_accepts_overrides():
 )
 def test_aliases_resolve_to_canonical_sets(alias, target):
     assert get_parameters(alias) == get_parameters(target)
+
+
+def test_solid_sets_return_the_electron_density():
+    """Solid sets are fitted to n_e, so the probability calls return n_e."""
+    from gasfir import (
+        create_pulse,
+        get_parameters,
+        ionization_probability,
+        ionization_probability_batch,
+        probability_from_pulse,
+    )
+
+    pulse = create_pulse(800.0, 2e14, 0.0, 2.0)
+    n_e = float(
+        probability_from_pulse(pulse, "SiO2_Ulmic", return_electron_density=True)
+    )
+    P = float(
+        probability_from_pulse(pulse, "SiO2_Ulmic", return_electron_density=False)
+    )
+    assert abs(P - (1.0 - np.exp(-n_e))) < 1e-12 * max(P, 1.0)
+    assert n_e > P  # the two must differ here, or the test proves nothing
+    solid = get_parameters("SiO2_Ulmic")
+    for got in (
+        probability_from_pulse(pulse, "SiO2_Ulmic"),
+        probability_from_pulse(pulse, solid),
+        ionization_probability(pulse, solid),
+        pulse.ionization_probability("SiO2_Ulmic"),
+        ionization_probability_batch([pulse], "SiO2_Ulmic")[0],
+    ):
+        assert float(got) == pytest.approx(n_e, rel=1e-12)
+    # A bare KernelParams carries no cell, so it stays a probability.
+    assert float(
+        probability_from_pulse(pulse, solid.to_kernel_params())
+    ) == pytest.approx(P, rel=1e-12)
+
+
+def test_atomic_sets_return_the_probability():
+    from gasfir import create_pulse, probability_from_pulse
+
+    pulse = create_pulse(800.0, 1e14, 0.0, 2.0)
+    P = float(probability_from_pulse(pulse, "H_diabatic"))
+    n_e = float(
+        probability_from_pulse(pulse, "H_diabatic", return_electron_density=True)
+    )
+    assert P == pytest.approx(1.0 - np.exp(-n_e), rel=1e-12)

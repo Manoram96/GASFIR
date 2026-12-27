@@ -249,9 +249,13 @@ class _PulseDiagnosticsMixin:
         *,
         dt: float = 2.0,
         dT: float | str = "auto",
-        return_electron_density: bool = False,
+        return_electron_density: bool | None = None,
     ):
-        """Total ionization probability for this pulse in ``params``."""
+        """Total ionization probability for this pulse in ``params``.
+
+        For a published solid this is the electron density :math:`n_e`; see
+        :func:`~gasfir.observables.ionization_probability`.
+        """
         from .observables import probability_from_pulse
 
         return probability_from_pulse(
@@ -2105,14 +2109,23 @@ class PumpProbe:
         batch: Optional[PumpProbeBatch] = None,
         chunk_size: int | str | None = "auto",
     ) -> jnp.ndarray:
-        """Compute total ionization probability ``P(tau)`` across all delays."""
-        from .observables import ionization_probability_batch
+        """Compute total ionization probability ``P(tau)`` across all delays.
 
+        For a published solid this is the electron density :math:`n_e`; see
+        :func:`~gasfir.observables.ionization_probability`.
+        """
+        from .observables import _is_solid, ionization_probability_batch
+
+        n_e = _is_solid(params)
         kparams = _ensure_kernel_params(params)
         if batch is None:
             batch = self.precompute(delays, params=kparams)
         return ionization_probability_batch(
-            batch.fields_batch, batch.grid, kparams, chunk_size=chunk_size
+            batch.fields_batch,
+            batch.grid,
+            kparams,
+            chunk_size=chunk_size,
+            return_electron_density=n_e,
         )
 
     def tiptoe_signal(
@@ -2123,15 +2136,30 @@ class PumpProbe:
         batch: Optional[PumpProbeBatch] = None,
         chunk_size: int | str | None = "auto",
     ) -> jnp.ndarray:
-        """Compute the differential TIPTOE yield ``P(pump + probe(tau)) - P(pump)``."""
-        from .observables import ionization_probability, ionization_probability_batch
+        """Compute the differential TIPTOE yield ``P(pump + probe(tau)) - P(pump)``.
 
+        For a published solid ``P`` is the electron density :math:`n_e`; see
+        :func:`~gasfir.observables.ionization_probability`.
+        """
+        from .observables import (
+            _is_solid,
+            ionization_probability,
+            ionization_probability_batch,
+        )
+
+        n_e = _is_solid(params)
         kparams = _ensure_kernel_params(params)
         if batch is None:
             batch = self.precompute(delays, params=kparams)
-        p_pump = ionization_probability(batch.pump_fields, batch.grid, kparams)
+        p_pump = ionization_probability(
+            batch.pump_fields, batch.grid, kparams, return_electron_density=n_e
+        )
         p_tot = ionization_probability_batch(
-            batch.fields_batch, batch.grid, kparams, chunk_size=chunk_size
+            batch.fields_batch,
+            batch.grid,
+            kparams,
+            chunk_size=chunk_size,
+            return_electron_density=n_e,
         )
         return p_tot - p_pump
 

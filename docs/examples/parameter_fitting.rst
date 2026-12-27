@@ -48,6 +48,12 @@ Doing it by hand
                                      max_grid_elements=ds.grid.n_T * ds.grid.n_t),
                      phases="global,local,mcmc")
 
+This fits a probability, as for an atom.  Solid data are fitted to the
+electron density per atom, :math:`n_e = \int \Gamma\,\mathrm{d}t`, with ``a0``
+and the target both per atom.  The residual builds a bare ``KernelParams``,
+which carries no cell, so for a solid pass ``return_electron_density=True`` to
+``ionization_probability_batch``.
+
 ``a1`` and ``a4`` are held fixed above, as they are in the published parameter
 sets, because that keeps the problem well conditioned.  Freeing them gives a
 better fit, but ``a4`` and :math:`\log a_0` then trade off almost perfectly
