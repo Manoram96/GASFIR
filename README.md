@@ -1,4 +1,4 @@
-# GASFIR (v2.0)
+# GASFIR
 
 [![PyPI version](https://badge.fury.io/py/gasfir.svg)](https://pypi.org/project/gasfir/)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
@@ -8,8 +8,8 @@
 [![Coverage](https://gitlab.mpcdf.mpg.de/gaf/gasfir/badges/main/coverage.svg)](https://gitlab.mpcdf.mpg.de/gaf/gasfir/-/pipelines)
 [![DOI](https://img.shields.io/badge/DOI-10.1103%2Fvxgm--kdtt-blue)](https://doi.org/10.1103/vxgm-kdtt)
 
-**General Approximator for Strong Field Ionization Rates** — JAX-native differentiable
-strong-field ionization rates in gases and solids (Agarwal, Scrinzi & Yakovlev,
+GASFIR (General Approximator for Strong Field Ionization Rates) is a Python
+library for strong-field ionization in gases and solids (Agarwal, Scrinzi & Yakovlev,
 *Phys. Rev. A* **113**, L021101, 2026).
 
 **Documentation:** <https://gasfir.readthedocs.io> (start with
@@ -19,31 +19,22 @@ locally: `pip install -e ".[docs]"`, then
 
 ## Overview
 
-GASFIR computes sub-cycle ionization rates and total ionization probabilities for
-a laser pulse in gases and solids by integrating an oscillatory kernel over a
-two-dimensional grid of ionization moment `t` and excursion half-time `T`.
-Version 2.0 is written in JAX, so results can be differentiated with respect to
-the pulse (intensity, CEP, and, on a fixed grid, FWHM and delay) and to the
-medium parameters (`a0` to `a6`, `m_eff`, `alpha_pol`), and the same code runs
-on CPUs and GPUs.
+GASFIR computes the sub-cycle ionization rate and the total ionization
+probability of a laser pulse in a gas or a solid, by integrating a kernel over
+the ionization moment `t` and the excursion half-time `T`. Published parameter
+sets cover hydrogen, the noble gases, the alkali atoms and several solids.
 
-Linear, elliptical and three-dimensional polarization share one code path,
-which also handles anisotropic effective-mass and polarizability tensors.
-`TIPTOE` and `NPS` compute pump–probe delay scans.
+It is written in JAX, so results can be differentiated with respect to the
+pulse (intensity, CEP, and, on a fixed grid, FWHM and delay) and to the medium
+parameters (`a0` to `a6`, `m_eff`, `alpha_pol`), and the same code runs on CPUs
+and GPUs. Linear, elliptical and three-dimensional polarization, and
+anisotropic effective-mass and polarizability tensors, go through one code
+path. `TIPTOE` and `NPS` compute pump–probe delay scans.
 
-On a CPU and on the same grid, an evaluation of the 51-pulse benchmark takes
-1093 ms against 1652 ms in GASFIR 1.x. The default `dT` is half that of 1.x,
-so with default settings it takes 2254 ms
-([`benchmarks/RESULTS_v1_speedup.md`](https://gitlab.mpcdf.mpg.de/gaf/gasfir/-/blob/main/benchmarks/RESULTS_v1_speedup.md)).
-An NVIDIA A100 GPU evaluates a 100-pulse batch 444 times faster than one CPU
-core.
-
-Parameter fitting (`gasfir.retrieval`) runs a three-phase pipeline (CMA-ES
-global search, Levenberg–Marquardt local polish, and Goodman–Weare ensemble
-MCMC). The local polish defaults to finite differences (`lm_fd_step=1e-6`),
-which need no more memory than the residual itself; forward-mode AD
-(`"columnwise"` or `"batched"`) remains selectable via
-`RetrievalConfig(lm_jacobian_mode=...)`.
+`gasfir.retrieval.fit` fits the parameters of a medium to measured or simulated
+yields. It runs a global search (CMA-ES), a local fit (Levenberg–Marquardt) and
+MCMC sampling, checks the result on held-out pulses, and writes a corner plot,
+a trace plot, an error map and a LaTeX summary.
 
 [`CHANGELOG.md`](https://gitlab.mpcdf.mpg.de/gaf/gasfir/-/blob/main/CHANGELOG.md) tracks the release history.
 
@@ -81,8 +72,8 @@ pip install -e ".[dev,docs]"
 
 Float64 precision is required (`jax_enable_x64` is enabled on import) because
 the kernel integrates an oscillatory phase across many orders of magnitude.
-**Do not install `jax-metal`** on Apple silicon: it lacks float64 support and
-will silently lose precision. Use the default CPU backend on macOS, or
+Do not install `jax-metal` on Apple silicon: it has no float64 support and
+loses precision without warning. Use the default CPU backend on macOS, or
 `jax[cuda12]` on CUDA GPUs.
 
 ## Quick Start
@@ -138,51 +129,46 @@ delays_sio2 = nps.return_delay_array(oversample=8)
 j_probe = nps.signal("SiO2_Ulmic", delays_sio2, gate_only=True)
 ```
 
-Fitting parameters with the retrieval pipeline (`pip install "gasfir[retrieval]"`):
+Fitting parameters (`pip install "gasfir[retrieval]"`):
 
 ```python
-from gasfir import KernelParams, ionization_probability_batch
-from gasfir.retrieval import Parameters, RetrievalConfig, retrieve
+from gasfir.datasets import load_yields
+from gasfir.retrieval import fit
 
-params = Parameters()
-params.add("a0", 6.5, vary=True, min=1e-6, max=100.0)
-params.add("a1", 3.5, vary=False)
-params.add("a2", 3.4, vary=True, min=-5.0, max=20.0)
-params.add("a3", 3.2, vary=True, min=-5.0, max=20.0)
-params.add("a4", -0.5, vary=False)
-
-result = retrieve(residual_fn, params, RetrievalConfig(verbose=True),
-                  phases="global,local,mcmc")
+# one row per pulse: wavel (nm), intens (W/cm^2), cep, FWHM_OC, optional shape, Y
+pulses, Y = load_yields("yields.csv")
+result = fit(pulses, Y, "H_diabatic")   # starts from the published set
+for k in result.var_names:
+    print(k, result.params[k].value, "+/-", result.params[k].stderr)
 ```
 
-From a source checkout with the benchmark datasets, a full end-to-end validation
-and fitting run (writing corner plots, walker traces, HDF5 chains, and a
-compilable LaTeX report to `benchmarks/validation_H/`) can also be launched via:
+The fit writes its plots and LaTeX summary to a folder named after the medium;
+`fit(..., validation=load_yields("held_out.csv"))` also reports the error on
+pulses left out of the fit. See
+[Fitting](https://gasfir.readthedocs.io/en/latest/user_guide/retrieval.html) and
+[Validation](https://gasfir.readthedocs.io/en/latest/user_guide/validation.html).
 
-```bash
-python benchmarks/scan_retrieval.py --medium H --calibrate \
-    --phases global,local,mcmc --mcmc-steps 400
-```
+## Performance
 
-## GPU vs CPU Performance
+On a CPU and on the same grid, an evaluation of the 51-pulse argon benchmark
+takes 1093 ms, against 1652 ms in GASFIR 1.x. The default `dT` of GASFIR 2 is
+half that of 1.x, so with default settings it takes 2254 ms
+([`benchmarks/RESULTS_v1_speedup.md`](https://gitlab.mpcdf.mpg.de/gaf/gasfir/-/blob/main/benchmarks/RESULTS_v1_speedup.md)).
 
-One batch of 100 pulses (2-cycle, 400–1200 nm, 1e14 W/cm², Argon, float64,
-4 M kernel elements each), timed as a fit evaluation:
+On a GPU, one batch of 100 pulses (2 cycles, 400–1200 nm, 1e14 W/cm², argon,
+float64), timed as a fit evaluation on the MPCDF Raven cluster:
 
 | device | host cores | time (s) | pulses/s | vs 1 CPU core |
 |---|--:|--:|--:|--:|
 | Xeon Platinum 8360Y (Icelake) | 1 | 49.2 | 2.0 | 1× |
 | Xeon Platinum 8360Y (Icelake) | 2 | 24.7 | 4.0 | 2.0× |
-| **NVIDIA A100 40 GB** | 1 | **0.111** | **904** | **444×** |
+| NVIDIA A100 40 GB | 1 | 0.111 | 904 | 444× |
 
-- **One A100 matches ~440 CPU cores** for this kernel; CPU scaling is linear
-  (2 cores = 2.0×) in the measured range.
-- **The GPU needs one host core.** 1 and 18 host cores yield the same runtime,
-  with minimal host CPU utilization while the GPU computes.
-- **Full-rate float64 throughput is critical:** consumer GPUs with 1/32-rate
-  float64 (e.g., Quadro P400, 17.7 s on the same batch) are slower than CPU.
-
-Full benchmark details and caveats: [`benchmarks/RESULTS_raven.md`](https://gitlab.mpcdf.mpg.de/gaf/gasfir/-/blob/main/benchmarks/RESULTS_raven.md).
+The GPU run takes the same time with 1 or 18 host cores. On the shared CPU node,
+throughput stopped growing at about 5 cores (10.1 s), so against that node the
+A100 was about 90 times faster. The GPU needs full-rate float64; most
+consumer GPUs compute float64 at a small fraction of their float32 rate. Details:
+[`benchmarks/RESULTS_raven.md`](https://gitlab.mpcdf.mpg.de/gaf/gasfir/-/blob/main/benchmarks/RESULTS_raven.md).
 
 ## The layered design
 

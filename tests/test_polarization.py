@@ -245,3 +245,29 @@ def test_helicity_weight_is_consistent_with_the_diagonal():
                 assert abs(M[i, j] - want) < 1e-12 * max(
                     abs(want), 1.0
                 ), f"a5={a5} a6={a6} M[{i},{j}]: {M[i, j]} vs {want}"
+
+
+def test_off_axis_linear_pulse_in_an_anisotropic_crystal_needs_only_the_projection():
+    """A linear pulse off the principal axes: the 1-D kernel equals the 3-D one.
+
+    The medium enters only through A^T M^-1 A and E^T alpha E, so for a field
+    along e only e^T M^-1 e and e^T alpha e matter (not e^T M e).
+    """
+    from gasfir import CosNPulse, Grid, create_pulse, ionization_probability, prepare
+    from gasfir.parameter_sets import get_parameters
+
+    p1 = create_pulse(800.0, 1e14, 0.0, 2.0, polarization=[1, 1, 1])
+    e = np.ones(3) / np.sqrt(3.0)
+    a0 = float(np.asarray(p1.A0).ravel()[0])
+    p3 = CosNPulse(a0 * e, np.zeros(3), p1.w0, p1.tau, p1.cep, N=p1.N, basis=np.eye(3))
+    inv_mass = np.array([[1.4, 0.3, 0.1], [0.3, 0.8, -0.2], [0.1, -0.2, 2.0]])
+    alpha = np.array([[2.0, 0.5, 0.0], [0.5, 1.0, 0.3], [0.0, 0.3, 3.0]])
+    kp = get_parameters("SiO2_Ulmic").to_kernel_params()
+    out = []
+    for p in (p1, p3):
+        g = Grid.from_pulse(p)
+        f = prepare(p, g, inv_mass=inv_mass, alpha=alpha)
+        out.append(
+            float(ionization_probability(f, g, kp, return_electron_density=True))
+        )
+    assert out[0] == pytest.approx(out[1], rel=1e-9)

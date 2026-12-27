@@ -60,6 +60,10 @@ Test Structure
      - derivatives are finite and match finite differences
    * - ``test_datasets.py``
      - building datasets from tables
+   * - ``test_fit.py``
+     - ``load_yields`` and the pulse-shape column, :func:`~gasfir.retrieval.fit`
+       on atoms and solids, validation on held-out pulses, and the files the
+       fit writes
    * - ``test_cma_restarts.py``, ``test_jacobian_modes.py``, ``test_bound_taper.py``
      - the global search, the local fit and the parameter bounds
    * - ``test_mcmc_convergence.py``, ``test_mcmc_progress.py``

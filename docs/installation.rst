@@ -50,25 +50,29 @@ Or create a dedicated Conda environment from ``environment.yml`` first:
 Dependencies and optional extras
 --------------------------------
 
-**Core** (installed automatically with ``pip install gasfir``):
+The core package needs only:
 
-* ``jax >= 0.4.35, < 0.13``.  Each new jax minor version is checked before the
-  upper limit moves.  Under jax 0.12, gasfir sets one XLA option when it is
-  imported, without which compiled loops run on a single CPU core and
-  pump--probe scans, batch fits and MCMC are about 5x slower on a CPU (see
-  :doc:`examples/performance`).
+* ``jax >= 0.4.35, < 0.12.1``.  Each new jax release, patch releases included,
+  is tested before the upper limit moves.  jax 0.12.1 and 0.12.2 run GASFIR
+  about twice as slowly as 0.12.0.1, so they are left out.
 * ``numpy >= 1.26.4, < 3``
 
-**Optional extras**:
+When imported, GASFIR adds XLA's fast-math flags to ``XLA_FLAGS``
+(``GASFIR_NO_FAST_MATH=1`` turns this off).  Under jax 0.12 it also sets one
+XLA option without which compiled loops run on a single CPU core, making
+pump--probe scans, fits and MCMC about 5 times slower on a CPU
+(:doc:`examples/performance`).
+
+The optional extras:
 
 ``inference``
    ``cma``, ``h5py``, ``psutil``, and ``pandas`` -- required by the three-phase
    retrieval pipeline, HDF5 chain checkpointing, and dataset table builders.
 
 ``plots``
-   ``matplotlib`` and ``corner`` -- required only for corner plots, walker trace
-   plots, and validation heatmaps.  Without them the retrieval still runs and still
-   writes its LaTeX tables; the plot helpers raise an :exc:`ImportError` naming
+   ``matplotlib`` and ``corner`` -- needed only for the corner plot, the trace
+   plot and the error map.  Without them the fit still runs and still writes
+   its LaTeX summary; the plot functions raise an :exc:`ImportError` naming
    what to install.
 
 ``retrieval``
@@ -78,8 +82,9 @@ Dependencies and optional extras
 ``dev``
    ``gasfir[inference,plots]`` plus ``pytest``, ``pytest-cov``, ``black``,
    ``isort``, ``flake8``, ``mypy``, ``pre-commit``, and ``scipy``.  The tests use
-   ``scipy`` as a reference for the quadrature.  The package imports it only
-   for the p-value of the validation ANOVA, which is NaN without it.
+   ``scipy`` as a reference for the quadrature.  The package uses it, when
+   installed, for the ANOVA p-value (NaN without it) and for cubic
+   interpolation in the error map (linear without it).
 
 ``docs``
    Sphinx, ``sphinx-rtd-theme``, ``sphinx-copybutton``, and ``myst-parser``.
@@ -87,41 +92,39 @@ Dependencies and optional extras
 Float64 is required
 -------------------
 
-The kernel integrates an oscillatory phase whose real part can span fourteen
-orders of magnitude before cancelling.  Float32 does not survive that.  The
-package sets ``jax_enable_x64`` on import.
+The kernel takes differences of large cumulative field integrals and divides
+them by small excursion times :math:`T`, which loses all precision in float32.
+GASFIR sets ``jax_enable_x64`` on import.
 
 .. warning::
 
-   Do **not** install ``jax-metal`` on Apple silicon.  It cannot do float64, so
-   the model silently computes noise.  Apple-silicon laptops run CPU-only, which
-   is fine -- one pulse on a 1M-element grid already saturates every core.
+   Do not install ``jax-metal`` on Apple silicon.  It has no float64, so the
+   results are wrong without any warning.  On Apple silicon GASFIR runs on the
+   CPU, where one pulse already uses every core.
 
-For a CUDA node, install ``jax[cuda12]`` (and ensure the GPU has full-rate
-float64 throughput, e.g. NVIDIA A100 / H100).
+On a CUDA node, install ``jax[cuda12]``.  The GPU needs full-rate float64, as
+on the NVIDIA A100 or H100; most consumer GPUs compute float64 much more
+slowly.
 
 Verifying the install
 ---------------------
 
-Verify the core package and inspect the hardware execution plan:
+Print the version, and the devices, cores and memory budget GASFIR detects:
 
 .. code-block:: bash
 
    python -c "import gasfir; print(gasfir.__version__); print(gasfir.detect().describe())"
 
-The second line prints what the execution planner detects on the machine --
-devices, cores, and the memory budget it will plan against:
-
 .. code-block:: text
 
+   2.0.0
    cpu: 1 device(s) x 1 process(es), 10 cores, 3.9 GB budget (psutil available memory)
 
-On a cluster that line is worth reading before submitting anything, because the
-memory figure drives every batching decision.  See :doc:`user_guide/retrieval`
-and :ref:`calibration`.
+On a cluster, check the memory budget: it sets how many pulses are evaluated
+at once (:ref:`calibration`).
 
 If you installed from source with ``[dev]``, run the test suite:
 
 .. code-block:: bash
 
-   pytest tests/ -m "not slow" -q
+   pytest -m "not slow"

@@ -5,7 +5,13 @@ and doubles as the template for wiring your own data in.
 
 A table needs the columns ``wavel`` (nm), ``intens`` (W/cm^2), ``cep`` (rad),
 ``Y`` (target), and a duration -- either ``FWHM_OC`` (optical cycles) or
-``fwhmau`` (atomic units).
+``fwhmau`` (atomic units).  An optional ``shape`` column names the envelope of
+the vector potential per row: ``"cos8"`` (the default), ``"cos4"`` and so on
+(``cosN`` is read as ``N``; a leading ``A``, as in SALMON's ``"Acos8"``, is
+accepted).
+
+:func:`load_yields` turns such a table into ``(pulses, Y)``, the input of
+:func:`gasfir.retrieval.fit`.
 
 ``vmap`` needs every pulse in a batch to live on the **same grid**, so
 :func:`build_dataset` builds one :class:`~gasfir.grids.Grid` whose window
@@ -15,6 +21,7 @@ contains every pulse's time interval and evaluates all of them on it, with one
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -61,13 +68,35 @@ def fwhm_au_from_row(row) -> float:
     raise KeyError("table needs either 'fwhmau' or 'FWHM_OC'")
 
 
+_SHAPE = re.compile(r"^\s*a?cos(\d+)\s*$", re.IGNORECASE)
+
+
+def envelope_power(shape, default: int = 8) -> int:
+    """Envelope power ``N`` from a shape name: ``"cos4"`` -> 4, ``"Acos8"`` -> 8.
+
+    A missing value (``None`` or NaN) gives ``default``.
+
+    Raises:
+        ValueError: For a shape that is not ``cosN``.
+    """
+    if shape is None or (isinstance(shape, float) and np.isnan(shape)):
+        return int(default)
+    m = _SHAPE.match(str(shape))
+    if not m:
+        raise ValueError(
+            f"unknown pulse shape {shape!r}; expected 'cosN', for example 'cos8'"
+        )
+    return int(m.group(1))
+
+
 def pulses_from_table(table, n_pol: int = 1, envelope_N: int = 8, ellipticity=0.0):
     """Build one :class:`~gasfir.pulses.CosNPulse` per row.
 
     Args:
-        table: DataFrame with ``wavel``, ``intens``, ``cep`` and a duration column.
+        table: DataFrame with ``wavel``, ``intens``, ``cep`` and a duration
+            column, and optionally ``shape`` (see :func:`envelope_power`).
         n_pol: Polarization components.
-        envelope_N: Envelope power (static).
+        envelope_N: Envelope power for rows without a ``shape``.
         ellipticity: Minor/major amplitude ratio; needs ``n_pol >= 2``.
 
     Returns:
@@ -75,6 +104,7 @@ def pulses_from_table(table, n_pol: int = 1, envelope_N: int = 8, ellipticity=0.
     """
     out = []
     for _, row in table.iterrows():
+        N = envelope_power(row["shape"], envelope_N) if "shape" in row else envelope_N
         fwhm_au = fwhm_au_from_row(row)
         w0 = AtomicUnits.wavelength_nm_to_omega_au(float(row["wavel"]))
         fwhm_cycles = float(fwhm_au) * w0 / (2.0 * np.pi)
@@ -84,7 +114,7 @@ def pulses_from_table(table, n_pol: int = 1, envelope_N: int = 8, ellipticity=0.
                 float(row["intens"]),
                 float(row["cep"]),
                 fwhm_cycles,
-                N=envelope_N,
+                N=N,
                 n_pol=n_pol,
                 ellipticity=ellipticity,
             )
@@ -100,6 +130,7 @@ def build_dataset(
     dt: float = 2.0,
     dT: float | str = "auto",
     n_pol: int | None = None,
+    sigma=None,
     relative_sigma: float = 1e-2,
     refine: int = 4,
     envelope_N: int = 8,
@@ -130,7 +161,10 @@ def build_dataset(
             about 150 nm.  Pass a float to pin it, for example to compare
             with v1's integer-snapped grid.
         n_pol: Polarization components.
-        relative_sigma: Uncertainty as a fraction of each target value.
+        sigma: Absolute uncertainty of each target, shape ``(n,)``.  Without
+            it, the uncertainty is ``relative_sigma`` times each target.
+        relative_sigma: Uncertainty as a fraction of each target value, used
+            when ``sigma`` is not given.
         refine: Quadrature refinement for the field integrals.
         envelope_N: Envelope power (used when ``table_or_pulses`` is a DataFrame).
         dT_target: Relative accuracy the ``"auto"`` dT aims for.  Ignored when
@@ -196,7 +230,14 @@ def build_dataset(
         if progress and (i + 1) % 20 == 0:
             print(f"    precomputed {i+1}/{len(pulses)} pulses", flush=True)
 
-    sigma = jnp.maximum(jnp.abs(target_arr) * relative_sigma, 1e-12)
+    if sigma is None:
+        sigma = jnp.maximum(jnp.abs(target_arr) * relative_sigma, 1e-12)
+    else:
+        sigma = jnp.broadcast_to(
+            jnp.asarray(sigma, dtype=jnp.float64), target_arr.shape
+        )
+        if not bool(jnp.all(sigma > 0)):
+            raise ValueError("sigma must be positive for every target")
     return Dataset(
         fields=stack_fields(per_pulse),
         grid=grid,
@@ -204,6 +245,36 @@ def build_dataset(
         sigma=sigma,
         table=table if table is not None else pulses,
     )
+
+
+def load_yields(table, n_pol: int = 1, envelope_N: int = 8):
+    """``(pulses, Y)`` from a table of pulse parameters and yields.
+
+    The input of :func:`gasfir.retrieval.fit`.  Rows without a yield are
+    dropped.
+
+    Args:
+        table: A DataFrame, or the path of a CSV file, with the columns
+            ``wavel`` (nm), ``intens`` (W/cm^2), ``cep`` (rad), ``FWHM_OC``
+            (intensity FWHM in optical cycles) or ``fwhmau`` (a.u.), ``Y``, and
+            optionally ``shape`` (``"cos8"`` by default, see
+            :func:`envelope_power`).
+        n_pol: Polarization components of the pulses.
+        envelope_N: Envelope power for rows without a ``shape``.
+
+    Returns:
+        ``(pulses, Y)``: a list of :class:`~gasfir.pulses.CosNPulse` and a
+        NumPy array of the yields, in table order.
+    """
+    import pandas as pd
+
+    if not hasattr(table, "iterrows"):
+        table = pd.read_csv(table)
+    if "Y" not in table:
+        raise ValueError("the table needs a 'Y' column with the yields")
+    table = table.dropna(subset=["Y"]).reset_index(drop=True)
+    pulses = pulses_from_table(table, n_pol=n_pol, envelope_N=envelope_N)
+    return pulses, table["Y"].to_numpy(dtype=float)
 
 
 def load_table(path: str | Path, drop_duplicates: bool = True):

@@ -4,14 +4,15 @@ API reference
 Generated from the docstrings in the source.  :doc:`toplevel` lists the
 names that can be imported from ``gasfir`` directly.
 
-The package is layered.  Reading in this order matches how a calculation flows:
+The modules, roughly from the inputs of a calculation to fitting:
 
 :doc:`units`
-   Atomic-unit and SI conversions.  Every input crosses this.
+   Conversions between atomic units and laboratory units (nm, W/cm², fs).
 
 :doc:`atomic_data`
-   NIST periodic-table ionization potentials, static polarizabilities, and target
-   lookup coherent with ``parameter_sets``.
+   Ionization potentials from the NIST tables and static polarizabilities.
+   :func:`~gasfir.atomic_data.get_ionization_potential` also accepts the names
+   of the published parameter sets and returns their stored ``E_g``.
 
 :doc:`normalization`
    Crystal unit cells (:class:`~gasfir.normalization.Cell`) and per-atom /
@@ -40,22 +41,27 @@ The package is layered.  Reading in this order matches how a calculation flows:
    Kernel to rate to probability, batched over pulses.
 
 :doc:`datasets`
-   A table of pulses to a ready-to-fit ``Dataset``.
+   Reading a table of pulses and yields into pulses and targets
+   (:func:`~gasfir.datasets.load_yields`, :func:`~gasfir.datasets.build_dataset`).
 
 :doc:`retrieval`
-   CMA-ES, least squares, sampling, and the reporting built on them.
+   Fitting (:func:`~gasfir.retrieval.fit`): CMA-ES, least squares and MCMC
+   sampling, validation on held-out pulses, and the report (corner and trace
+   plots, error map, LaTeX summary).
 
 :doc:`resources`
-   How wide to batch, and on which axis.
+   Detecting devices, cores and memory, and choosing how many pulses to
+   evaluate at once (:doc:`../examples/performance`).
 
 :doc:`keldysh`
-   Keldysh theory and the GASFIR generalisation of it.
+   Keldysh theory and the GASFIR rate for a monochromatic field
+   (:doc:`../theory/keldysh`).
 
 :doc:`quasistatic`
    The static and quasi-static limits, and ADK / Tong--Lin.
 
 :doc:`quadrature`
-   The oscillatory integrator and differentiable Simpson rules.
+   An integrator for oscillatory integrands (:func:`~gasfir.quadrature.integrate_oscillating`) and differentiable Simpson rules.
 
 .. toctree::
    :maxdepth: 1

@@ -11,3 +11,15 @@
 .wy-table-responsive table th {
     white-space: normal;
 }
+
+/* Wide display equations scroll sideways instead of running past the page. */
+div.math {
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+mjx-container[display="true"] {
+  overflow-x: auto;
+  overflow-y: hidden;
+  max-width: 100%;
+  padding: 2px 0;
+}

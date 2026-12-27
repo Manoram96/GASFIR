@@ -1,13 +1,11 @@
 Batching many pulses at once
 ============================
 
-You can pass a list of arbitrary pulse objects (even mixing different pulse shapes)
-directly to :func:`~gasfir.observables.ionization_rate_batch` and
-:func:`~gasfir.observables.ionization_probability_batch`.  If you do not supply a
-:class:`~gasfir.grids.Grid`, a shared grid covering all pulses in the list (with
-``dT="auto"``, set by the shortest spectral wavelength in the batch and capped
-at :data:`~gasfir.grids.DT_MAX`) is
-created automatically:
+:func:`~gasfir.observables.ionization_rate_batch` and
+:func:`~gasfir.observables.ionization_probability_batch` take a list of pulses,
+which may mix pulse shapes.  Without a :class:`~gasfir.grids.Grid` they build
+one shared grid that covers every pulse, with ``dT="auto"``
+(:ref:`choosing-dt-and-dT`):
 
 .. code-block:: python
 
@@ -31,9 +29,10 @@ created automatically:
    t, rates = ionization_rate_batch(pulses, "H_diabatic", return_time=True)
    P        = ionization_probability_batch(pulses, "H_diabatic")
 
-When evaluating the same pulse list across many parameter sets (e.g. during an
-optimisation or parameter sweep), precompute and stack the fields once with
-:func:`~gasfir.observables.prepare_batch` (optionally passing an explicit ``grid``):
+To evaluate the same pulses for many parameter sets, as in a fit or a
+parameter scan, compute and stack the fields once with
+:func:`~gasfir.observables.prepare_batch` (optionally passing your own
+``grid``):
 
 .. code-block:: python
 
@@ -42,21 +41,12 @@ optimisation or parameter sweep), precompute and stack the fields once with
    rates = ionization_rate_batch(fields_batch, grid, params, chunk_size="auto")
    P     = ionization_probability_batch(fields_batch, grid, params, chunk_size="auto")
 
-For tabular measurement or TDSE datasets, :func:`~gasfir.datasets.build_dataset`
-also accepts either a DataFrame (with columns ``wavel``, ``intens``, ``cep``,
-``FWHM_OC``, ``Y``) or a list of arbitrary pulse objects:
+``chunk_size="auto"`` sizes each ``vmap`` batch from the available memory.
 
-.. code-block:: python
-
-   from gasfir.datasets import build_dataset
-
-   ds = build_dataset(table, dt=2.0, dT="auto")
-   P  = ionization_probability_batch(ds.fields, ds.grid, params, chunk_size="auto")
-
-``dT="auto"`` picks the excursion step from the pulses' own power spectrum, but
-never coarser than :data:`~gasfir.grids.DT_MAX` (0.0625 a.u.), which keeps a small
-``a1`` resolved.  At the default accuracy target the cap is the binding limit
-for any wavelength above about 150 nm, so for optical and infrared pulses
-``"auto"`` gives 0.0625.  ``chunk_size="auto"`` sizes the ``vmap`` batch from
-the machine's available memory.  See
-:doc:`../user_guide/retrieval` for full details.
+A shared grid covers the longest pulse in the list, so a short pulse batched
+with a long one is evaluated on the longer grid.  On a CPU, batching saves
+little over calling the functions once per pulse; on a GPU, it is what keeps
+the device busy (see the performance figures on :doc:`../index`).  For a table
+of measured or simulated yields, :func:`~gasfir.datasets.load_yields`
+reads the pulses from the table, and :func:`~gasfir.retrieval.fit` groups
+them by duration and batches each group (:doc:`../user_guide/retrieval`).

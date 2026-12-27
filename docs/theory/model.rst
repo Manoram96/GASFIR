@@ -1,10 +1,10 @@
 The GASFIR model
 ================
 
-This page states the model that the code evaluates -- every symbol here maps
-onto a named quantity in :mod:`gasfir.kernel`, :mod:`gasfir.pulses`, and
-:mod:`gasfir.observables`.  The comparison with Keldysh and related analytical
-theories is in :doc:`keldysh`.
+This page states the model that :mod:`gasfir.kernel` evaluates, and its
+static and monochromatic limits, which :mod:`gasfir.quasistatic` and
+:mod:`gasfir.keldysh` compute.  The comparison with Keldysh and related
+analytical theories is in :doc:`keldysh`.
 
 The model
 ---------
@@ -15,8 +15,9 @@ an integral over the excursion half-time :math:`T`,
 .. math::
     \Gamma(t) = \int_{-\infty}^{\infty} K(t, T)\,\mathrm{d}T,
 
-with a kernel of the form (one polarization direction, isotropic medium,
-Stark term deferred to `The phase`_ below)
+with a kernel of the form (for linear polarization, :math:`m_\mathrm{eff} = 1`
+and :math:`\alpha_\mathrm{pol} = 0`; the general form is in `The phase`_
+below)
 
 .. math::
     K(t, T) = E_+ E_-\,
@@ -31,10 +32,10 @@ where :math:`E_g` is the ionization potential (or band gap),
         \frac{1}{2T}\int_{t-T}^{t+T} A^2(t')\,\mathrm{d}t'
         - \left(\frac{1}{2T}\int_{t-T}^{t+T} A(t')\,\mathrm{d}t'\right)^{\!2},
 
-is the **variance of the vector potential over the excursion window**
-:math:`[t-T,\, t+T]` -- the gauge-invariant quiver energy, which reduces to
-:math:`2U_p` (twice the ponderomotive energy) for a long monochromatic pulse,
-so :math:`2E_g + \sigma_A^2 \to 2(E_g + U_p)`.
+is the variance of the vector potential over the excursion window
+:math:`[t-T,\, t+T]`.  It does not change when a constant is added to
+:math:`A`, and for a long monochromatic pulse it is :math:`2U_p`, twice the
+ponderomotive energy, so that :math:`2E_g + \sigma_A^2 \to 2(E_g + U_p)`.
 
 The kernel is conjugate-symmetric in :math:`T`, so the code evaluates
 :math:`\Gamma(t) = 2\operatorname{Re}\int_0^\infty K\,\mathrm{d}T`
@@ -66,11 +67,11 @@ Comparing with the kernel above identifies :math:`g(t,T)` with this
 dipole-weighted momentum integral over the Volkov phase (up to constant
 normalization factors absorbed into :math:`a_0`).
 
-The integral closes analytically for particular dipole models (a Gaussian
-dipole; the hydrogenic form in limiting cases).  GASFIR's approach is to
-**generalize the analytically solvable special cases**: keep the exact
-two-time structure, give the closed-form momentum integral adjustable
-parameters, and fit those to reference data.  The GASFIR ansatz is
+For a Gaussian dipole the momentum integral has a closed form.  GASFIR keeps
+the two-time structure of the SFA exactly, takes the closed form of the
+Gaussian dipole, gives it adjustable parameters, and fits those to reference
+data (``derivations/anisotropic_gasfir_derivation.tex`` in the source
+repository).  The GASFIR ansatz is
 
 .. math::
     g(t,T) = \pi^{3/2}\, a_0\, \Theta^{3/2 + a_4}
@@ -100,8 +101,9 @@ the exponent of :math:`\Theta`, and :math:`a_5,\ a_6` weight the
 Field quantities
 ----------------
 
-Everything the kernel sees is built from the vector potential
-:math:`\mathbf{A}(t)` of the pulse (:mod:`gasfir.pulses`):
+The field enters the kernel through :math:`\mathbf{E}(t\pm T)` and through
+these window quantities of the vector potential :math:`\mathbf{A}(t)`, with
+:math:`\mathbf{E} = -\mathbf{A}'` (:mod:`gasfir.pulses`):
 
 .. math::
     \mathbf{u}(t,T) &= \mathbf{A}(t{+}T) - \mathbf{A}(t{-}T),
@@ -112,13 +114,16 @@ Everything the kernel sees is built from the vector potential
     \mathbf{v}(t,T) &= \mathbf{A}(t{+}T) + \mathbf{A}(t{-}T)
         - 2\bar{\mathbf{A}}(t,T),
 
-with the scalar combinations :math:`\xi_1 = \mathbf{u}\cdot\mathbf{u}/4` (the drift of the
-freed electron across the excursion) and :math:`\xi_2 = \mathbf{v}\cdot\mathbf{v}/4` (the
-deviation of the boundary values from the window average -- the non-adiabatic
-curvature of the excursion).  For a monochromatic field
-:math:`\xi_1 \propto \cos^2\omega t` peaks at the field maxima while
-:math:`\xi_2 \propto \sin^2\omega t` vanishes there, which separates their
-roles.
+and the scalar combinations :math:`\xi_1 = \mathbf{u}\cdot\mathbf{u}/4` and
+:math:`\xi_2 = \mathbf{v}\cdot\mathbf{v}/4`.  Since
+:math:`\mathbf{u} = -\int_{t-T}^{t+T}\mathbf{E}\,\mathrm{d}\tau`,
+:math:`\xi_1` is a quarter of the squared momentum the field transfers during
+the excursion.  :math:`\xi_2` measures how far the end values of
+:math:`\mathbf{A}` lie from its window average, which is non-zero only when
+the field changes during the excursion.  For a monochromatic field with cycle
+phase :math:`\theta` (see `Monochromatic (non-adiabatic) rate`_),
+:math:`\xi_1 \propto \cos^2\theta` is largest at the field maxima and
+:math:`\xi_2 \propto \sin^2\theta` vanishes there.
 
 The phase
 ---------
@@ -135,21 +140,22 @@ evaluated by the grid kernel is
 
 where
 
-* :math:`\overline{A^2} = M^{-1}_{jk}\,\frac{1}{2T}\int_{t-T}^{t+T} A_j A_k\,
-  \mathrm{d}\tau` and :math:`\bar A^2_{M} = \bar A_j M^{-1}_{jk} \bar A_k` are
-  the mass-weighted second moments whose difference gives the mass-weighted
+* :math:`\overline{A^2} = (m^{-1})_{jk}\,\frac{1}{2T}\int_{t-T}^{t+T} A_j A_k\,
+  \mathrm{d}\tau` and :math:`\bar A^2_{M} = \bar A_j (m^{-1})_{jk} \bar A_k`,
+  with the inverse effective-mass tensor :math:`m^{-1}`, are the
+  mass-weighted second moments; their difference is the mass-weighted
   variance :math:`\sigma_A^2`;
 * :math:`\Delta\!\int\! E^2_{\alpha} = \alpha_{jk} \int_{t-T}^{t+T} E_j E_k\,
-  \mathrm{d}\tau` is the Stark term, driven by the polarizability tensor
-  :math:`\alpha`;
+  \mathrm{d}\tau` is the Stark term.  :math:`\alpha` here is the
+  mass-weighted polarizability, :math:`\tfrac12(m^{-1}\alpha_\mathrm{pol}
+  + \alpha_\mathrm{pol} m^{-1})`;
 * the damping factor of the ansatz is placed in :math:`\phi` rather than in
   the pre-exponential (an equivalent split of the same :math:`K`).
 
-In an isotropic medium :math:`M^{-1} = \mathbb{1}/m_\mathrm{eff}` and
-:math:`\alpha = (\alpha_\mathrm{pol}/m_\mathrm{eff})\mathbb{1}`; full
-:math:`(3\times 3)` crystal tensors can be supplied through
-:func:`gasfir.pulses.contract_medium` to model tilted pulses in anisotropic
-solids.
+In an isotropic medium :math:`m^{-1} = \mathbb{1}/m_\mathrm{eff}` and
+:math:`\alpha = (\alpha_\mathrm{pol}/m_\mathrm{eff})\mathbb{1}`.  For an
+anisotropic solid, give ``m_eff`` and ``alpha_pol`` as :math:`3\times 3`
+tensors (`The parameters`_).
 
 The pre-exponential
 -------------------
@@ -165,11 +171,12 @@ with the polarization matrix
         - a_5\,\Theta^2 T^2\, v_j v_k
         - i\sqrt{a_5 a_6}\,\Theta\,T\,(u_j v_k - v_j u_k).
 
-For linear polarization (``n_pol == 1``) the contraction collapses to
-:math:`E_+ E_- (2\Theta - 4a_6\xi_1 - 4a_5\Theta^2T^2\xi_2)`; the final,
-antisymmetric term carries the helicity and is structurally zero for linear
-fields.  Linear, elliptical, and full 3-D fields share this unified formulation
-(:func:`gasfir.kernel.gasfir_M`).
+For linear polarization (``n_pol == 1``) the contraction reduces to
+:math:`E_+ E_- (2\Theta - 4a_6\xi_1 - 4a_5\Theta^2T^2\xi_2)`.  The last,
+antisymmetric term carries the helicity and is zero for linear fields.
+:func:`gasfir.kernel.gasfir_M` builds :math:`M` explicitly; the kernel
+evaluates the same contraction without forming it
+(:func:`gasfir.kernel.gasfir_bilinear`).
 
 The parameters
 --------------
@@ -177,14 +184,14 @@ The parameters
 ===============  ============================================================
 parameter        meaning
 ===============  ============================================================
-``a0``           Overall normalization, **per atom** (density times
+``a0``           Overall normalization, per atom (density times
                  Wigner--Seitz volume for solids).
 ``a1``           Gaussian dipole exponent (units of time; inverse squared
                  momentum width).  Sets the damping scale and the pole of
                  :math:`\Theta`.
 ``a2``           Weight of the drift damping :math:`\xi_1`.
-``a3``           Weight of the non-adiabatic damping :math:`\xi_2`; vanishes
-                 at the field maxima, active away from them.
+``a3``           Weight of the non-adiabatic damping :math:`\xi_2` (which
+                 vanishes at the maxima of a monochromatic field).
 ``a4``           Extra power on the pre-exponential factor :math:`\Theta`.
 ``a5``, ``a6``   Weights of the :math:`v_j v_k` and :math:`u_j u_k` terms of
                  :math:`M_{jk}`.
@@ -193,19 +200,12 @@ parameter        meaning
 ``alpha_pol``    Static polarizability (or a :math:`(3\times 3)` polarizability tensor).
 ===============  ============================================================
 
-All of these fields live on :class:`~gasfir.kernel.KernelParams` and are
-differentiable; fitted values for gases and solids are stored in
-:mod:`gasfir.parameter_sets`.  Both :class:`~gasfir.kernel.KernelParams` and
-:class:`~gasfir.parameter_sets.ParameterSet` accept scalar values as well as
-1-D principal diagonals or full :math:`(3\times 3)` crystal tensors for
-``m_eff`` and ``alpha_pol``, which are automatically projected into each
-pulse's polarization frame during evaluation (pre-projected fixed tensors can
-also be passed directly to :func:`~gasfir.observables.prepare` and
-:func:`~gasfir.pulses.contract_medium`).  For any linear pulse (``n_pol == 1``)
-along an arbitrary crystal direction, the :math:`(3\times 3)` tensor projects
-once per evaluation into a scalar (:math:`\hat{\mathbf{e}}^T \mathbf{M}^{-1} \hat{\mathbf{e}}`),
-preserving the fast 1-D scalar kernel reduction.  ``a5`` and ``a6`` default
-to ``1.0``, and no published set changes them.
+All of these are fields of :class:`~gasfir.kernel.KernelParams` and can be
+differentiated; the fitted values are in :mod:`gasfir.parameter_sets`.
+``m_eff`` and ``alpha_pol`` may be scalars, the three principal values, or
+:math:`3\times 3` tensors, which are projected onto each pulse's polarization
+directions.  ``a5`` and ``a6`` default to 1, and no published set changes
+them.
 
 Limits and reductions
 ---------------------
@@ -294,19 +294,23 @@ the excursion integrals over :math:`[t-T, t+T]` again evaluate in closed form
     \Delta\!\int\! E^2_\alpha &= \frac{\alpha_\mathrm{pol}}{m_\mathrm{eff}} E_0^2
         \left(T + \cos 2\theta\,\frac{\sin 2\omega T}{2\omega}\right).
 
-All five moments reduce smoothly to :func:`~gasfir.quasistatic.static_moments`
-as :math:`\omega \to 0`.  Unlike the static limit, :math:`\bar A` and :math:`v`
-carry an explicit :math:`\sin\theta` factor: they vanish identically at the
-field maxima (:math:`\theta = 0`), where only :math:`\xi_1 = u^2/4` contributes,
-and activate away from the field maxima, where :math:`\xi_2 = v^2/4` brings in
-the non-adiabatic damping parameter :math:`a_3`.
+As :math:`\omega \to 0`, :math:`u`, :math:`v`, the variance
+:math:`\overline{A^2} - \bar A^2` and the Stark term reduce to the static
+values (:func:`~gasfir.quasistatic.static_moments`); :math:`\bar A` and
+:math:`\overline{A^2}` on their own grow as :math:`1/\omega`.  Unlike the static limit, :math:`\bar A` and :math:`v`
+carry a factor :math:`\sin\theta`: they vanish at the field maxima
+(:math:`\theta = 0`), where only :math:`\xi_1 = u^2/4` contributes.  Away
+from the maxima, :math:`\xi_2 = v^2/4` is non-zero and brings in the
+non-adiabatic damping parameter :math:`a_3`.
 
 Evaluating the saddle-point condition :math:`\partial_T \phi(t, T_s(t)) = 0` at
 each phase :math:`\theta` yields the sub-cycle non-adiabatic rate
 (:func:`gasfir.keldysh.instantaneous_rate` and
-:func:`gasfir.quasistatic.monochromatic_rate`).  Because the monochromatic rate
-is even and periodic in :math:`\theta`, integrating by continuation across the
-quarter cycle :math:`\theta \in [0, \pi/2]` yields the cycle-averaged rate
+:func:`gasfir.quasistatic.monochromatic_rate`).  The rate is even in
+:math:`\theta` and unchanged by :math:`\theta \to \theta + \pi`, so the
+cycle average is :math:`2/\pi` times the integral over the quarter cycle
+:math:`\theta \in [0, \pi/2]`, with :math:`T_s(\theta)` followed by
+continuation from :math:`\theta = 0`
 (:func:`gasfir.keldysh.cycle_averaged_rate`).  See :doc:`keldysh` for the
 step-by-step monochromatic saddle-point derivation and comparison with Keldysh,
 ADK, PPT, Tong--Lin, and Yudin--Ivanov theories.
@@ -324,7 +328,7 @@ grid kernel :math:`(f, \phi)`          :func:`gasfir.kernel.kernel_matrices`
 :math:`\Gamma(t)`, :math:`P`           :func:`gasfir.observables.ionization_rate`,
                                        :func:`gasfir.observables.ionization_probability`
 static / monochromatic moments         :mod:`gasfir.quasistatic`
-saddle solver (arbitrary kernels)      :func:`gasfir.quasistatic.solve_saddle`
+saddle solver (Newton, autodiff)       :func:`gasfir.quasistatic.solve_saddle`
 sub-cycle & cycle-averaged rates       :mod:`gasfir.keldysh`
 ADK / Tong--Lin references             :func:`gasfir.quasistatic.adk_rate`,
                                        :func:`gasfir.quasistatic.tong_lin_rate`

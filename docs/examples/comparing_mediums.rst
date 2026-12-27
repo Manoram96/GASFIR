@@ -1,17 +1,17 @@
-Comparing mediums efficiently
-=============================
+Comparing media
+===============
 
-Calling :func:`~gasfir.observables.rate_from_pulse` or :func:`~gasfir.observables.probability_from_pulse`
-directly is ideal when a pulse only needs to be evaluated for a single medium,
-because it builds the time grid and integrates the pulse's vector potential and
-electric field on the fly.
+:func:`~gasfir.observables.rate_from_pulse` and
+:func:`~gasfir.observables.probability_from_pulse` build the time grid and
+compute the pulse's field integrals on every call.  For one medium that is the
+simplest route.
 
-When you want to **compare multiple materials** (such as ``"Argon_SAE"`` and
-``"H_diabatic"``) under the **exact same laser pulse**, recomputing the pulse's
-field integrals for each medium is unnecessary work.  Instead, precompute the
-grid and field integrals **once** with :class:`~gasfir.grids.Grid` and
-:func:`~gasfir.observables.prepare`, and pass the cached ``fields`` to
-:func:`~gasfir.observables.ionization_rate` and :func:`~gasfir.observables.ionization_probability`:
+The field integrals depend only on the pulse and the grid, not on the medium.
+To compare several media, such as ``"H_diabatic"`` and ``"Argon_SAE"``, in the
+same pulse, build the :class:`~gasfir.grids.Grid` and compute the fields once
+with :func:`~gasfir.observables.prepare`, then pass them to
+:func:`~gasfir.observables.ionization_rate` and
+:func:`~gasfir.observables.ionization_probability` for each medium:
 
 .. code-block:: python
 
@@ -31,7 +31,7 @@ grid and field integrals **once** with :class:`~gasfir.grids.Grid` and
    t_min, t_max = pulse.time_interval()
    grid = Grid(t_min=t_min, t_max=t_max, dt=2.0, dT=0.25)
 
-   # 1. Precompute the pulse field integrals ONCE:
+   # 1. Compute the field integrals once:
    fields = prepare(pulse, grid)
 
    # 2. Evaluate sub-cycle rates and probabilities for Hydrogen and Argon:
@@ -59,21 +59,26 @@ grid and field integrals **once** with :class:`~gasfir.grids.Grid` and
    :alt: Sub-cycle ionization rates for Hydrogen (H_diabatic) and Argon (Argon_SAE) in an 800 nm, 1.2e14 W/cm^2 cos^8 pulse
    :align: center
 
-The same caching mechanism also greatly increases efficiency when **varying or
-fitting the medium parameters** (``a0..a6, m_eff, alpha_pol``) across hundreds
-or thousands of optimiser steps on a fixed pulse or dataset (see :doc:`../user_guide/retrieval`
-for full details on parameter fitting).
+Most of the cost is in the first evaluation: computing the fields and
+compiling the kernel for the grid.  Every further medium on the same pulse
+reuses both, so comparing the sub-cycle dynamics of different media is fast.
+On a MacBook Air (Apple M4), for the pulse above, ``prepare`` takes 0.22 s and
+the first ``ionization_rate`` 0.56 s, including compilation; each further
+medium (Argon, helium, neon) then takes about 12 ms.
 
-Here the four objects play distinct roles:
+Because the fields do not depend on any medium parameter (``a0`` to ``a6``,
+``m_eff``, ``alpha_pol``), a fit computes them once and reuses them at every
+step (:doc:`../user_guide/retrieval`).
 
-* **Pulse** -- defines :math:`\mathbf{A}(t)` in time.
-* **Grid** (:class:`~gasfir.grids.Grid`) -- the ``(T, t)`` lattice of ionization moments
-  ``t`` (spaced by ``dt``) and excursion half-times ``T`` (spaced by ``dT``).
-  ``dt`` must be an integer multiple of ``dT`` so the kernel can gather field
-  samples at :math:`t \pm T` by integer index offset.
-* **Fields** (:func:`~gasfir.observables.prepare`) -- precomputes :math:`\mathbf{A}`,
-  :math:`\mathbf{E}`, :math:`\int \mathbf{A}\,\mathrm{d}t`,
-  :math:`\int A_i A_j\,\mathrm{d}t`, and :math:`\int E_i E_j\,\mathrm{d}t` on the
-  dense grid once.
-* **KernelParams** (:class:`~gasfir.kernel.KernelParams`) -- the medium parameters
-  evaluated by the compiled ``(n_T, n_t)`` kernel hot loop.
+The calls above use four objects:
+
+* the pulse, which defines :math:`\mathbf{A}(t)`;
+* the :class:`~gasfir.grids.Grid`, the ionization moments ``t`` (spaced by
+  ``dt``) and excursion half-times ``T`` (spaced by ``dT``); see
+  :ref:`choosing-dt-and-dT`;
+* the fields returned by :func:`~gasfir.observables.prepare`:
+  :math:`\mathbf{A}`, :math:`\mathbf{E}`, :math:`\int \mathbf{A}\,\mathrm{d}t`,
+  :math:`\int A_i A_j\,\mathrm{d}t` and :math:`\int E_i E_j\,\mathrm{d}t` on
+  the grid;
+* the medium parameters, a parameter-set name or a
+  :class:`~gasfir.kernel.KernelParams`.

@@ -1,252 +1,254 @@
 Validation
 ==========
 
-When a parameter set is fitted on a limited slice of laser conditions, a single
-in-sample :math:`\chi^2` does not indicate how well the parameters transfer to
-other pulse durations, intensities, carrier-envelope phases (CEPs), or
-wavelengths.  :mod:`gasfir.retrieval` provides stratified out-of-sample
-validation tools (:func:`~gasfir.retrieval.residual_metrics`,
-:func:`~gasfir.retrieval.cross_tabulate`,
-:func:`~gasfir.retrieval.format_cross_table`,
-:func:`~gasfir.retrieval.format_validation_report`,
-:func:`~gasfir.retrieval.generate_validation_heatmap`,
-:func:`~gasfir.retrieval.generate_validation_latex`, and
-:func:`~gasfir.retrieval.anova_oneway`) to break down prediction accuracy across
-physical regimes.
+A fit reports :math:`\chi^2` on the pulses it was fitted to.  That number does
+not say how well the parameters predict other pulses: other durations,
+intensities, carrier-envelope phases (CEPs) or wavelengths.  To find out, fit a
+small part of the data, predict the rest with the result, and compare.
 
-Fit slice vs. held-out validation set
--------------------------------------
+Fit a part, predict the rest
+----------------------------
 
-The validation workflow is illustrated below using the published hydrogen
-parameter set ``H_diabatic`` evaluated against the full 3-D TDSE benchmark
-table (``H_TDSE.csv``):
+Split the table into the pulses to fit and the pulses to hold out, and pass
+the held-out ones to :func:`~gasfir.retrieval.fit` as ``validation``.  For the
+hydrogen TDSE table:
+
+.. code-block:: python
+
+   import numpy as np
+   import pandas as pd
+   from gasfir.datasets import load_yields
+   from gasfir.retrieval import fit
+   from gasfir.units import AtomicUnits
+
+   table = pd.read_csv("H_TDSE.csv").dropna(subset=["Y"])
+
+   # leave out pulses that need two photons or fewer (E_g / omega <= 2)
+   omega = AtomicUnits.wavelength_nm_to_omega_au(table.wavel.to_numpy())
+   table = table[0.5 / omega > 2]
+
+   # fit 51 pulses: 200-1200 nm in 20 nm steps, 2 cycles, 8e13 W/cm^2, CEP 0
+   in_fit = (np.isclose(table.wavel % 20, 0) & np.isclose(table.intens, 8e13)
+             & (table.FWHM_OC == 2) & np.isclose(table.cep, 0))
+
+   pulses, Y = load_yields(table[in_fit])
+   held_out = load_yields(table[~in_fit])      # the other 2230 pulses
+
+   result = fit(pulses, Y, "H_diabatic", validation=held_out)
+
+``fit`` predicts every held-out pulse with the fitted parameters and prints the
+error by group, the training pulses first as a baseline:
+
+.. code-block:: text
+
+     out-of-sample validation
+       data subset                                     N  rel. RMSE
+       Training data (baseline)                       51      21.0%
+       All validation                               2230      24.5%
+       gamma < 1 (I > 1.1e14 W/cm^2 at 800 nm)       692      23.3%
+       gamma >= 1 (I <= 1.1e14 W/cm^2 at 800 nm)    1538      25.0%
+       photon order < 4                              376      36.5%
+       photon order >= 4                            1854      21.2%
+       FWHM = 1 cycles                               880      21.7%
+       FWHM = 2 cycles                               751      25.6%
+       FWHM = 3 cycles                               599      26.7%
+
+These numbers are for the published hydrogen set, computed from the
+predictions stored with the thesis fit (``Data/withFit/tRecX_data_with_fit.csv``
+in the source repository).  ``phases=""`` validates a published set this way
+without refitting it.
+
+``rel. RMSE`` is the root-mean-square relative error of the predictions,
+:math:`|P - Y|/Y`.  Here 51 pulses at one intensity and duration predict the
+other 2230 to within 24.5 %, close to the 21.0 % on the fitted pulses.
+
+The groups split the held-out pulses by regime, which works for any medium:
+
+* the Keldysh parameter :math:`\gamma = \omega\sqrt{2E_g}/E_0`, below 1
+  (tunnelling) and above (multiphoton).  The bracket gives the intensity at
+  which :math:`\gamma = 1` for 800 nm; at other wavelengths it scales as
+  :math:`\lambda^{-2}`;
+* the photon order :math:`E_g/\omega`, the number of photons needed to
+  ionize, below and above 4;
+* the pulse duration, when the pulses have several;
+* for a solid, also the excited electron density (below :math:`10^{-3}`, from
+  :math:`10^{-3}` to 10, and above 10 per nm³), which shows when the valence
+  band is depleted.
+
+For hydrogen the error hardly depends on :math:`\gamma` or the duration; it is
+largest for pulses that need fewer than four photons (36.5 %).
+
+The relative error of every pulse
+---------------------------------
+
+The fit also draws the relative error :math:`|P - Y|/Y` of every pulse, fitted
+and held out, against wavelength and intensity, one panel per duration
+(:func:`~gasfir.retrieval.generate_error_map`).  For the hydrogen fit above:
+
+.. image:: ../_static/val_H_error_map.png
+   :alt: Relative error of the hydrogen fit for 1-, 2- and 3-cycle pulses against wavelength and intensity; the 51 fitted pulses are marked at 0.8e14 W/cm2 in the 2-cycle panel
+   :align: center
+
+Each line is one intensity, coloured by the relative error and interpolated
+between the pulses.  The black ticks are the fitted pulses.  The error stays
+low far from them, at other durations and intensities; it is largest at the
+shortest wavelengths, where only two to four photons are needed.
+
+Other groups
+------------
+
+``result.val_predictions`` holds the held-out pulses, their data ``Y``, the
+predictions ``P`` and the uncertainties ``sigma``.
+:func:`~gasfir.retrieval.residual_metrics` gives the error of any subset, so
+any other grouping is a short loop:
+
+.. code-block:: python
+
+   from gasfir.retrieval import pulse_table, residual_metrics
+
+   v = result.val_predictions
+   t = pulse_table(v["pulses"])          # wavelength, intensity, FWHM, CEP
+   r = (v["P"] - v["Y"]) / v["sigma"]
+
+   for name, mask in [
+       ("CEP = 0", np.isclose(t.cep, 0)),
+       ("CEP != 0", ~np.isclose(t.cep, 0)),
+       ("< 400 nm", t.wavel < 400),
+   ]:
+       m = residual_metrics(r[mask], v["sigma"][mask], v["Y"][mask])
+       print(f"{name:10s} N={m['N']:5d}  RMS {m['rms_rel_pct']:.1f} %  "
+             f"bias {m['bias_rel']:+.1f} %")
+
+``residual_metrics`` also returns the median, the 90th percentile and the
+largest relative error, the RMS of the worst 10 and 20 % of the pulses, and the
+mean signed error (``bias_rel``), which is positive when the model predicts too
+much.
+
+Is the posterior well determined?
+---------------------------------
+
+The validation table says how well the fitted parameters predict new pulses.
+The sampling phase of the fit (:doc:`fit_sampling`) answers a different
+question: how well the data pin down each parameter, and which parameters
+trade off against each other.  Two plots show this, and ``fit`` writes both.
+The examples are from the argon (SAE) fit in the GASFIR thesis, with
+:math:`E_g` fixed and :math:`a_0`–:math:`a_3` sampled.
+
+The trace plot
+~~~~~~~~~~~~~~
+
+:func:`~gasfir.retrieval.generate_trace_plot` draws every walker against step
+number, one panel per parameter:
+
+.. image:: ../_static/val_Ar_trace.png
+   :alt: Trace plot of the argon fit: the walkers for a0 to a3 over 3000 steps, starting in a tight bundle and spreading into a stationary band within about 200 steps
+   :align: center
+
+Check two things:
+
+* **Burn-in.**  The walkers start in a tight bundle around the
+  Levenberg–Marquardt optimum and spread out.  After that the band should stay
+  at the same height and width.  Here that takes about 200 steps; the sampler
+  discards the start before computing the posterior.
+* **Mixing.**  Each walker should cross the whole band many times.  In
+  :math:`a_3` they do, step after step.  In :math:`a_0`, :math:`a_1` and
+  :math:`a_2` the walkers drift slowly, over hundreds of steps: these
+  parameters are correlated (see the corner plot), so the sampler needs a
+  longer chain to cover them.  The sampler estimates this from the
+  autocorrelation time and extends the chain until it is 50 times longer.  A
+  band that still drifts up or down at the end, or walkers stuck apart from
+  the rest, means the chain has not converged: resume it
+  (:ref:`resuming-a-chain`).
+
+The corner plot
+~~~~~~~~~~~~~~~
+
+:func:`~gasfir.retrieval.generate_publication_corner` draws the posterior of
+each parameter (the diagonal) and of each pair (below the diagonal), with the
+adopted values and the correlation matrix beside it:
+
+.. image:: ../_static/val_Ar_corner.png
+   :alt: Corner plot of the argon fit for a0 to a3, with the adopted values and the correlation matrix; a0, a1 and a2 are strongly correlated, a3 is independent
+   :align: center
+
+How to read it:
+
+* **The diagonal.**  Each histogram is the posterior of one parameter; the
+  title gives the median and the 16th and 84th percentiles, and the dashed
+  lines mark them.  A single peak well inside its box means the data determine
+  the parameter.  A histogram cut off at one side means the parameter sits on
+  its bound and the box, not the data, sets its value.  Two peaks mean two
+  solutions fit equally well.
+* **The pairs.**  The contours enclose 39, 86 and 99 % of the samples.  Round
+  contours, as for :math:`a_3` with any other parameter, mean the two are
+  determined independently.  A narrow tilted ellipse, as for :math:`a_0`,
+  :math:`a_1` and :math:`a_2`, means the data fix a combination of them but
+  not each one: raise one and the others compensate.  The error bar of each
+  alone is then much larger than the error on the combination, and the
+  parameters should be quoted together, with their correlations.  A curved
+  ridge (a banana) means the error bars from the local fit
+  (:doc:`fit_local`), which assume an ellipse, are wrong; use the posterior
+  percentiles instead.
+* **The red lines.**  They mark the adopted values.  They should sit inside
+  the darkest contour.  If they do not, the best fit and the bulk of the
+  posterior disagree, usually because the posterior is skewed or has more
+  than one peak.
+* **The correlation matrix.**  Values near :math:`\pm 1` are the tilted
+  ellipses in numbers.  For argon, :math:`a_1` and :math:`a_2` have
+  :math:`-0.99`: the data constrain a combination of the two.
+
+For argon the fit is good: every parameter has a single peak inside its box,
+the chain has converged, and the one strongly correlated group
+(:math:`a_0`, :math:`a_1`, :math:`a_2`) is reported with its correlations in
+the fit summary.  The published values (``Ar_SAE``: 16.4, 4.4, 2.8, 2.6) lie inside the
+68 % intervals.
+
+.. _fit-outputs:
+
+What the fit writes
+-------------------
+
+At the end of a fit, :func:`~gasfir.retrieval.fit` writes to ``output_dir``
+(by default a folder named after the medium) what GASFIR 1.x wrote, and what
+Appendix C of the GASFIR thesis shows for each medium
+(:func:`~gasfir.retrieval.write_fit_report`):
+
+========================================  =====================================
+file                                      content
+========================================  =====================================
+``<medium>_fit_summary.tex``              a LaTeX section: the parameters with
+                                          their starting values and
+                                          uncertainties, the validation table
+                                          above, the correlation matrix, and
+                                          the figures
+``<medium>_publication_corner.pdf``       the posterior of every fitted
+                                          parameter and pair, with the adopted
+                                          values and the correlation matrix
+                                          (after sampling)
+``<medium>_trace.pdf``                    the walkers against step (after
+                                          sampling)
+``<medium>_error_map.pdf``                the figure above
+``<medium>_result.json``                  the result, for
+                                          :func:`~gasfir.retrieval.load_result`
+``chain_<medium>.h5``                     the chain, for resuming
+                                          (:doc:`fit_sampling`)
+========================================  =====================================
+
+``\input`` the summary into a document that loads ``booktabs``, ``graphicx``
+and ``siunitx``.  ``report=False`` writes nothing.
+
+In the fit driver
+-----------------
+
+``benchmarks/scan_retrieval.py``, in the source repository, runs the same
+split for the bundled media.  ``load_scan()`` selects the fit slice (one
+intensity, 2 cycles, CEP 0, a 20 nm wavelength grid) and returns everything
+else as the held-out set, after dropping pulses with
+:math:`E_g/\omega \le 2` (``MIN_PHOTON_ORDER``).  ``strata()`` lists the
+groups it reports, as ``(name, mask)`` pairs, and each is scored with
+``residual_metrics`` as in the loop above.  To validate the published set
+without refitting:
 
 .. code-block:: bash
 
    python benchmarks/scan_retrieval.py --medium H --validate-published H_diabatic
-
-This command partitions the physical multiphoton subset of the reference table
-into:
-
-1. **In-sample fit slice (51 pulses):** wavelengths from 200 to 1200 nm in
-   20 nm steps (``200, 220, ..., 1200 nm``) at a fixed 2-cycle FWHM duration,
-   peak intensity :math:`I = 8 \times 10^{13}\,\mathrm{W/cm^2}`, and
-   :math:`\varphi = 0` (in-sample :math:`\chi^2_\nu = 492.93`, RMS relative
-   error: **22.2%**).
-2. **Held-out validation set (2,230 pulses):** all remaining multiphoton pulses
-   in the TDSE dataset (:math:`E_g/\omega > 2`), spanning 1-, 2-, and 3-cycle
-   durations, 36 peak intensities (:math:`3.1\times 10^{13}\text{--}1.6\times 10^{14}\,\mathrm{W/cm^2}`),
-   wavelengths from 184 to 1200 nm, and 5 CEPs (overall held-out
-   :math:`\chi^2_\nu = 614.34`, ratio :math:`1.25\times` relative to in-sample).
-
-.. note::
-
-   **Sub-two-photon threshold cutoff (** :math:`E_g/\omega > 2` **):** The raw
-   hydrogen TDSE table extends down to 50 nm (:math:`E_g/\omega \approx 0.55`).
-   Because GASFIR describes strong-field barrier and multiphoton ionization
-   rather than direct single-photon or near-threshold sub-two-photon
-   absorption, evaluating it on :math:`E_g/\omega \le 2` pulses is unphysical.
-   All 73 pulses with :math:`E_g/\omega \le 2` (:math:`50\text{--}178\,\mathrm{nm}`
-   in hydrogen) are therefore excluded upfront (``MIN_PHOTON_ORDER = 2.0``),
-   restricting the benchmark to the physical multiphoton and tunneling regime
-   (:math:`E_g/\omega \in [2.02, 13.17]`).
-
-Error metrics
--------------
-
-For each pulse :math:`i` with predicted ionization probability :math:`P_i` and
-reference target :math:`Y_i`, :func:`~gasfir.retrieval.residual_metrics`
-computes the signed percentage relative error
-
-.. math::
-
-   \varepsilon_i = 100\% \times \frac{P_i - Y_i}{Y_i},
-
-and summarizes its distribution over any boolean subset (*stratum*) of pulses:
-
-===============  =======================  ======================================================================
-column           key in metric dict       definition
-===============  =======================  ======================================================================
-``N``            ``N``                    Number of held-out pulses in the stratum.
-``RMS %``        ``rms_rel_pct``          Root-mean-square relative error
-                                          :math:`\sqrt{\frac{1}{N}\sum_{i=1}^N \varepsilon_i^2}`.
-``worst20%``     ``rms_rel_pct_worst20``  RMS relative error over the worst 20% of pulses in the stratum
-                                          (measures tail outliers masked by the overall RMS).
-``worst10%``     ``rms_rel_pct_worst10``  RMS relative error over the worst 10% of pulses in the stratum.
-``med %``        ``median_abs_rel``       Median absolute relative error
-                                          :math:`\mathrm{median}(|\varepsilon_i|)`.
-``p90 %``        ``p90_abs_rel``          90th percentile of :math:`|\varepsilon_i|`.
-``bias %``       ``bias_rel``             Mean signed relative error
-                                          :math:`\frac{1}{N}\sum_{i=1}^N \varepsilon_i`
-                                          (:math:`> 0` indicates systematic over-prediction,
-                                          :math:`< 0` systematic under-prediction).
-===============  =======================  ======================================================================
-
-One-dimensional stratified summary
-----------------------------------
-
-Each row below slices the 2,230 held-out pulses along a single physical axis
-(rows across different groups overlap because every grouping partitions the same
-held-out pool):
-
-======================================  ======  =========  ============  ============  =========  =========  ==========
-stratum                                 ``N``   ``RMS %``  ``worst20%``  ``worst10%``  ``med %``  ``p90 %``  ``bias %``
-======================================  ======  =========  ============  ============  =========  =========  ==========
-**ALL held out**                        2230    24.8       44.9          53.4          16.9       38.6       +9.1
-**Interleaved 10 nm (fit slice)**       50      18.6       33.3          39.3          10.6       27.8       -5.1
-*By pulse duration*
-1-cycle                                 880     22.3       40.1          47.5          15.3       36.4       +12.4
-2-cycle                                 751     25.9       45.5          53.9          19.3       38.6       +9.4
-3-cycle                                 599     26.8       49.8          59.9          16.2       39.9       +3.9
-*By Keldysh parameter*
-:math:`\gamma < 1` (tunneling)          692     23.7       39.2          43.3          18.9       37.2       +19.4
-:math:`\gamma \ge 1` (multiphoton)      1538    25.3       47.3          57.2          16.0       39.5       +4.5
-*By peak intensity*
-:math:`I = I_{\mathrm{fit}}`            252     19.7       37.9          46.4          10.5       32.8       -3.7
-:math:`I < 10^{14}\,\mathrm{W/cm^2}`    804     21.5       40.5          48.7          13.0       37.3       -4.0
-:math:`I \ge 10^{14}\,\mathrm{W/cm^2}`  1426    26.5       46.8          55.7          19.4       38.8       +16.5
-*By carrier-envelope phase*
-:math:`\varphi = 0`                     2118    24.7       44.7          53.1          16.8       38.4       +8.8
-:math:`\varphi \neq 0`                  112     26.8       48.7          56.1          19.0       46.8       +15.0
-*By photon order* (:math:`E_g/\omega`)
-2--4 photons                            376     37.1       67.4          80.9          25.2       57.2       +9.6
-4--6 photons                            462     21.5       38.5          44.5          14.6       36.8       -4.9
-:math:`> 6` photons                     1392    21.4       36.6          41.4          16.2       34.9       +13.7
-*By wavelength*
-:math:`< 400\,\mathrm{nm}`              439     36.2       65.0          78.0          25.6       54.5       +7.8
-:math:`400\text{--}800\,\mathrm{nm}`    1013    21.3       37.7          43.4          15.1       35.9       +4.1
-:math:`\ge 800\,\mathrm{nm}`            778     20.8       34.9          39.0          16.4       33.2       +16.4
-======================================  ======  =========  ============  ============  =========  =========  ==========
-
-Key takeaways from the marginal table:
-
-* **Overall generalization (24.8% RMS):** Across all 2,230 held-out pulses,
-  the held-out error stays close to the 51-pulse in-sample RMS (22.2%), with
-  median error **16.9%** and no runaway outlier tail (``worst10%`` = **53.4%**).
-* **In-slice wavelength interpolation:** The 50 intermediate wavelengths
-  (``210, 230, ..., 1190 nm`` at the training intensity, duration, and CEP)
-  achieve **18.6% RMS error**, confirming smooth interpolation between training
-  points.
-* **Uniform performance across durations and CEPs:** 1-, 2-, and 3-cycle pulses
-  all hold **22.3--26.8% RMS** (with 1-cycle slightly outperforming longer
-  pulses), and non-zero CEPs match zero-CEP accuracy (**26.8%** vs. **24.7%**).
-* **Regime boundaries:** At photon orders :math:`> 4` (or wavelengths
-  :math:`\ge 400\,\mathrm{nm}`), the RMS error stabilizes at **~21%**; error
-  rises modestly to **37.1% RMS** in the lowest-order :math:`2\text{--}4`-photon
-  UV band.
-
-2-D cross-tabulation: duration vs. Keldysh regime
--------------------------------------------------
-
-:func:`~gasfir.retrieval.cross_tabulate` breaks down each metric simultaneously
-by pulse duration (rows) and Keldysh parameter :math:`\gamma = \omega\sqrt{2E_g}/E_0`
-(columns), using edges ``(1.0, 2.0, 5.0)`` to resolve tunneling (:math:`\gamma < 1`),
-intermediate non-adiabatic tunneling (:math:`1 \le \gamma < 2`), multiphoton
-(:math:`2 \le \gamma < 5`), and deep multiphoton (:math:`\gamma \ge 5`):
-
-============  ======================  ========================  ========================  =====================  ==========
-duration      :math:`\gamma < 1`      :math:`1 \le \gamma < 2`  :math:`2 \le \gamma < 5`  :math:`\gamma \ge 5`   **all**
-============  ======================  ========================  ========================  =====================  ==========
-**1-cycle**   20.9% (*N* = 242)       17.6% (*N* = 400)         29.4% (*N* = 233)         31.1% (*N* = 5)        **22.3%**
-**2-cycle**   27.1% (*N* = 246)       19.0% (*N* = 340)         34.9% (*N* = 165)         -- (*N* = 0)           **25.9%**
-**3-cycle**   22.4% (*N* = 204)       20.1% (*N* = 270)         41.9% (*N* = 125)         -- (*N* = 0)           **26.8%**
-**all**       **23.7%** (*N* = 692)   **18.8%** (*N* = 1010)    **34.5%** (*N* = 523)     **31.1%** (*N* = 5)    **24.8%**
-============  ======================  ========================  ========================  =====================  ==========
-
-Cells marked ``--`` contain no pulses in the reference dataset.  Notice that
-every populated regime sits in the **17.6--41.9%** range, with peak accuracy in
-the intermediate :math:`1 \le \gamma < 2` transition (**18.8% RMS**) and a
-gradual negative bias (:math:`-12.2\%`) emerging only for multi-cycle pulses in
-the :math:`2 \le \gamma < 5` multiphoton band.
-
-.. image:: ../_static/val_H_rms_heatmap.png
-   :alt: RMS relative error in percent, duration against Keldysh gamma, for the published hydrogen set on the held-out TDSE table
-   :align: center
-
-.. image:: ../_static/val_H_rms_worst10_heatmap.png
-   :alt: RMS relative error of the worst 10 percent of pulses per cell
-   :align: center
-
-Testing for systematic bias across axes (one-way ANOVA)
--------------------------------------------------------
-
-While ``RMS %`` measures overall error magnitude, ``bias %`` (mean signed
-relative error) measures whether the model systematically over- or
-under-predicts in a given regime.  :func:`~gasfir.retrieval.anova_oneway` runs a
-one-way analysis of variance on the signed relative error :math:`\varepsilon_i`
-across the non-overlapping bins of each physical coordinate, testing whether the
-mean signed bias varies significantly across bins compared to the within-bin
-scatter:
-
-.. list-table::
-   :header-rows: 1
-
-   * - axis
-     - per-bin mean signed bias (``bias %``)
-     - :math:`F`-statistic
-     - :math:`p`-value
-   * - **Photon order**
-     - 2--4: +9.6%, 4--6: -4.9%, :math:`>6`: +13.7%
-     - :math:`F(2, 2227) = 125.8`
-     - :math:`1.75 \times 10^{-52}`
-   * - **Keldysh** :math:`\gamma`
-     - :math:`<1`: +19.4%, :math:`1\text{--}2`: +5.7%, :math:`2\text{--}5`: +1.9%, :math:`\ge 5`: +28.4%
-     - :math:`F(3, 2226) = 79.2`
-     - :math:`1.06 \times 10^{-48}`
-   * - **Wavelength**
-     - :math:`<400\,\mathrm{nm}`: +7.8%, :math:`400\text{--}800\,\mathrm{nm}`: +4.1%, :math:`\ge 800\,\mathrm{nm}`: +16.4%
-     - :math:`F(2, 2227) = 66.7`
-     - :math:`7.68 \times 10^{-29}`
-   * - **Duration**
-     - 1-cycle: +12.4%, 2-cycle: +9.4%, 3-cycle: +3.9%
-     - :math:`F(2, 2227) = 24.8`
-     - :math:`2.14 \times 10^{-11}`
-
-Because within-bin variances differ across regimes, the :math:`F`-statistic is
-used as a relative ranking of which physical coordinates drive systematic bias
-rather than an exact parametric test.  Photon order :math:`E_g/\omega` and
-Keldysh :math:`\gamma` show the strongest systematic trend, reflecting the
-positive :math:`+19.4\%` bias in deep tunneling (:math:`\gamma < 1`, long
-wavelengths) vs. near-zero average bias in the intermediate multiphoton regime.
-
-Programmatic usage and generated files
---------------------------------------
-
-You can run the same stratified analysis on any custom residual vector in Python:
-
-.. code-block:: python
-
-   from gasfir.retrieval import (
-       anova_oneway,
-       cross_tabulate,
-       format_anova,
-       format_cross_table,
-       generate_validation_heatmap,
-       generate_validation_latex,
-       residual_metrics,
-   )
-
-   # r = (model - target) / sigma on the held-out set
-   overall = residual_metrics(r, sigma, target)
-
-   xtab = cross_tabulate(
-       r, sigma, target,
-       row_groups=[("1-cycle", mask_1c), ("2-cycle", mask_2c)],
-       col_groups=[("<1", gamma < 1.0), (">=1", gamma >= 1.0)],
-       row_label="duration",
-       col_label="Keldysh gamma",
-   )
-   print(format_cross_table(xtab, metric="rms_rel_pct"))
-   generate_validation_heatmap(xtab, "val_rms_heatmap.png", metric="rms_rel_pct")
-   generate_validation_latex(xtab, "val_rms_table.tex", metric="rms_rel_pct")
-
-When run via ``benchmarks/scan_retrieval.py``, ``benchmarks/validation_<medium>/``
-receives, for each metric (``N``, ``rms_rel_pct``, ``rms_rel_pct_worst20``,
-``rms_rel_pct_worst10``, ``redchi``, ``median_abs_rel``, ``bias_rel``):
-
-* an aligned text cross-table, a standalone LaTeX ``tabular`` (``cross_<metric>.tex``),
-  and a heatmap (``cross_<metric>.png``);
-* after a full fit with MCMC sampling, ``corner.png``, ``trace.png``, the
-  checkpointed HDF5 chain ``chain_<medium>.h5``, and ``report_<medium>.tex`` (a
-  standalone compilable LaTeX report combining the fitted parameters, covariance
-  matrix, plots, and validation cross-tables).

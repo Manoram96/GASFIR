@@ -110,6 +110,8 @@ Pulse options at a glance
 For elliptical and circular polarization, and for pulses along a crystal
 direction, see :doc:`../examples/polarization`.
 
+.. _published-parameter-sets:
+
 Published parameter sets
 ------------------------
 

@@ -1,8 +1,11 @@
 Pump--probe example: TIPTOE
 ===========================
 
-:class:`~gasfir.pulses.TIPTOE` sets up a collinear pump--probe scan and computes the
-delay-dependent differential ionization yield in one vectorised call:
+In TIPTOE, a strong pump ionizes the medium and a weak, collinear probe
+perturbs the ionization.  The change in yield as a function of the pump--probe
+delay follows the probe's electric field, which is how the measurement samples
+a waveform.  :class:`~gasfir.pulses.TIPTOE` computes this signal for a whole
+delay scan in one call:
 
 .. code-block:: python
 
@@ -18,8 +21,8 @@ delay-dependent differential ionization yield in one vectorised call:
 * ``delays`` is a 1-D NumPy array of pump--probe delays :math:`\tau` (in atomic
   units of time) spanning the overlap window of the two pulses, with
   ``oversample`` points per probe period.  A weak probe enters the signal
-  linearly, so the signal contains only the probe's frequencies and the
-  probe's period sets the step.  ``return_delay_array(fast=False, E_g=...)``
+  linearly, so the signal contains mainly the probe's frequencies (plus a weak
+  second harmonic), and the probe's period sets the step.  ``return_delay_array(fast=False, E_g=...)``
   (or ``params=...``) samples at the fastest of pump, probe and band gap
   instead, which gives several times more delays.  It is needed only when the
   probe is strong enough to act nonlinearly.  Without ``E_g`` or ``params`` the
@@ -27,14 +30,17 @@ delay-dependent differential ionization yield in one vectorised call:
 * ``signal`` is a 1-D JAX array of the same length containing the differential
   ionization probability
   :math:`\Delta P(\tau) = P(\mathrm{pump} + \mathrm{probe}(\tau)) - P(\mathrm{pump})`
-  at each delay :math:`\tau`, which tracks the probe electric field oscillations.
-  (Calling ``tiptoe.probabilities("H_diabatic", delays)`` returns the total
-  probability :math:`P(\tau)` instead, and :class:`~gasfir.pulses.NPS` analogously outputs
-  the orthogonal residual drift current :math:`J_{\mathrm{probe}}(\tau)`.)
+  at each delay :math:`\tau`.  ``tiptoe.probabilities("H_diabatic", delays)``
+  returns the total probability :math:`P(\tau)` instead.
 
-That tracking is the whole point of TIPTOE -- plotted against the probe field
-at the pump maximum, :math:`E_{\mathrm{probe}}(-\tau)`, the two curves lie on top
-of each other:
+:class:`~gasfir.pulses.NPS` is used the same way, with the probe polarized
+perpendicular to the pump; its signal is the residual drift current
+:math:`J_{\mathrm{probe}}(\tau)` along the probe (see :doc:`../user_guide/pulses`).
+
+The signal follows the probe field at the pump maximum,
+:math:`E_{\mathrm{probe}}(-\tau)`.  Over the central oscillations below, the
+two have a correlation coefficient of 0.9997; the figure plots them on separate
+axes:
 
 .. code-block:: python
 

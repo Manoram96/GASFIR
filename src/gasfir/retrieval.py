@@ -67,6 +67,7 @@ import re
 import time
 import warnings
 from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 import jax
@@ -109,6 +110,15 @@ __all__ = [
     "Parameters",
     "RetrievalConfig",
     "RetrievalResult",
+    "fit",
+    "FIT_BOUNDS",
+    "write_fit_report",
+    "generate_error_map",
+    "generate_publication_corner",
+    "generate_fit_summary",
+    "validation_stats",
+    "format_validation_stats",
+    "pulse_table",
     "run_global_search",
     "run_local_polish",
     "laplace_covariance",
@@ -594,6 +604,13 @@ class RetrievalResult:
     chain_lnprob: Optional[np.ndarray] = None
     acceptance_fraction: Optional[float] = None
     val_stats: Dict = field(default_factory=dict)
+    #: ``{"pulses", "Y", "P"}``: the fitted pulses, their data and the model at
+    #: the result.  Filled in by :func:`fit`; not saved by :func:`save_result`.
+    predictions: Optional[Dict[str, Any]] = field(default=None, repr=False)
+    #: The same for the held-out pulses passed to :func:`fit` as ``validation``.
+    val_predictions: Optional[Dict[str, Any]] = field(default=None, repr=False)
+    #: Starting values of the fitted parameters, for the fit summary.
+    initial: Optional[Dict[str, float]] = field(default=None, repr=False)
     global_result: object = field(default=None, repr=False)
     local_result: object = field(default=None, repr=False)
     method: str = ""
@@ -2285,6 +2302,942 @@ def retrieve(
         chisqr_snapped=chisqr_snapped,
         cell=config.cell,
     )
+
+
+# ---------------------------------------------------------------------------
+# fit: pulses and yields in, fitted parameter set out
+# ---------------------------------------------------------------------------
+
+#: Search box of each kernel parameter in :func:`fit`, in physical units.
+#: ``a0`` is per atom.  The floors of ``a1``, ``a3`` and ``a4`` are numerical
+#: limits: at ``a1 = 0`` the kernel is singular at ``T = 0``; the damping goes
+#: as ``a1 a3``, so a large negative product overflows ``exp()``; below
+#: ``a4 = -1.5`` the pre-exponential grows with ``T``.
+FIT_BOUNDS: Dict[str, Tuple[float, float]] = {
+    "a0": A0_PER_ATOM_BOUNDS,
+    "a1": (1e-6, 100.0),
+    "a2": (-5.0, 20.0),
+    "a3": (-5.0, 20.0),
+    "a4": (-1.5, 5.0),
+}
+
+#: Parameters :func:`fit` can vary, in the order they are reported.
+FIT_NAMES = ("E_g", "a0", "a1", "a2", "a3", "a4", "m_eff", "alpha_pol")
+
+
+def _duration_buckets(pulses, n_buckets: int) -> List[np.ndarray]:
+    """Indices of the pulses, split into ``n_buckets`` groups by duration."""
+    width = np.array([float(hi - lo) for lo, hi in (p.time_interval() for p in pulses)])
+    order = np.argsort(width, kind="stable")
+    return [idx for idx in np.array_split(order, n_buckets) if len(idx)]
+
+
+def _log_a0_to_a0(result: "RetrievalResult") -> "RetrievalResult":
+    """Report ``a0`` for a fit run on ``log10_a0``: values, errors, samples."""
+    ln10 = float(np.log(10.0))
+    params = Parameters()
+    for k, p in result.params.items():
+        if k != "log10_a0":
+            params[k] = p
+            continue
+        a0 = 10.0**p.value
+        params["a0"] = Parameter(
+            a0,
+            p.vary,
+            10.0**p.min,
+            10.0**p.max,
+            stderr=None if p.stderr is None else a0 * ln10 * p.stderr,
+        )
+    names = ["a0" if k == "log10_a0" else k for k in result.var_names]
+    out = replace(result, params=params, var_names=names)
+    if "log10_a0" in result.var_names:
+        i = result.var_names.index("log10_a0")
+        if result.covar is not None:
+            scale = np.ones(len(names))
+            scale[i] = params["a0"].value * ln10
+            out.covar = result.covar * np.outer(scale, scale)
+        for attr in ("flat_samples", "chain"):
+            arr = getattr(result, attr)
+            if arr is not None:
+                arr = np.array(arr, copy=True)
+                arr[..., i] = 10.0 ** arr[..., i]
+                setattr(out, attr, arr)
+    return out
+
+
+def fit(
+    pulses,
+    Y,
+    medium: str,
+    *,
+    sigma=None,
+    relative_sigma: float = 1e-2,
+    E_g: Optional[float] = None,
+    cell: Optional[Cell] = None,
+    start: Optional[Dict[str, float]] = None,
+    fixed: Optional[Sequence[str]] = None,
+    bounds: Optional[Dict[str, Tuple[float, float]]] = None,
+    log_a0: bool = False,
+    n_buckets: Optional[int] = None,
+    dt: float = 2.0,
+    dT: Union[float, str] = "auto",
+    config: Optional[RetrievalConfig] = None,
+    phases: str = "global,local,mcmc",
+    validation: Optional[Tuple] = None,
+    report: bool = True,
+) -> RetrievalResult:
+    r"""Fit a parameter set to the yields ``Y`` of ``pulses``.
+
+    The defaults come from ``medium``:
+
+    * a published set (:func:`~gasfir.parameter_sets.get_parameters` knows the
+      name): the fit starts from its values and uses its ``E_g`` and cell;
+    * any other name: a cold start, with ``E_g`` from ``E_g=`` or, for an
+      element, from :func:`~gasfir.atomic_data.get_ionization_potential`.
+
+    A medium with a cell is a solid: ``Y`` is then the excited electron
+    density per atom, :math:`n_e = \int\Gamma\,\mathrm{d}t`, and the model is
+    fitted to it.  For an atom ``Y`` is the ionization probability.
+
+    Args:
+        pulses: Pulse objects, one per yield.  Any pulse class works.
+        Y: Yields, shape ``(n,)``: probabilities for an atom, :math:`n_e` per
+            atom for a solid.
+        medium: A published set name, or the name of a new medium.
+        sigma: Absolute uncertainty of each yield, shape ``(n,)``.  Without
+            it, ``relative_sigma`` times each yield.
+        relative_sigma: Relative uncertainty used when ``sigma`` is not given.
+        E_g: Ionization potential or band gap (a.u.).  Needed for a new
+            medium that is not an element.
+        cell: The simulation cell of a new solid
+            (:class:`~gasfir.normalization.Cell`).
+        start: Starting values, overriding those from ``medium``.
+        fixed: Parameters held at their starting values.  Default: ``E_g``
+            and ``a4`` for an atom, ``a4`` for a solid (whose ``E_g`` is
+            fitted within :data:`~gasfir.normalization.GAP_WINDOW_EV` of the
+            starting gap).  ``a5`` and ``a6`` are always fixed.
+        bounds: Search boxes ``{name: (min, max)}`` overriding
+            :data:`FIT_BOUNDS`.  Giving a box for ``m_eff`` or
+            ``alpha_pol`` fits it too.
+        log_a0: Fit :math:`\log_{10} a_0` instead of ``a0``, so the search
+            treats every decade of the ``a0`` box alike.  The result still
+            reports ``a0``.
+        n_buckets: Number of groups the pulses are split into by duration,
+            each with its own grid, so that short pulses are not evaluated on
+            the grid of the longest.  Default: one per 25 pulses, at most 8.
+        dt: Ionization-moment spacing (a.u.).
+        dT: Excursion-time spacing (a.u.), or ``"auto"``.
+        config: Settings for the three phases.  ``medium_name``, ``cell`` and
+            ``max_grid_elements`` are filled in when left at their defaults.
+        phases: Comma-separated subset of ``global``, ``local``, ``mcmc``.
+            ``""`` runs none of them and evaluates the starting values, which
+            validates a published set as it is.
+        validation: Held-out data, ``(pulses, Y)`` or ``(pulses, Y, sigma)``,
+            predicted with the result: ``result.val_stats`` holds the errors
+            (:func:`validation_stats`) and ``result.val_predictions`` the
+            predictions.
+        report: Write the result, the corner and trace plots, the error map
+            and the LaTeX fit summary (:func:`write_fit_report`) to
+            ``config.output_dir``, which defaults to the medium name.
+
+    Returns:
+        A :class:`RetrievalResult`, with ``result.params`` in physical units
+        and ``result.predictions`` the model at the result for every fitted
+        pulse.
+
+    Raises:
+        ValueError: If ``pulses`` and ``Y`` differ in length, or no ``E_g``
+            can be found for a new medium.
+    """
+    from .atomic_data import get_ionization_potential
+    from .kernel import KernelParams
+    from .parameter_sets import get_parameters
+
+    pulses = list(pulses)
+    Y = np.asarray(Y, dtype=float).ravel()
+    if len(pulses) != Y.size:
+        raise ValueError(f"{len(pulses)} pulses but {Y.size} yields")
+    sig = None if sigma is None else np.broadcast_to(np.asarray(sigma, float), Y.shape)
+
+    # --- starting values, E_g and cell from the medium ---
+    try:
+        pset = get_parameters(medium)
+    except KeyError:
+        pset = None
+    if pset is not None:
+        values = dict(pset.values)
+        cell = cell if cell is not None else pset.cell
+    else:
+        if E_g is None:
+            E_g = get_ionization_potential(medium)
+        if E_g is None:
+            raise ValueError(
+                f"{medium!r} is neither a published set nor an element: pass E_g="
+            )
+        values, _ = cold_start_params({"E_g": float(E_g)}, cell=cell)
+    if E_g is not None:
+        values["E_g"] = float(E_g)
+    values.update(start or {})
+    base = KernelParams(
+        **{k: v for k, v in values.items() if k in KernelParams._fields}
+    )._asdict()
+    solid = cell is not None
+
+    # --- which parameters vary, and their boxes ---
+    fixed_set = (
+        set(fixed) if fixed is not None else ({"a4"} if solid else {"E_g", "a4"})
+    )
+    boxes = dict(FIT_BOUNDS)
+    boxes["E_g"] = gap_bounds(float(base["E_g"]), GAP_WINDOW_EV)
+    boxes.update(bounds or {})
+    default_free = ("E_g", "a0", "a1", "a2", "a3", "a4")
+    free = [
+        k
+        for k in FIT_NAMES
+        if k not in fixed_set and (k in default_free or k in (bounds or {}))
+    ]
+
+    params = Parameters()
+    for k, v in base.items():
+        if k not in free:
+            params.add(k, float(v), vary=False)
+    for k in free:
+        lo, hi = boxes[k]
+        v = float(base[k])
+        if not lo <= v <= hi:
+            warnings.warn(
+                f"fit: starting {k} = {v:g} lies outside its box [{lo:g}, {hi:g}] "
+                f"and is moved into it; pass bounds= to widen the box",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+            v = float(np.clip(v, lo, hi))
+        if k == "a0" and log_a0:
+            params.add("log10_a0", np.log10(v), min=np.log10(lo), max=np.log10(hi))
+        else:
+            params.add(k, v, min=lo, max=hi)
+
+    # --- one dataset and one compiled model per duration group ---
+    if n_buckets is None:
+        n_buckets = max(1, min(8, len(pulses) // 25))
+    train = _BucketedModel(pulses, Y, sig, relative_sigma, n_buckets, dt, dT, solid)
+
+    def residual(v):
+        d = dict(v)
+        if "log10_a0" in d:
+            d["a0"] = 10.0 ** d.pop("log10_a0")
+        return train.residual(d)
+
+    # --- settings ---
+    config = config or RetrievalConfig(verbose=True)
+    fill: Dict[str, Any] = {}
+    if config.medium_name == "unknown":
+        fill["medium_name"] = medium
+    if config.cell is None and cell is not None:
+        fill["cell"] = cell
+    if config.max_grid_elements is None:
+        fill["max_grid_elements"] = train.max_grid_elements
+    if config.output_dir is None and report:
+        fill["output_dir"] = medium
+    config = replace(config, **fill)
+
+    initial = {
+        ("a0" if k == "log10_a0" else k): (
+            10.0**p.value if k == "log10_a0" else p.value
+        )
+        for k, p in params.items()
+        if p.vary
+    }
+    result = retrieve(residual, params, config, phases=phases)
+    if log_a0:
+        result = _log_a0_to_a0(result)
+    result.initial = initial
+
+    # --- predictions at the result, and out-of-sample validation ---
+    values = {k: float(p.value) for k, p in result.params.items()}
+    result.predictions = {
+        "pulses": pulses,
+        "Y": Y,
+        "P": train.predict(values),
+        "sigma": train.sigma,
+    }
+    if validation is not None:
+        v_pulses, v_Y = list(validation[0]), np.asarray(validation[1], float).ravel()
+        if len(v_pulses) != v_Y.size:
+            raise ValueError(
+                f"validation: {len(v_pulses)} pulses but {v_Y.size} yields"
+            )
+        v_sig = None if len(validation) < 3 else np.asarray(validation[2], float)
+        n_v = max(1, min(32, len(v_pulses) // 25))
+        held = _BucketedModel(v_pulses, v_Y, v_sig, relative_sigma, n_v, dt, dT, solid)
+        v_P = held.predict(values)
+        result.val_predictions = {
+            "pulses": v_pulses,
+            "Y": v_Y,
+            "P": v_P,
+            "sigma": held.sigma,
+        }
+        result.val_stats = validation_stats(
+            v_pulses, v_Y, v_P, held.sigma, E_g=values["E_g"], cell=cell
+        )
+        if config.verbose:
+            print(
+                format_validation_stats(result.val_stats, _training_stats(result)),
+                flush=True,
+            )
+
+    if report and config.output_dir:
+        write_fit_report(
+            result, config.output_dir, config.medium_name, verbose=config.verbose
+        )
+    return result
+
+
+class _BucketedModel:
+    """Pulses split into duration groups, each with its own grid and jitted model.
+
+    ``residual(values)`` is in group order (what the fit needs);
+    ``predict(values)`` is in the order the pulses were given.
+    """
+
+    def __init__(self, pulses, Y, sigma, relative_sigma, n_buckets, dt, dT, solid):
+        from .datasets import build_dataset
+        from .kernel import KernelParams
+        from .observables import ionization_probability_batch
+
+        self.order = []
+        self.datasets = []
+        for idx in _duration_buckets(pulses, n_buckets):
+            self.order.append(idx)
+            self.datasets.append(
+                build_dataset(
+                    [pulses[i] for i in idx],
+                    target=Y[idx],
+                    sigma=(
+                        None if sigma is None else np.broadcast_to(sigma, Y.shape)[idx]
+                    ),
+                    relative_sigma=relative_sigma,
+                    dt=dt,
+                    dT=dT,
+                )
+            )
+        self.n = len(pulses)
+        self.sigma = np.empty(self.n)
+        for idx, ds in zip(self.order, self.datasets):
+            self.sigma[idx] = np.asarray(ds.sigma)
+        self.max_grid_elements = max(ds.grid.n_T * ds.grid.n_t for ds in self.datasets)
+        self._models = []
+        for ds in self.datasets:
+
+            @jax.jit
+            def model(d, _f=ds.fields, _g=ds.grid):
+                return ionization_probability_batch(
+                    _f, _g, KernelParams(**d), return_electron_density=solid
+                )
+
+            self._models.append(model)
+
+    def residual(self, d):
+        return jnp.concatenate(
+            [
+                (m(d) - ds.target) / ds.sigma
+                for m, ds in zip(self._models, self.datasets)
+            ]
+        )
+
+    def predict(self, values) -> np.ndarray:
+        from .kernel import KernelParams
+
+        d = {k: v for k, v in values.items() if k in KernelParams._fields}
+        out = np.empty(self.n)
+        for idx, m in zip(self.order, self._models):
+            out[idx] = np.asarray(m(d))
+        return out
+
+
+def pulse_table(pulses) -> "Any":
+    """Wavelength (nm), peak intensity (W/cm²), FWHM (cycles), CEP, peak field
+    ``E0`` and carrier frequency ``omega`` (a.u.) of each pulse.
+
+    For ``cos^N`` pulses (:class:`~gasfir.pulses.CosNPulse`) these are the
+    nominal values :func:`~gasfir.pulses.create_pulse` takes; for other pulse
+    classes the intensity is the sampled peak and the FWHM and CEP are NaN.
+    """
+    import pandas as pd
+
+    from .pulses import CosNPulse
+    from .units import AtomicUnits
+
+    rows = []
+    for p in pulses:
+        try:
+            wl = float(p.central_wavelength_nm())
+            inten = float(p.peak_intensity_Wcm2())
+            w = float(p.get_w0())
+        except Exception:  # noqa: BLE001 -- not every pulse class has a carrier
+            wl = inten = w = float("nan")
+        fwhm = cep = float("nan")
+        if isinstance(p, CosNPulse):
+            fwhm_au = 4.0 * float(p.tau) * np.arccos(2.0 ** (-1.0 / (2 * p.N))) / np.pi
+            fwhm = fwhm_au * float(p.w0) / (2.0 * np.pi)
+            cep = float(p.cep)
+            # The nominal intensity create_pulse was given, not the sampled peak
+            # of a few-cycle field, which depends on the CEP and wavelength.
+            a0 = float(np.linalg.norm(np.asarray(p.A0)))
+            inten = float(AtomicUnits.field_au_to_intensity_Wcm2(a0 * float(p.w0)))
+            w = float(p.w0)
+        E0 = float(np.sqrt(AtomicUnits.intensity_Wcm2_to_au(inten)))
+        rows.append(dict(wavel=wl, intens=inten, FWHM_OC=fwhm, cep=cep, E0=E0, omega=w))
+    return pd.DataFrame(rows)
+
+
+#: Bohr radius in nm, for electron densities per nm³.
+_BOHR_NM = 0.0529177210903
+
+
+def validation_stats(
+    pulses, Y, P, sigma, E_g: float, cell: Optional[Cell] = None
+) -> Dict[str, Dict]:
+    r""":func:`residual_metrics` of held-out predictions, overall and by group.
+
+    The groups split the pulses by regime, which applies to any medium:
+
+    * Keldysh parameter :math:`\gamma = \omega\sqrt{2E_g}/E_0` below and
+      above 1 (tunnelling and multiphoton), with the intensity at which
+      :math:`\gamma = 1` for 800 nm in the label;
+    * photon order :math:`E_g/\omega` below and above 4;
+    * one group per pulse duration (in optical cycles), for ``cos^N``
+      pulses of several durations;
+    * for a solid (with ``cell``), the excited electron density below
+      :math:`10^{-3}`, between :math:`10^{-3}` and 10, and above 10 per nm³.
+
+    Args:
+        pulses: The held-out pulses.
+        Y: Their data.
+        P: The predictions.
+        sigma: The uncertainties.
+        E_g: Ionization potential or band gap (a.u.).
+        cell: The cell of a solid.
+    """
+    from .units import AtomicUnits
+
+    Y, P = np.asarray(Y, float), np.asarray(P, float)
+    sigma = np.broadcast_to(np.asarray(sigma, float), Y.shape)
+    r = (P - Y) / sigma
+    t = pulse_table(pulses)
+    omega, E0 = t.omega.to_numpy(), t.E0.to_numpy()
+    gamma = omega * np.sqrt(2.0 * E_g) / E0
+    order = E_g / omega
+    w800 = float(AtomicUnits.wavelength_nm_to_omega_au(800.0))
+    i1 = float(AtomicUnits.field_au_to_intensity_Wcm2(w800 * np.sqrt(2.0 * E_g)))
+    i1s = f"{i1:.2g}".replace("e+", "e")  # 1.1e14, not 1.1e+14
+    groups: List[Tuple[str, np.ndarray]] = [
+        ("All validation", np.ones(len(Y), bool)),
+        (f"gamma < 1 (I > {i1s} W/cm^2 at 800 nm)", gamma < 1),
+        (f"gamma >= 1 (I <= {i1s} W/cm^2 at 800 nm)", gamma >= 1),
+        ("photon order < 4", order < 4),
+        ("photon order >= 4", order >= 4),
+    ]
+    cyc = np.round(t.FWHM_OC.to_numpy(), 2)
+    finite = np.unique(cyc[np.isfinite(cyc)])
+    if len(finite) > 1:
+        groups += [(f"FWHM = {c:g} cycles", cyc == c) for c in finite]
+    if cell is not None:
+        n_nm3 = Y * cell.n_atoms / cell.volume_au3 / _BOHR_NM**3
+        groups += [
+            ("n_e >= 10 /nm^3", n_nm3 >= 10),
+            ("1e-3 <= n_e < 10 /nm^3", (n_nm3 >= 1e-3) & (n_nm3 < 10)),
+            ("n_e < 1e-3 /nm^3", n_nm3 < 1e-3),
+        ]
+    out = {}
+    for name, mask in groups:
+        m = residual_metrics(r[mask], sigma[mask], Y[mask])
+        if m is not None:
+            out[name] = m
+    return out
+
+
+def format_validation_stats(
+    stats: Dict[str, Dict], training: Optional[Dict] = None
+) -> str:
+    """The :func:`validation_stats` table as aligned text, as the fit prints it."""
+    rows = ([("Training data (baseline)", training)] if training else []) + list(
+        stats.items()
+    )
+    w = max(len(n) for n, _ in rows) + 2
+    lines = [
+        "  out-of-sample validation",
+        f"    {'data subset':<{w}s}{'N':>6s}{'rel. RMSE':>11s}",
+    ]
+    for name, m in rows:
+        lines.append(f"    {name:<{w}s}{m['N']:>6d}{m['rms_rel_pct']:>10.1f}%")
+    return "\n".join(lines)
+
+
+def _prediction_frame(result: "RetrievalResult"):
+    """One row per fitted and held-out pulse: its parameters, Y, P, and set."""
+    import pandas as pd
+
+    frames = []
+    for name, s in (
+        ("fit", result.predictions),
+        ("validation", result.val_predictions),
+    ):
+        if not s:
+            continue
+        t = pulse_table(s["pulses"])
+        t["Y"] = np.asarray(s["Y"], float)
+        t["P"] = np.asarray(s["P"], float)
+        t["train"] = name == "fit"
+        frames.append(t)
+    if not frames:
+        raise ValueError("the result holds no predictions; fit() stores them")
+    return pd.concat(frames, ignore_index=True)
+
+
+def generate_error_map(result: "RetrievalResult", path, vmax: float = 140.0) -> None:
+    """Relative error of the model against the data, one panel per pulse duration.
+
+    The figure of the GASFIR thesis (relative error map of the hydrogen TDSE
+    retrieval): for every intensity, a line along the wavelength axis
+    coloured by :math:`|P - Y|/Y` in percent, interpolated between the
+    pulses; the fitted pulses are marked.  It uses the fitted and held-out
+    pulses that :func:`fit` stores on the result, and only CEP 0 when the
+    data hold several CEPs.  Needs matplotlib.
+    """
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib.collections import LineCollection
+
+    t = _prediction_frame(result)
+    t = t[np.isfinite(t.wavel) & np.isfinite(t.intens)]
+    if (
+        np.isfinite(t.cep).any()
+        and len(np.unique(np.round(t.cep[np.isfinite(t.cep)], 6))) > 1
+    ):
+        t = t[np.isclose(t.cep, 0.0)]
+    t = t.assign(
+        err=100.0 * np.abs(t.P - t.Y) / np.abs(t.Y),
+        cyc=np.round(t.FWHM_OC, 2),
+        I=t.intens.round(-9),
+    )
+    panels = sorted(t.cyc.dropna().unique()) or [np.nan]
+    fig, axes = plt.subplots(
+        1,
+        len(panels),
+        figsize=(2.2 * len(panels) + 1.0, 2.2),
+        sharey=True,
+        squeeze=False,
+        gridspec_kw={"wspace": 0.05},
+    )
+    norm = plt.Normalize(vmin=0, vmax=vmax)
+    for ax, c in zip(axes[0], panels):
+        sub = t if np.isnan(c) else t[t.cyc == c]
+        for inten, row in sub.groupby("I"):
+            row = row.drop_duplicates(subset="wavel").sort_values("wavel")
+            if len(row) < 2:
+                continue
+            x = np.linspace(row.wavel.min(), row.wavel.max(), 1000)
+            e = np.interp(x, row.wavel, row.err)
+            if len(row) >= 4:
+                try:  # cubic, as in the thesis figure; linear without scipy
+                    from scipy.interpolate import interp1d
+
+                    e = np.abs(interp1d(row.wavel, row.err, kind="cubic")(x))
+                except ImportError:
+                    pass
+            pts = np.array([x / 1e3, np.full_like(x, inten)]).T.reshape(-1, 1, 2)
+            segments = list(np.concatenate([pts[:-1], pts[1:]], axis=1))
+            lc = LineCollection(segments, cmap="rainbow", norm=norm)
+            lc.set_array(e)
+            lc.set_linewidth(3)
+            lc.set_capstyle("projecting")  # no hairline gaps between segments
+            ax.add_collection(lc)
+        tr = sub[sub.train]
+        ax.scatter(
+            tr.wavel / 1e3,
+            tr.intens,
+            marker="|",
+            c="black",
+            s=10,
+            label="Training data",
+            zorder=3,
+        )
+        ax.autoscale()
+        ax.set_xlabel("Wavelength (µm)", fontsize=8)
+        if not np.isnan(c):
+            ax.set_title(f"FWHM = {c:g} Cyc.", fontsize=8)
+        ax.tick_params(labelsize=7)
+    axes[0][0].set_ylabel("Intensity (W/cm²)", fontsize=8)
+    axes[0][-1].legend(loc="upper right", fontsize=7, handlelength=0, handletextpad=1)
+    sm = plt.cm.ScalarMappable(cmap="rainbow", norm=norm)
+    cbar = fig.colorbar(sm, ax=axes[0].tolist(), fraction=0.02, pad=0.02)
+    cbar.set_label("Relative error (%)", fontsize=8)
+    cbar.ax.tick_params(labelsize=7)
+    fig.savefig(path, dpi=300, bbox_inches="tight")
+    plt.close(fig)
+
+
+def generate_publication_corner(
+    result: "RetrievalResult",
+    path,
+    latex_mapping: Optional[Dict[str, str]] = None,
+    truths: Optional[Dict[str, float]] = None,
+    constants: Optional[Dict[str, float]] = None,
+) -> None:
+    """The corner plot of GASFIR 1.x, with the adopted values and correlations.
+
+    The posterior of each fitted parameter on the diagonal and of each pair
+    below it, with two tables beside it: the adopted values (``truths``,
+    default the reported values, marked on the plot) with the fixed
+    ``constants``, and the correlation matrix of the samples.  Needs
+    ``corner`` and ``matplotlib``.
+    """
+    if result.flat_samples is None or not len(result.flat_samples):
+        raise ValueError("no samples to plot")
+    import corner
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    names = list(result.var_names)
+    samples = np.asarray(result.flat_samples)
+    labels = [_latex_label(n, latex_mapping) for n in names]
+    adopted = [
+        (truths or {}).get(n, result.params[n].value if n in result.params else np.nan)
+        for n in names
+    ]
+    with matplotlib.rc_context({"font.size": 14, "font.family": "serif"}):
+        fig = corner.corner(
+            samples,
+            labels=labels,
+            quantiles=[0.16, 0.5, 0.84],
+            show_titles=True,
+            truths=adopted,
+            truth_color="firebrick",
+            title_kwargs={"fontsize": 14},
+            label_kwargs={"fontsize": 16},
+            levels=(1 - np.exp(-0.5), 1 - np.exp(-2), 1 - np.exp(-4.5)),
+            plot_datapoints=False,
+            fill_contours=True,
+            smooth=1.0,
+            color="#005b96",
+        )
+        ax_p = fig.add_axes([0.60, 0.75, 0.35, 0.25])
+        ax_p.axis("off")
+        cells = [["Parameter", "Adopted value"]]
+        cells += [[lab, f"{v:.4g}"] for lab, v in zip(labels, adopted)]
+        cells += [
+            [_latex_label(k, latex_mapping), f"{v:.4g} (fixed)"]
+            for k, v in (constants or {}).items()
+        ]
+        tbl = ax_p.table(
+            cellText=cells, loc="center", cellLoc="center", edges="horizontal"
+        )
+        tbl.auto_set_font_size(False)
+        tbl.set_fontsize(14)
+        tbl.scale(1, 1.8)
+        for (r, c), cell in tbl.get_celld().items():
+            if r == 0:
+                cell.get_text().set_weight("bold")
+            if c == 1 and r <= len(names):
+                cell.get_text().set_color("firebrick")
+        if len(names) > 1:
+            ax_c = fig.add_axes([0.53, 0.6, 0.42, 0.15])
+            ax_c.axis("off")
+            ax_c.set_title("Correlation matrix", fontsize=14, fontweight="bold", pad=10)
+            corr = np.corrcoef(samples, rowvar=False)
+            rows = [[""] + labels] + [
+                [labels[i]]
+                + ["1" if i == j else f"{corr[i, j]:.2g}" for j in range(len(names))]
+                for i in range(len(names))
+            ]
+            tc = ax_c.table(cellText=rows, loc="center", cellLoc="center", edges="open")
+            tc.auto_set_font_size(False)
+            tc.set_fontsize(12)
+            tc.scale(1, 1.8)
+            for (r, c), cell in tc.get_celld().items():
+                cell.visible_edges = (
+                    "BR"
+                    if r == 0 and c == 0
+                    else "B" if r == 0 else "R" if c == 0 else ""
+                )
+                if r == 0 or c == 0 or r == c:
+                    cell.get_text().set_weight("bold")
+        fig.savefig(path, dpi=300, bbox_inches="tight")
+        plt.close(fig)
+
+
+def generate_fit_summary(
+    result: "RetrievalResult",
+    path,
+    medium_name: str,
+    latex_mapping: Optional[Dict[str, str]] = None,
+    corner_file: Optional[str] = None,
+    figures: Sequence[Tuple[str, str]] = (),
+) -> None:
+    r"""The LaTeX fit summary of GASFIR 1.x, as in the thesis appendix.
+
+    A ``\section`` with the parameter table (initial value, best fit,
+    uncertainty), the out-of-sample validation table (training baseline,
+    then each group of :func:`validation_stats`), the correlation matrix and
+    the corner plot.  ``\input`` it into a document that loads ``booktabs``,
+    ``graphicx`` and ``siunitx``.
+    """
+    lab = lambda k: _latex_label(k, latex_mapping)  # noqa: E731
+    name = _latex_escape(medium_name)
+    tag = re.sub(r"[^A-Za-z0-9]+", "_", medium_name)
+    initial = result.initial or {}
+    L = [
+        rf"\section{{Fit summary for {name}}}",
+        "",
+        r"\subsection{Parameters and uncertainties}",
+        r"\begin{table}[h!]",
+        r"\centering",
+        r"\begin{tabular}{l c c c}",
+        r"\toprule",
+        r"Parameter & Initial value & Best fit & Uncertainty ($\pm$) \\",
+        r"\midrule",
+    ]
+    for k in result.var_names:
+        p = result.params[k]
+        ini = initial.get(k)
+        L.append(
+            f"{lab(k)} & {'--' if ini is None else f'{ini:.4g}'} & "
+            f"{p.value:.4g} & {'--' if p.stderr is None else f'{p.stderr:.4g}'} \\\\"
+        )
+    for k in ("E_g", "a0", "a1", "a2", "a3", "a4", "m_eff"):
+        if k in result.params and k not in result.var_names:
+            if k == "m_eff" and result.cell is None:
+                continue
+            L.append(f"{lab(k)} & -- & {result.params[k].value:.4g} & (fixed) \\\\")
+    L += [
+        r"\bottomrule",
+        r"\end{tabular}",
+        rf"\caption{{Best-fit parameters and standard errors for {name}.}}",
+        rf"\label{{tab:params_{tag}}}",
+        r"\end{table}",
+        "",
+    ]
+
+    if result.val_stats:
+
+        def row(label, m):
+            return f"{label} & {m['N']} & {m['rms_rel_pct']:.1f}\\% \\\\"
+
+        L += [
+            r"\subsection{Out-of-sample validation}",
+            r"\begin{table}[h!]",
+            r"\centering",
+            r"\begin{tabular}{l c c}",
+            r"\toprule",
+            r"Data subset & $N$ points & Rel.\ RMSE \\",
+            r"\midrule",
+        ]
+        train = _training_stats(result)
+        if train:
+            L += [row("Training data (baseline)", train), r"\midrule"]
+        for g, m in result.val_stats.items():
+            L.append(row(_latex_group(g), m))
+        L += [
+            r"\bottomrule",
+            r"\end{tabular}",
+            rf"\caption{{Out-of-sample error for {name}: the RMS relative error "
+            r"of the predictions, by regime.}",
+            rf"\label{{tab:val_{tag}}}",
+            r"\end{table}",
+            "",
+        ]
+
+    if result.covar is not None and len(result.var_names) > 1:
+        sd = np.sqrt(np.diag(result.covar))
+        corr = result.covar / np.outer(sd, sd)
+        vn = result.var_names
+        L += [
+            r"\subsection{Parameter correlation}",
+            r"\begin{equation}",
+            r"\begin{array}{c|" + "c" * len(vn) + "}",
+            " & " + " & ".join(lab(k).strip("$") for k in vn) + r" \\",
+            r"\hline",
+        ]
+        for i, k in enumerate(vn):
+            L.append(
+                lab(k).strip("$")
+                + "".join(
+                    r" & \mathbf{1}" if i == j else f" & {corr[i, j]:.4f}"
+                    for j in range(len(vn))
+                )
+                + r" \\"
+            )
+        L += [
+            r"\end{array}",
+            r"\end{equation}",
+            "",
+            r"The dimensionless parameter correlation matrix.  Values approaching "
+            r"$\pm 1$ indicate strong linear dependence.",
+            "",
+        ]
+
+    figs = list(figures)
+    if corner_file:
+        figs.insert(
+            0,
+            (
+                f"Corner plot of the posterior for {name}, with the adopted "
+                "values marked.",
+                corner_file,
+            ),
+        )
+    for i, (cap, f) in enumerate(figs):
+        L += [
+            r"\begin{figure}[h!]",
+            r"\centering",
+            rf"\includegraphics[width=0.9\textwidth]{{{f}}}",
+            rf"\caption{{{cap}}}",
+            rf"\label{{fig:{tag}_{i}}}",
+            r"\end{figure}",
+            "",
+        ]
+    Path(path).write_text("\n".join(L))
+
+
+def _latex_group(name: str) -> str:
+    """A :func:`validation_stats` group name as LaTeX."""
+    fixed = {
+        "n_e >= 10 /nm^3": r"$n_e \geq \SI{10}{\per\nano\meter\cubed}$",
+        "1e-3 <= n_e < 10 /nm^3": r"$\SI{1e-3}{} \leq n_e < "
+        r"\SI{10}{\per\nano\meter\cubed}$",
+        "n_e < 1e-3 /nm^3": r"$n_e < \SI{1e-3}{\per\nano\meter\cubed}$",
+        "photon order < 4": r"$E_g/\omega < 4$",
+        "photon order >= 4": r"$E_g/\omega \geq 4$",
+    }
+    if name in fixed:
+        return fixed[name]
+    m = re.match(r"gamma (<|>=) 1 \(I (>|<=) ([0-9.e+-]+) W/cm\^2 at 800 nm\)", name)
+    if m:
+        op = {"<": "<", ">=": r"\geq", ">": ">", "<=": r"\leq"}
+        return (
+            rf"$\gamma {op[m.group(1)]} 1$ ($I {op[m.group(2)]} "
+            rf"\SI{{{m.group(3)}}}{{\watt\per\centi\meter\squared}}$ at "
+            r"\SI{800}{\nano\meter})"
+        )
+    return _latex_escape(name)
+
+
+def _training_stats(result: "RetrievalResult") -> Optional[Dict]:
+    """:func:`residual_metrics` of the fit on its own pulses, if predicted."""
+    s = result.predictions
+    if not s or s.get("sigma") is None:
+        return None
+    Y, P = np.asarray(s["Y"], float), np.asarray(s["P"], float)
+    m = residual_metrics((P - Y) / s["sigma"], s["sigma"], Y)
+    if m is not None and result.nvarys:
+        m = dict(m, redchi=m["chisqr"] / max(1, m["N"] - result.nvarys))
+    return m
+
+
+def write_fit_report(
+    result: "RetrievalResult",
+    output_dir,
+    medium_name: str,
+    latex_mapping: Optional[Dict[str, str]] = None,
+    verbose: bool = False,
+) -> Dict[str, Path]:
+    """Write the result, its figures and the LaTeX fit summary to ``output_dir``.
+
+    What GASFIR 1.x wrote at the end of every fit:
+
+    * ``<medium>_result.json``: the result (:func:`save_result`);
+    * ``<medium>_publication_corner.pdf`` and ``<medium>_trace.pdf``: the
+      posterior with the adopted values and correlations
+      (:func:`generate_publication_corner`) and the walkers, when the fit
+      sampled;
+    * ``<medium>_error_map.pdf``: the relative error of every fitted and
+      held-out pulse (:func:`generate_error_map`);
+    * ``<medium>_fit_summary.tex``: the parameters, the validation table, the
+      correlation matrix and the figures (:func:`generate_fit_summary`).
+
+    A figure that cannot be drawn (for example without matplotlib or
+    corner) is skipped with a warning; the rest is still written.
+
+    Returns:
+        ``{kind: path}`` of the files written.
+    """
+    out = Path(output_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    written: Dict[str, Path] = {}
+
+    def attempt(kind, filename, draw):
+        path = out / filename
+        try:
+            draw(path)
+        except Exception as e:  # noqa: BLE001 -- a missing plot must not lose the fit
+            warnings.warn(
+                f"{filename} not written: {type(e).__name__}: {e}",
+                RuntimeWarning,
+                stacklevel=3,
+            )
+            return
+        written[kind] = path
+
+    attempt("json", f"{medium_name}_result.json", lambda p: save_result(result, p))
+    if result.flat_samples is not None and len(result.flat_samples):
+        fixed = {
+            k: p.value
+            for k, p in result.params.items()
+            if not p.vary and k in ("E_g", "a0", "a1", "a2", "a3", "a4")
+        }
+        attempt(
+            "corner",
+            f"{medium_name}_publication_corner.pdf",
+            lambda p: generate_publication_corner(
+                result, p, latex_mapping=latex_mapping, constants=fixed
+            ),
+        )
+    if result.chain is not None:
+        attempt(
+            "trace",
+            f"{medium_name}_trace.pdf",
+            lambda p: generate_trace_plot(
+                result.chain, result.var_names, p, latex_mapping=latex_mapping
+            ),
+        )
+    if result.predictions:
+        attempt(
+            "error_map",
+            f"{medium_name}_error_map.pdf",
+            lambda p: generate_error_map(result, p),
+        )
+    figures = []
+    if "error_map" in written:
+        figures.append(
+            (
+                "Relative error of the fitted model for every pulse; the "
+                "fitted pulses are marked.",
+                written["error_map"].name,
+            )
+        )
+    if "trace" in written:
+        figures.append(("Walkers against step.", written["trace"].name))
+    attempt(
+        "summary",
+        f"{medium_name}_fit_summary.tex",
+        lambda p: generate_fit_summary(
+            result,
+            p,
+            medium_name,
+            latex_mapping=latex_mapping,
+            corner_file=written["corner"].name if "corner" in written else None,
+            figures=figures,
+        ),
+    )
+    if verbose:
+        for path in written.values():
+            print(f"  wrote {path}", flush=True)
+    return written
 
 
 # ---------------------------------------------------------------------------

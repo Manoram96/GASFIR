@@ -1,10 +1,14 @@
 Pulses
 ======
 
+This page shows how to build pulses.  Every class and function used here is
+documented in :doc:`../api/pulses`, including the methods every pulse shares.
+
 The common case
 ---------------
 
-:func:`~gasfir.pulses.create_pulse` takes the four numbers an experiment quotes:
+:func:`~gasfir.pulses.create_pulse` takes the wavelength, peak intensity, CEP
+and intensity FWHM:
 
 .. code-block:: python
 
@@ -19,14 +23,15 @@ The common case
    t_min, t_max = pulse.time_interval()
 
 The envelope is :math:`\cos^N` with ``N = 8`` by default (argument ``N``); its
-width is set so that the intensity FWHM matches ``fwhm_cycles``.  ``time_interval()`` returns the window outside which the field
-has decayed, which is what a :class:`~gasfir.grids.Grid` needs.
+width is set so that the intensity FWHM matches ``fwhm_cycles``.
+:meth:`~gasfir.pulses.CosNPulse.time_interval` returns the window outside which the field has decayed,
+which is what a :class:`~gasfir.grids.Grid` needs.
 
 Every pulse class also provides physical diagnostics:
-``pulse.keldysh_parameter(Ip)`` (accepting ``Ip`` in atomic units or a target /
+:meth:`~gasfir.pulses._PulseDiagnosticsMixin.keldysh_parameter` (taking ``Ip`` in atomic units or a target or
 element name such as ``"Ar"`` or ``"SiO2_Ulmic"``),
-``pulse.ponderomotive_energy()``, ``pulse.peak_field_au()``,
-``pulse.peak_intensity_Wcm2()``, and ``pulse.central_wavelength_nm()``.
+:meth:`~gasfir.pulses._PulseDiagnosticsMixin.ponderomotive_energy`, :meth:`~gasfir.pulses._PulseDiagnosticsMixin.peak_field_au`,
+:meth:`~gasfir.pulses._PulseDiagnosticsMixin.peak_intensity_Wcm2` and :meth:`~gasfir.pulses._PulseDiagnosticsMixin.central_wavelength_nm`.
 
 Flat-top and flat-frequency (sinc) pulses
 -----------------------------------------
@@ -63,10 +68,39 @@ quadrature so the vector potential vanishes at both ends of the window:
        cep=0.0,
    )
 
+Sampled fields
+--------------
+
+:class:`~gasfir.pulses.DataPulse` takes a measured or externally computed
+field, given as samples on a uniform time grid (it raises ``ValueError``
+otherwise).  Give either the electric field ``E`` or the vector potential
+``A``, in atomic units; ``E`` is integrated to ``A`` with :math:`A(t_0) = 0` at
+the first sample.  For example, a field stored in femtoseconds and V/Å:
+
+.. code-block:: python
+
+   import numpy as np
+   from gasfir import AtomicUnits, DataPulse
+
+   t_fs, E_VA = np.loadtxt("field.txt", unpack=True)   # fs, V/Å
+   pulse = DataPulse(
+       t=AtomicUnits.fs_to_au(t_fs),
+       E=AtomicUnits.VA_to_au(E_VA),
+   )
+   P = pulse.ionization_probability("H_diabatic")
+
+Between samples the field is interpolated with cubic Hermite splines, so
+:math:`E = -\mathrm{d}A/\mathrm{d}t` is continuous and the result can be
+differentiated with respect to the samples (see :doc:`../examples/differentiation`).
+:math:`A` should vanish at both ends of the window, so the pulse transfers no
+net momentum; ``DataPulse`` warns when it does not.  For a vector field pass
+samples of shape ``(n, n_pol)``.
+
 Polarization
 ------------
 
-Polarization directions are specified as crystallographic directions ``[u, v, w]``.
+Polarization directions are given as crystallographic directions ``[u, v, w]``
+(argument ``polarization`` of :func:`~gasfir.pulses.create_pulse`).
 For atoms and cubic crystals these coincide with Cartesian axes; for non-cubic
 crystals, pass ``cell=`` (a :class:`~gasfir.normalization.Cell`, a
 :class:`~gasfir.parameter_sets.ParameterSet`, or a medium name such as ``"SiO2_TBmBJ"``) and
@@ -74,14 +108,15 @@ crystals, pass ``cell=`` (a :class:`~gasfir.normalization.Cell`, a
 crystal Cartesian frame -- the same frame in which effective-mass and
 polarizability tensors are defined.
 
+.. _automatic-dimension-reduction:
+
 Automatic dimension reduction
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-In strong-field ionization, any field whose electric vector stays on a single
-line in space is physically a **one-dimensional scalar problem**.  GASFIR
-automatically represents every linear pulse as a 1-D scalar field along its unit
-direction vector :math:`\hat{\mathbf{e}}`, compiling to the fastest scalar
-kernel.
+A field whose electric vector stays on one line in space is a one-dimensional
+problem.  GASFIR represents every linear pulse as a scalar field along its unit
+direction vector :math:`\hat{\mathbf{e}}` and evaluates it with the scalar
+(``n_pol = 1``) kernel.
 
 When contracting against a :math:`3 \times 3` crystal inverse-mass tensor
 :math:`\mathbf{M}^{-1}` or polarizability tensor :math:`\boldsymbol{\alpha}`,
@@ -93,9 +128,16 @@ the tensor is projected onto the field direction:
    \qquad
    \alpha_{\mathrm{pol}} = \hat{\mathbf{e}}^T \boldsymbol{\alpha} \hat{\mathbf{e}}.
 
-Both projections evaluate to pure scalars.  The electron's acceleration along
-the laser field is :math:`a_{\parallel} = -E(t) \, m_{\mathrm{eff}}^{-1}` (atomic units),
-meaning the scalar 1-D kernel remains exact for any crystal direction.
+The kernel contains the medium only through quadratic forms of the field:
+:math:`\mathbf{A}^T \mathbf{M}^{-1} \mathbf{A}` in the phase and
+:math:`\mathbf{E}^T \boldsymbol{\alpha} \mathbf{E}` in the Stark term.  For a
+field along :math:`\hat{\mathbf{e}}` these are
+:math:`A^2 m_{\mathrm{eff}}^{-1}` and :math:`E^2 \alpha_{\mathrm{pol}}`, so the
+scalar kernel gives the same result as the 3-D kernel for any crystal
+direction, also when :math:`\hat{\mathbf{e}}` is not a principal axis of
+:math:`\mathbf{M}^{-1}`.  Only :math:`\hat{\mathbf{e}}^T \mathbf{M}^{-1}
+\hat{\mathbf{e}}` enters, not :math:`\hat{\mathbf{e}}^T \mathbf{M}
+\hat{\mathbf{e}}`.
 
 Higher dimensions are activated only when the electric field vector sweeps out
 multiple spatial dimensions over time:
@@ -103,7 +145,7 @@ multiple spatial dimensions over time:
 ===================================================  ============  ============================================
 field type                                           ``n_pol``     computational path
 ===================================================  ============  ============================================
-linear along any ``[u, v, w]``                       1             fastest 1-D scalar kernel
+linear along any ``[u, v, w]``                       1             1-D scalar kernel
 elliptical / circular in any 2-D plane               2             2-D tensor kernel in polarization plane
 non-coplanar pulse combinations                      3             full 3-D tensor kernel
 ===================================================  ============  ============================================
@@ -112,7 +154,7 @@ non-coplanar pulse combinations                      3             full 3-D tens
 
    from gasfir import create_circular_pulse, create_elliptical_pulse, create_pulse
 
-   # Linear pulses along any direction execute as 1-D scalar kernels (n_pol = 1):
+   # Linear pulses along any direction use the scalar kernel (n_pol = 1):
    lin_100 = create_pulse(800.0, 1e14, 0.0, 2.0, polarization=[1, 0, 0])
    lin_110 = create_pulse(800.0, 1e14, 0.0, 2.0, polarization=[1, 1, 0])
    lin_111 = create_pulse(800.0, 1e14, 0.0, 2.0, polarization=[1, 1, 1])
@@ -120,22 +162,22 @@ non-coplanar pulse combinations                      3             full 3-D tens
    # Non-cubic crystal: [1, 1, 0] follows the alpha-quartz lattice vectors
    sio2_110 = create_pulse(800.0, 1e14, 0.0, 2.0, polarization=[1, 1, 0], cell="SiO2_TBmBJ")
 
-   # Elliptical and circular pulses automatically execute as 2-D tensor kernels (n_pol = 2):
+   # Elliptical and circular pulses use the 2-D tensor kernel (n_pol = 2):
    ellip = create_elliptical_pulse(
        800.0, 1e14, 0.0, 2.0, ellipticity=0.3, angle_deg=30.0
    )
    circ = create_circular_pulse(800.0, 1e14, 0.0, 2.0, handedness="right")
 
-:class:`~gasfir.pulses.SumOfPulses` computes the minimal joint subspace of its constituents:
-summing two collinear pulses (e.g. collinear pump and probe) remains 1-D, while
-cross-polarized pulses (e.g. pump along :math:`x` and probe along :math:`y`)
-automatically promote to 2-D.
+:class:`~gasfir.pulses.SumOfPulses` uses the smallest subspace that holds all
+its pulses: two collinear pulses (e.g. a collinear pump and probe) stay 1-D,
+while cross-polarized pulses (e.g. pump along :math:`x` and probe along
+:math:`y`) become 2-D.
 
 All polarizations share one bilinear-form code path, and any 1-D pulse can be
 embedded along an arbitrary direction with :class:`~gasfir.pulses.PolarizedPulse`.
 
-Two-colour, arbitrary fields, and pump--probe (TIPTOE & NPS)
-------------------------------------------------------------
+Two-colour pulses and pump--probe (TIPTOE & NPS)
+------------------------------------------------
 
 :class:`~gasfir.pulses.SumOfPulses` adds pulses coherently, with optional per-pulse
 ``delays`` (a.u.) and ``cep_shifts`` (rad):
@@ -152,16 +194,11 @@ Two-colour, arbitrary fields, and pump--probe (TIPTOE & NPS)
        cep_shifts=[0.0, 0.5],
    )
 
-:class:`~gasfir.pulses.DataPulse` takes a measured or externally computed field instead,
-sampled on a uniform time grid (it raises ``ValueError`` otherwise), and
-interpolates it with cubic Hermite splines
-so the field and its integrals stay differentiable.
-
-For delay scans, :class:`~gasfir.pulses.PumpProbe` (along with the convenience subclasses
-:class:`~gasfir.pulses.TIPTOE` and :class:`~gasfir.pulses.NPS`) precomputes the shared
-:class:`~gasfir.grids.Grid` and ``ContractedFields`` batch across all delays in
-vectorised, memory-budgeted batches, and picks the delay step by Nyquist
-sampling:
+For delay scans, :class:`~gasfir.pulses.PumpProbe` and its subclasses
+:class:`~gasfir.pulses.TIPTOE` and :class:`~gasfir.pulses.NPS` build one
+:class:`~gasfir.grids.Grid` for all delays and precompute the fields at every
+delay, in batches sized to the available memory.  They pick the delay step by
+Nyquist sampling:
 
 .. math::
 
@@ -208,18 +245,18 @@ durations:
   times wider than the pump.
 
 For the 800 nm / 700 nm example the weak-probe window is 4.2x faster per
-evaluation than the earlier default (the pump's interval doubled).  Against a
-window that cuts off neither pulse, its largest error is 6.6e-4 of the
-signal's peak, against 7.2e-4 for the earlier default.  That error sits at
+evaluation than a window of twice the pump's interval.  Against a window that
+cuts off neither pulse, its largest error is 6.6e-4 of the signal's peak,
+against 7.2e-4 for the doubled window.  That error sits at
 delays where the probe straddles the window's edge and the signal is near
 zero; where the signal is large the error is 1.8e-5
 (``benchmarks/RESULTS_tiptoe_window.md``).  Pass your own ``grid`` to
 ``precompute`` to override the window.
 
-* **TIPTOE** (:class:`~gasfir.pulses.TIPTOE`, or ``PumpProbe(..., mode="tiptoe")``) uses
+* TIPTOE (:class:`~gasfir.pulses.TIPTOE`, or ``PumpProbe(..., mode="tiptoe")``) uses
   collinear polarization (``n_pol=1``) and computes the differential ionization
   yield :math:`S_{\mathrm{TIPTOE}}(\tau) = P(\mathrm{pump} + \mathrm{probe}(\tau)) - P(\mathrm{pump})`.
-* **NPS** (:class:`~gasfir.pulses.NPS`, or ``PumpProbe(..., mode="nps")``) embeds the pump
+* NPS (:class:`~gasfir.pulses.NPS`, or ``PumpProbe(..., mode="nps")``) embeds the pump
   along :math:`\hat{x}` and the probe along :math:`\hat{y}` (``n_pol=2``) and
   evaluates the residual drift current
 
@@ -246,21 +283,14 @@ zero; where the signal is large the error is 1.8e-5
    delays_sio2 = nps.return_delay_array(oversample=8)
    j_probe = nps.signal("SiO2_Ulmic", delays_sio2, gate_only=True)
 
-.. note::
-
-   ``dT_for_pulses`` takes, for each pulse, the wavelength at the p90 point of
-   its cumulative power spectrum and keeps the smallest step, so a blue
-   component that carries enough of the energy lowers ``dT``.  At
-   the default ``target`` this changes nothing for optical pulses, since the
-   cap :data:`~gasfir.grids.DT_MAX` applies above about 150 nm (see below).
+.. _choosing-dt-and-dT:
 
 Choosing dt and dT
 ------------------
 
-``dt`` spaces the ionization moments; ``dT`` spaces the excursion times, and
-**``dt`` must be an integer multiple of ``dT``**.  That is not a convenience: the
-kernel gathers field samples by integer offset from each ionization moment, so a
-non-integer ratio has no meaning.
+``dt`` spaces the ionization moments and ``dT`` the excursion times.  ``dt``
+must be an integer multiple of ``dT``, because the kernel gathers field samples
+at integer offsets from each ionization moment.
 
 Let the spectrum choose ``dT``:
 
@@ -278,6 +308,14 @@ the default ``target`` the cap wins above about 150 nm, so optical and infrared
 pulses all get 0.0625; the wavelength law decides only for a tighter ``target``
 or shorter wavelengths.
 
+.. note::
+
+   ``dT_for_pulses`` takes, for each pulse, the wavelength at the p90 point of
+   its cumulative power spectrum and keeps the smallest step, so a blue
+   component that carries enough of the energy lowers ``dT``.  At
+   the default ``target`` this changes nothing for optical pulses, since the
+   cap :data:`~gasfir.grids.DT_MAX` applies above about 150 nm.
+
 .. warning::
 
    ``dT`` also has to resolve ``a1``.  The ``term0`` factor peaks at ``T = 0``
@@ -287,3 +325,35 @@ or shorter wavelengths.
    against 3.4e4 at ``a1 = 3.5``.  Refining to ``dT = 0.03125`` brings
    ``a1 = 0.125`` back to 3.53e4.  If a fit puts ``a1`` below about ``4 dT``, the
    result is an artefact -- check it with a finer grid.
+
+Checking convergence
+~~~~~~~~~~~~~~~~~~~~
+
+A result should not change on a finer grid.  To check, halve ``dT`` a few
+times:
+
+.. code-block:: python
+
+   from gasfir import Grid, create_pulse, get_parameters, ionization_probability
+   from gasfir.observables import prepare
+
+   params = get_parameters("H_diabatic")
+   pulse = create_pulse(800.0, 1e14, 0.0, 2.0)
+   lo, hi = pulse.time_interval()
+
+   for dT in (0.25, 0.125, 0.0625):
+       grid = Grid(t_min=lo, t_max=hi, dt=2.0, dT=dT)
+       P = ionization_probability(prepare(pulse, grid), grid, params)
+       print(f"dT = {dT:<8g} P = {float(P):.8e}")
+
+.. code-block:: text
+
+   dT = 0.25     P = 1.06459982e-02
+   dT = 0.125    P = 1.06532943e-02
+   dT = 0.0625   P = 1.06551193e-02
+
+Each halving changes ``P`` by about a quarter as much as the one before, so
+here ``dT = 0.25`` is already good to about one part in a thousand, and
+0.0625 to a few parts in :math:`10^5`.  If the change between your last two
+steps is larger than the precision you want to quote, the result is not
+converged.
