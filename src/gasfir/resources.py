@@ -58,6 +58,7 @@ __all__ = [
     "ExecutionPlan",
     "detect",
     "plan_kernel",
+    "plan_delay_chunk",
     "set_tangent_width",
     "get_tangent_width",
     "jacobian_mode",
@@ -250,11 +251,13 @@ def _detect_memory(platform: str, devices, n_local: int) -> tuple[int, str]:
             if forced:
                 return forced, budget_var
 
-    frac = float(
-        os.environ.get("GASFIR_MEM_FRACTION")
-        or os.environ.get("GASFIR_JAX_MEM_FRACTION")
-        or DEFAULT_MEMORY_FRACTION
+    env_frac = os.environ.get("GASFIR_MEM_FRACTION") or os.environ.get(
+        "GASFIR_JAX_MEM_FRACTION"
     )
+    frac = float(env_frac or DEFAULT_MEMORY_FRACTION)
+    # The psutil/cgroup paths use a larger default (see AVAILABLE_FRACTION),
+    # but an explicit GASFIR_MEM_FRACTION applies there too.
+    avail_frac = float(env_frac) if env_frac else AVAILABLE_FRACTION
 
     if platform in ("gpu", "tpu") and devices:
         try:
@@ -289,18 +292,18 @@ def _detect_memory(platform: str, devices, n_local: int) -> tuple[int, str]:
         if cgroup is not None and cgroup < avail:
             # The cgroup binds: node-wide free memory is irrelevant inside it.
             return (
-                int(cgroup * AVAILABLE_FRACTION / max(n_local, 1)),
+                int(cgroup * avail_frac / max(n_local, 1)),
                 "cgroup memory limit",
             )
         return (
-            int(avail * AVAILABLE_FRACTION / max(n_local, 1)),
+            int(avail * avail_frac / max(n_local, 1)),
             "psutil available memory",
         )
     except Exception:
         pass
     if cgroup is not None:
         return (
-            int(cgroup * AVAILABLE_FRACTION / max(n_local, 1)),
+            int(cgroup * avail_frac / max(n_local, 1)),
             "cgroup memory limit",
         )
 
@@ -781,8 +784,9 @@ def enable_fast_math(safe: bool = False, force: bool = False) -> Optional[str]:
     grid is sized for.
 
     Must run **before the XLA backend initialises**, which happens on the first
-    computation.  Importing :mod:`gasfir` does this for you; calling it
-    afterwards has no effect and warns.
+    computation.  Importing ``gasfir`` does this for you, so a later call
+    finds the flags already in ``XLA_FLAGS`` and returns ``None``.  It warns
+    only if the backend has started and the flags are not yet set.
 
     Args:
         safe: Use :data:`FAST_MATH_FLAGS_SAFE`, leaving NaN/Inf semantics alone.
@@ -842,7 +846,7 @@ def _backend_started() -> bool:
 # XLA:CPU loop threshold (jax >= 0.12)
 # ---------------------------------------------------------------------------
 
-#: XLA:CPU runs a compiled loop (``lax.map``, ``lax.scan``, ``fori_loop``)
+#: On a CPU, XLA runs a compiled loop (``lax.map``, ``lax.scan``, ``fori_loop``)
 #: whose body moves fewer bytes per step than this option as one sequential
 #: call, on one core.  jax 0.12 raised the default from 1024 to 1e9
 #: (openxla/xla#50040), so every loop counts as small, including gasfir's
@@ -877,7 +881,7 @@ def keep_loops_parallel(force: bool = False) -> Optional[str]:
     since XLA keeps only the last.
 
     Like :func:`enable_fast_math`, it must run before the XLA backend
-    initialises; importing :mod:`gasfir` does this for you.
+    initialises; importing ``gasfir`` does this for you.
 
     Args:
         force: Add the option even if a backend already exists (it will not

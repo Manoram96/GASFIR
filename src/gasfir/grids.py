@@ -1,14 +1,12 @@
 """Static grid geometry.
 
-Everything here is *static*: plain Python/NumPy, never a JAX tracer (the
-symbolic placeholder JAX substitutes for an array while it compiles a
-function).  Array shapes in JAX must be fixed when the function is compiled,
-so the grid cannot depend on any
-quantity we want to differentiate (notably the pulse duration).  Decoupling the
-grid from the pulse is what makes ``d/d(FWHM)`` possible at all.
+Everything here is static: plain Python and NumPy, never a JAX tracer.  JAX
+fixes array shapes when it compiles a function, so the grid cannot depend on a
+quantity being differentiated, such as the pulse duration.  To differentiate
+with respect to the duration, pass a fixed :class:`Grid` that covers every
+duration of interest.
 
-The index convention reproduces v1 ``gasfir.kernels.Kernel_jit`` exactly so
-that golden-file comparisons are meaningful:
+Index convention (the same as v1)::
 
     tAr[k]  = (k - N) * dT              dense field grid, k = 0 .. 2N
     tj[j]   = N + nmin + j * n          index into tAr of the j-th ionization moment
@@ -328,6 +326,12 @@ def dT_for_pulses(
     infrared scan every bucket gets ``DT_MAX``.  A tighter ``target`` moves
     that crossover to longer wavelengths.
 
+    A pulse whose spectrum cannot be read because it is being traced (built
+    inside a function passed to ``jax.grad``) is skipped, so a batch of only
+    such pulses gets :data:`DT_MAX`.  That is the same step as outside the
+    trace for pulses above about 150 nm; for shorter wavelengths pass ``dT``
+    explicitly when differentiating.
+
     Note:
         Pair this with ``exact_window=True``.  In the v1 integer-snapped
         mode only ``dT = dt/m`` with *even* ``m`` is safe: odd ``m`` leaves the
@@ -336,6 +340,8 @@ def dT_for_pulses(
         the ionization moment is.  ``exact_window=True`` derives ``t_grid``
         *from* the lattice and is safe for any ``m``.
     """
+    import jax
+
     pulses = list(pulses)
     if not pulses:
         raise ValueError("need at least one pulse")
@@ -344,6 +350,14 @@ def dT_for_pulses(
         try:
             lams.append(spectral_wavelength_nm(p, percentile))
         except ValueError:
+            continue
+        except (
+            jax.errors.ConcretizationTypeError,
+            jax.errors.TracerArrayConversionError,
+        ):
+            # The pulse is being traced (e.g. under jax.grad), so its spectrum
+            # cannot be read.  Fall back to DT_MAX, which is what the law gives
+            # for any pulse above about 150 nm at the default target.
             continue
     if not lams:
         m = max(1, int(np.ceil(dt / DT_MAX - 1e-9)))

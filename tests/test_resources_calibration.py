@@ -367,6 +367,25 @@ def test_node_memory_used_when_no_cgroup(monkeypatch):
     assert mem == int(FakeVM.available * R.AVAILABLE_FRACTION)
 
 
+def test_mem_fraction_env_applies_to_psutil_path(monkeypatch):
+    monkeypatch.setattr(R, "_cgroup_memory_limit", lambda *a, **k: None)
+    monkeypatch.setenv("GASFIR_MEM_FRACTION", "0.25")
+
+    class FakeVM:
+        available = 32 * 2**30
+
+    import sys
+    import types
+
+    fake = types.ModuleType("psutil")
+    fake.virtual_memory = lambda: FakeVM()
+    monkeypatch.setitem(sys.modules, "psutil", fake)
+
+    mem, source = R._detect_memory("cpu", [], 1)
+    assert source == "psutil available memory"
+    assert mem == int(FakeVM.available * 0.25)
+
+
 def test_slurm_still_takes_precedence(monkeypatch):
     monkeypatch.setenv("SLURM_MEM_PER_NODE", "16384")  # MB
     monkeypatch.setattr(R, "_cgroup_memory_limit", lambda *a, **k: 1)

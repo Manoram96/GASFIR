@@ -286,6 +286,20 @@ def test_cycle_averaged_rate_matches_the_grid_kernel():
     assert float(mean) == pytest.approx(grid_avg, rel=0.05)
 
 
+@pytest.mark.parametrize("wavelength_nm", [800.0, 400.0])
+def test_rate_vs_theta_flags_every_dropped_point(wavelength_nm):
+    """A zero rate must always come with a residual above tol, and vice versa."""
+    from gasfir.keldysh import rate_vs_theta
+    from gasfir.parameter_sets import get_parameters
+
+    params = get_parameters("H_QS").to_kernel_params()
+    omega = float(AU.wavelength_nm_to_omega_au(wavelength_nm))
+    E0 = float(AU.intensity_Wcm2_to_field_au(1e14))
+    _, rate, resid = rate_vs_theta(E0, omega, params, n_theta=101)
+    rate, resid = np.asarray(rate), np.asarray(resid)
+    np.testing.assert_array_equal(rate > 0.0, resid <= 1e-9)
+
+
 # --- ADK / SFA helpers -----------------------------------------------------
 
 

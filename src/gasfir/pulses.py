@@ -248,7 +248,7 @@ class _PulseDiagnosticsMixin:
         params,
         *,
         dt: float = 2.0,
-        dT: float = 0.25,
+        dT: float | str = "auto",
         return_electron_density: bool = False,
     ):
         """Total ionization probability for this pulse in ``params``."""
@@ -267,7 +267,7 @@ class _PulseDiagnosticsMixin:
         params,
         *,
         dt: float = 2.0,
-        dT: float = 0.25,
+        dT: float | str = "auto",
         return_time: bool = False,
     ):
         """Sub-cycle diabatic ionization rate :math:`\\Gamma(t)` for this pulse in ``params``."""
@@ -995,15 +995,39 @@ class DataPulse(_PulseDiagnosticsMixin):
     def n_samples(self) -> int:
         return int(self.A_samples.shape[0])
 
+    def _shifted_samples(self, cep_shift):
+        r"""Samples with the carrier phase shifted by ``cep_shift``.
+
+        Uses the analytic signal: :math:`A \cos\delta + \mathcal{H}[A] \sin\delta`,
+        with the Hilbert transform taken over the sample window by FFT.  For
+        :math:`A = \sin(\omega t - \varphi)` this gives
+        :math:`\sin(\omega t - \varphi - \delta)`, the same sign convention as
+        the closed-form pulses.
+        """
+        if isinstance(cep_shift, (int, float)) and cep_shift == 0.0:
+            return self.A_samples
+        A = self.A_samples
+        n = A.shape[0]
+        sgn = jnp.sign(jnp.fft.fftfreq(n))[:, None]
+        hilbert = jnp.real(jnp.fft.ifft(-1j * sgn * jnp.fft.fft(A, axis=0), axis=0))
+        return jnp.cos(cep_shift) * A + jnp.sin(cep_shift) * hilbert
+
     def vector_potential(self, t, cep_shift=0.0):
-        """Cubic-Hermite interpolation of ``A``; zero outside the data window."""
+        """Cubic-Hermite interpolation of ``A``; zero outside the data window.
+
+        A non-zero ``cep_shift`` rotates the carrier phase of the samples
+        (see ``_shifted_samples``).  For a pulse only a few cycles long the
+        result differs slightly from shifting a closed-form carrier under a
+        fixed envelope, because the two definitions of CEP differ there.
+        """
+        samples = self._shifted_samples(cep_shift)
         s = (t - self.t0 - self.t_start) / self.dt_sample
         n = self.n_samples
         i = jnp.floor(s).astype(jnp.int32)
         f = s - i
 
         def at(k):
-            return self.A_samples[jnp.clip(k, 0, n - 1)]
+            return samples[jnp.clip(k, 0, n - 1)]
 
         p0, p1 = at(i), at(i + 1)
         # centred-difference tangents, in units of one sample spacing
@@ -1228,12 +1252,15 @@ def contract_medium(fields: PulseFields, inv_mass, alpha=None) -> ContractedFiel
     while ``fields.n_pol`` is ``1`` or ``2``, it is projected into the pulse frame
     as :math:`B^T T B` with ``B = fields.basis`` (see :func:`project_tensor`), so a
     pulse along e.g. ``[1, 1, 1]`` sees the correct directional mass.  For
-    ``n_pol == 3`` a ``(3, 3)`` tensor is taken as already expressed in the pulse
-    frame.  Supports both single fields and batched fields with a leading batch
-    dimension.
+    ``n_pol == 3`` the shape cannot tell the two frames apart, so a ``(3, 3)``
+    tensor is taken as already in the pulse frame.  A 3-component pulse built
+    by :class:`SumOfPulses` can have a rotated frame, so project a crystal
+    tensor first with :func:`project_tensor` (``observables.prepare`` and the
+    kernel's own medium contraction already do this).  Supports both single
+    fields and batched fields with a leading batch dimension.
 
     Args:
-        fields: Output of :func:`precompute_fields` or :func:`prepare_batch`.
+        fields: Output of :func:`precompute_fields` or :func:`~gasfir.observables.prepare_batch`.
         inv_mass: Inverse effective-mass tensor ``(n_pol, n_pol)`` (or ``(3, 3)``).
             For an isotropic medium this is ``I / m_eff``.
         alpha: Stark polarisability tensor ``(n_pol, n_pol)`` (or ``(3, 3)``),
@@ -1894,7 +1921,7 @@ class PumpProbe:
             params: Optional :class:`~gasfir.kernel.KernelParams` or
                 :class:`~gasfir.parameter_sets.ParameterSet` from which ``E_g``
                 is read if ``E_g`` is not passed directly.
-            fast: Override :attr:`fast` for this call.
+            fast: Override ``self.fast`` for this call.
         """
         use_fast = self.fast if fast is None else bool(fast)
         w_probe = float(self.probe.get_w0())
@@ -1946,7 +1973,7 @@ class PumpProbe:
 
         Args:
             delays: The delays of the scan, in a.u.
-            fast: Override :attr:`fast` for this call.
+            fast: Override ``self.fast`` for this call.
         """
         use_fast = self.fast if fast is None else bool(fast)
         p_min, p_max = self.pump.time_interval()
@@ -2000,7 +2027,7 @@ class PumpProbe:
                 (``GASFIR_MEM_BUDGET`` / ``GASFIR_DELAY_CHUNK`` override);
                 an ``int`` forces it; ``None`` evaluates all delays in one
                 call (the pre-2.0 behaviour -- unsafe for long scans).
-            fast: Override :attr:`fast` for this call: it picks the default
+            fast: Override ``self.fast`` for this call: it picks the default
                 delay grid when ``delays`` is ``None`` (see
                 :meth:`return_delay_array`) and the time window when ``grid``
                 is ``None`` (see :meth:`time_window`).

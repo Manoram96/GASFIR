@@ -20,12 +20,13 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from conftest import PARAM_SETS, kernel_params
 
 from gasfir.grids import Grid
 from gasfir.kernel import gasfir_M, kernel_matrices
 from gasfir.observables import ionization_probability, prepare
 from gasfir.pulses import create_pulse
+
+from .conftest import PARAM_SETS, kernel_params
 
 PARAMS = kernel_params(PARAM_SETS["H_SFA"][0])
 

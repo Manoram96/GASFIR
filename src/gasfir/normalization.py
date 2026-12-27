@@ -136,7 +136,7 @@ class Cell:
         n_atoms: Atoms in that cell, counting the whole cell including any
             supercell repetition.
         angles_deg: Cell angles; the default is a box.
-        name: Material key for :data:`REFERENCE_CELLS`, enabling
+        name: Material key for ``REFERENCE_CELLS``, enabling
             :meth:`validate`.
         source: Free text recorded with the parameters, e.g.
             ``"SALMON relaxed, TBmBJ"``.  Not interpreted.
@@ -409,8 +409,8 @@ def convert_units(value, cell: "Cell", frm: str = "per_atom", to: str = "per_cel
     Args:
         value: Scalar or array in units ``frm``.
         cell: The cell the parameters were stored with.
-        frm: Unit of ``value``; one of :data:`A0_UNITS`.
-        to: Unit to return; one of :data:`A0_UNITS`.
+        frm: Unit of ``value``; one of ``A0_UNITS``.
+        to: Unit to return; one of ``A0_UNITS``.
 
     Returns:
         ``value`` in units ``to``, same shape.

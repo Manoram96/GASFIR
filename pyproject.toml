@@ -119,7 +119,7 @@ check_untyped_defs = true
 # problem to annotate, and `ignore_missing_imports` per module is narrower than
 # a global switch: a genuinely mistyped import still fails.
 [[tool.mypy.overrides]]
-module = ["psutil", "cma", "evosax", "h5py", "corner", "pandas",
+module = ["psutil", "cma", "h5py", "corner", "pandas",
           "matplotlib.*", "scipy.*"]
 ignore_missing_imports = true
 

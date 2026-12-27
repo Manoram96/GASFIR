@@ -298,7 +298,6 @@ class RetrievalConfig:
     output_dir: Optional[str] = None
 
     # --- phase 1: global search ---
-    global_method: str = "cma"
     cma_sigma0: float = 0.3
     cma_maxfevals: int = 3000
     #: CMA-ES seed.  **Must be non-zero.**  ``cma`` documents "``None`` and ``0``
@@ -310,7 +309,7 @@ class RetrievalConfig:
     #: :attr:`cma_plateau_window` generations.  ``<= 0`` disables the rule and
     #: lets the search spend its whole budget.
     #:
-    #: Default 0.1 %, stricter than v1's 0.5 % (see :data:`PLATEAU_THR`).
+    #: Default 0.1 %, stricter than v1's 0.5 % (see ``PLATEAU_THR``).
     #: Progress is slow while the covariance is still adapting to the valley,
     #: and a loose threshold or a short window stops the run there.
     cma_plateau_thr: float = PLATEAU_THR
@@ -370,12 +369,6 @@ class RetrievalConfig:
     cma_popsize_factor: float = 1.0
     #: Progress line every N generations.  ``None`` uses ``max(1, budget//50)``.
     cma_progress_every: Optional[int] = None
-    #: Optional evosax strategy *class*.  When given, phase 1 uses it and
-    #: evaluates the whole population under one ``vmap``.  Left ``None``, the
-    #: built-in ``cma`` ask/tell driver runs.  Evaluating the whole population
-    #: at once only pays on a GPU or TPU: on a CPU, the pulses of a single
-    #: evaluation already keep every core busy.
-    evosax_strategy: Optional[object] = field(default=None, repr=False)
 
     # --- phase 2: local polish (Levenberg-Marquardt) ---
     #: Iteration cap.  Set well above what a polish from a good CMA-ES start
@@ -756,9 +749,6 @@ def _global_search_once(
             trace.append((n_eval[0], time.perf_counter(), v))
         return v
 
-    if config.evosax_strategy is not None:
-        return _global_search_evosax(chi2, params, config, to_u, to_x)
-
     if len(free) < 2:
         # cma adapts a covariance matrix, which needs at least two directions to
         # mean anything.  At n = 1 its bound-transform initialisation is also
@@ -1019,46 +1009,6 @@ def run_global_search(
     return best_out, best_info
 
 
-def _global_search_evosax(chi2, params, config, to_u, to_x):
-    """Population-vectorised CMA-ES via an evosax strategy class.
-
-    Kept behind ``config.evosax_strategy`` because the win is on a GPU or TPU
-    only: the residual already evaluates all its pulses in parallel
-    (``vmap``), so on a CPU evaluating the whole population at once multiplies
-    peak memory without adding usable parallelism.
-    """
-    import evosax  # noqa: F401  (imported for the error message if missing)
-
-    free = params.free_names
-    rng = jax.random.PRNGKey(config.cma_seed)
-    strategy = config.evosax_strategy(
-        popsize=4 + int(3 * np.log(len(free))), num_dims=len(free)
-    )
-    state = strategy.initialize(rng, strategy.default_params)
-    batched = jax.jit(
-        jax.vmap(lambda u: chi2(jnp.asarray(to_x(jnp.clip(u, 0.0, 1.0)))))
-    )
-
-    t0 = time.perf_counter()
-    n_eval = 0
-    budget = 100 if config.trial_run else config.cma_maxfevals
-    while n_eval < budget:
-        rng, sub = jax.random.split(rng)
-        u, state = strategy.ask(sub, state, strategy.default_params)
-        fitness = batched(u)
-        state = strategy.tell(u, fitness, state, strategy.default_params)
-        n_eval += u.shape[0]
-
-    out = params.updated(to_x(np.asarray(state.best_member)))
-    return out, dict(
-        method="evosax",
-        n_eval=n_eval,
-        chi2=float(state.best_fitness),
-        seconds=time.perf_counter() - t0,
-        trace=[],
-    )
-
-
 # ---------------------------------------------------------------------------
 # Phase 2 -- local polish and the Laplace approximation
 # ---------------------------------------------------------------------------
@@ -1186,7 +1136,7 @@ def run_local_polish(
 ):
     """Levenberg-Marquardt on the residual vector.
 
-    The Jacobian comes from :func:`make_jacobian`: 2-point finite differences
+    The Jacobian comes from ``make_jacobian``: 2-point finite differences
     by default (``lm_jacobian_mode="fd"``, relative step ``lm_fd_step``), or
     forward mode (``"columnwise"``/``"batched"``) on request.  Gauss-Newton
     rather than BFGS on the scalar chi2: a Jacobian costs ``n_free`` residual
@@ -1466,7 +1416,7 @@ def run_mcmc(
     costs per walker.  Walkers are evaluated with ``jax.lax.map`` (a compiled
     loop) in batches of
     ``mcmc_walker_chunk`` walkers (1 on a CPU by default; see
-    :func:`_walker_chunk`).
+    ``_walker_chunk``).
 
     Args:
         residual_fn: ``f(values_dict) -> residual vector``.
@@ -2357,7 +2307,17 @@ def apply_bound_taper(
 
     Returns:
         A copy with ``taper`` set.
+
+    Raises:
+        ValueError: If ``only`` names a parameter that ``params`` does not have.
     """
+    if only is not None:
+        unknown = [k for k in only if k not in params]
+        if unknown:
+            raise ValueError(
+                f"apply_bound_taper: unknown parameter name(s) {unknown}; "
+                f"known: {list(params)}"
+            )
     out = Parameters({k: replace(v) for k, v in params.items()})
     for k in out.free_names:
         if only is not None and k not in only:

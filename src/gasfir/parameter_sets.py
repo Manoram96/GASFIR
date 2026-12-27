@@ -150,6 +150,7 @@ def _atom(note: str, **values: float) -> ParameterSet:
     return ParameterSet(values=values, cell=None, note=note)
 
 
+#: The published parameter sets, keyed by name.  See :func:`get_parameters`.
 PARAMETER_SETS: Dict[str, ParameterSet] = {
     # --- atoms: a0 is already per atom, carried over unchanged -----------
     "H_diabatic": _atom(
@@ -315,8 +316,7 @@ PARAMETER_SETS: Dict[str, ParameterSet] = {
     ),
 }
 
-#: Standard aliases mapping common or v1 names to canonical keys in
-#: :data:`PARAMETER_SETS`.
+#: Maps common and v1 names to the canonical keys of ``PARAMETER_SETS``.
 PARAMETER_ALIASES: Dict[str, str] = {
     "Hydrogen": "H_diabatic",
     "Hydrogen_diabatic": "H_diabatic",

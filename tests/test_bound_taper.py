@@ -131,6 +131,14 @@ def test_apply_taper_can_spare_a_physical_limit():
     assert out["a2"].taper > 0.0
 
 
+def test_apply_taper_rejects_unknown_names():
+    """A misspelt name must not silently leave a parameter untapered."""
+    p = Parameters()
+    p.add("a0", 1.0, vary=True, min=0.0, max=2.0)
+    with pytest.raises(ValueError, match="log10_a0"):
+        apply_bound_taper(p, 0.1, only=["log10_a0"])
+
+
 # --- end to end -------------------------------------------------------------
 
 

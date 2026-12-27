@@ -5,8 +5,9 @@ found numerically rather than from a closed-form expression (v1 uses a saddle
 time and Gaussian width solved by hand for the static field):
 
 .. math::
-    \int_0^\infty\! dT\, f(T)e^{\phi(T)} \;\approx\;
-       f(T_s)\, e^{\phi(T_s)} \sqrt{\frac{2\pi}{-\phi''(T_s)}},
+    2\operatorname{Re}\int_0^\infty\! dT\, f(T)e^{\phi(T)} \;\approx\;
+       \operatorname{Re}\Big[f(T_s)\, e^{\phi(T_s)}
+       \sqrt{\frac{2\pi}{-\phi''(T_s)}}\Big],
     \qquad \phi'(T_s) = 0
 
 ``phi'`` and ``phi''`` come from ``jax.grad(..., holomorphic=True)`` and
@@ -146,7 +147,7 @@ def monochromatic_moments(E0, w, t, T, m_eff=1.0, alpha_pol=0.0, cep=0.0) -> Mom
     ``alpha_pol / m_eff``.
 
     Every one of these reduces to :func:`static_moments` as
-    :math:`\omega \to 0`, which :mod:`tests.test_quasistatic` checks.
+    :math:`\omega \to 0`, which ``tests/test_quasistatic.py`` checks.
 
     Unlike the static limit this keeps :math:`v \neq 0`, so the ``a3`` term of
     the kernel -- the non-adiabatic correction -- actually contributes.
@@ -553,7 +554,7 @@ def tong_lin_rate(
 
     Args:
         alpha: Empirical constant.  ``None`` looks it up from ``Ip`` via
-            :data:`TONG_LIN_ALPHA`, matching v1.
+            ``TONG_LIN_ALPHA``, matching v1.
 
     Raises:
         KeyError: If ``alpha`` is not given and ``Ip`` is not tabulated.
