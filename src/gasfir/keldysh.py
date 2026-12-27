@@ -302,9 +302,13 @@ def adk_matching_a4(Ip, Z: float = 1.0, m: int = 0):
     :math:`a_4 = |m| - 2n^* - 2`, which :func:`prefactor_field_power`
     confirms numerically.
 
-    Note this matches the *power only*.  PPT replaces :math:`F` by
-    :math:`F\sqrt{1+\gamma^2}`, which GASFIR's ``a4`` term cannot reproduce, so
-    the two still diverge at finite :math:`\gamma`.
+    This matches the power only, and only in the static limit, where
+    :math:`\Theta_s \propto E_0` (excursion time much larger than ``a1``).  It
+    does not reproduce ADK's Coulomb factor itself, and at finite
+    :math:`\gamma` the two diverge: PPT replaces :math:`F` by
+    :math:`F\sqrt{1+\gamma^2}`, which the ``a4`` term cannot reproduce.  No
+    diabatic Coulomb correction reproduces ADK in general; ``a4`` is the
+    closest analogue.
     """
     n_star = Z / jnp.sqrt(2.0 * Ip)
     return abs(m) - 2.0 * n_star - 2.0
@@ -549,8 +553,8 @@ def prefactor_field_power(E0, omega, params: KernelParams, m_eff=None, alpha_pol
         = \frac{d\ln W}{d\ln E_0} - \frac{d\operatorname{Re}\phi_s}{d\ln E_0},
 
     both by autodiff.  This is the slot ADK fills with its Coulomb factor, so
-    comparing against :func:`adk_prefactor_field_power` says what ``a4`` would
-    have to be for GASFIR to carry an ADK-like Coulomb tail.
+    comparing against :func:`adk_prefactor_field_power` shows how close a given
+    ``a4`` comes to ADK's Coulomb field scaling.
     """
     m_eff, alpha_pol = _medium(params, m_eff, alpha_pol)
 

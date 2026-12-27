@@ -384,9 +384,12 @@ Comparison with Keldysh, ADK, PPT, and Tong--Lin
   :math:`\beta = 0` and generalizes it smoothly via :math:`\beta = a_1 a_2\omega`.
 * **ADK and PPT:** While the tunneling exponent matches ADK as
   :math:`\gamma \to 0` (and Keldysh/PPT at :math:`\beta = 0`), GASFIR's
-  pre-exponential does **not** reproduce the Coulomb tail of ADK or PPT.
-  The :math:`a_4` dependence enters through :math:`\Theta_s = (\tau + a_1)^{-1}`,
-  whose logarithmic field slope is
+  pre-exponential does not reproduce the Coulomb factor of ADK or PPT, and no
+  diabatic Coulomb correction does.  :math:`a_4` is the closest analogue: in the
+  static limit, :math:`a_4 = |m| - 2n^* - 2` gives the rate the same power of
+  :math:`E_0` as ADK's Coulomb factor (:func:`~gasfir.keldysh.adk_matching_a4`).
+  Away from that limit the match is lost, because :math:`a_4` enters through
+  :math:`\Theta_s = (\tau + a_1)^{-1}`, whose logarithmic field slope is
 
   .. math::
       \frac{\mathrm{d}\ln\Theta_s}{\mathrm{d}\ln E_0} = \frac{\tau}{\tau + a_1},
@@ -405,6 +408,159 @@ Comparison with Keldysh, ADK, PPT, and Tong--Lin
   the alkali sets), which is not small, so the correspondence is structural and
   does not reproduce fitted Tong--Lin constants quantitatively.
 
+Numerical T-integral vs. saddle-point and cycle-averaged rates
+--------------------------------------------------------------
+
+GASFIR provides two ways to evaluate the excursion half-time integral:
+
+1. **Direct numerical quadrature on the real axis**
+   (:func:`gasfir.observables.ionization_rate`): integrates the full two-time
+   kernel :math:`K(t, T) = f(t, T)\,e^{\phi(t, T)}` over real excursion
+   half-times :math:`T \in [0, T_{\max}]` on a finite pulse grid,
+
+   .. math::
+       \Gamma(t) = 2\operatorname{Re}\int_0^{T_{\max}} f(t, T)\,e^{\phi(t, T)}\,\mathrm{d}T,
+
+   with no asymptotic or monochromatic approximation.  To compare against a
+   cycle-averaged theory, :math:`\Gamma(t)` is evaluated on a multi-cycle
+   flat-top pulse and averaged over a central optical period
+   :math:`t \in [-\pi/\omega, \pi/\omega]`.
+2. **Complex-plane saddle-point (steepest-descent) reduction**
+   (:func:`gasfir.keldysh.instantaneous_rate`,
+   :func:`gasfir.keldysh.cycle_averaged_rate`): assumes an infinite
+   monochromatic wave :math:`E(t) = E_0\cos\theta`
+   (:math:`\theta = \omega t + \varphi`), deforms the :math:`T` contour into
+   the upper complex half-plane (:math:`\operatorname{Im} T > 0`) through the
+   stationary-phase root :math:`\partial_T \phi(\theta, T_s(\theta)) = 0`, and
+   evaluates the local Gaussian integral around :math:`T_s(\theta)`:
+
+   .. math::
+       \Gamma_\mathrm{SPA}(\theta) = \operatorname{Re}\!\left[\,
+           f\big(\theta, T_s(\theta)\big)\,e^{\phi(\theta, T_s(\theta))}
+           \sqrt{\frac{2\pi}{-\partial_T^2\phi\big(\theta, T_s(\theta)\big)}}
+       \,\right],
+       \qquad
+       \bar W_\mathrm{SPA} = \frac{2}{\pi}\int_0^{\pi/2} \Gamma_\mathrm{SPA}(\theta)\,\mathrm{d}\theta.
+
+Comparing the two methods across wavelength, intensity, and cycle phase shows
+where the saddle-point reduction agrees with the full :math:`T` integral and
+why they differ outside that domain:
+
+1. Intermediate and tunneling regimes: asymptotic agreement
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+When the barrier action :math:`|\operatorname{Re}\phi(T_s)| = (2E_g/\omega)f(\gamma, \beta)`
+is large and the tunneling time is shorter than the optical period, the
+real-axis :math:`T` integral is dominated by the single isolated saddle point
+:math:`T_s(\theta)` near the field maxima.  On a multi-cycle flat-top pulse
+(e.g., hydrogen ``H_QS`` at 800 nm, :math:`10^{14}\,\mathrm{W/cm^2}`,
+:math:`\gamma \approx 1.07`), :func:`~gasfir.keldysh.cycle_averaged_rate`
+agrees with the cycle-averaged grid integral to ~1%, and
+:func:`~gasfir.keldysh.instantaneous_rate` tracks :math:`\Gamma(t)` to within a
+few percent across the field maxima.
+
+2. Short wavelengths (e.g. 200 nm): breakdown of complex saddle continuation
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Evaluating the cycle-averaged saddle-point rate requires analytically
+continuing the stationary point :math:`T_s(\theta)` from the field maximum
+(:math:`\theta = 0`) across the quarter cycle to the field node (:math:`\theta = \pi/2`)
+(:func:`~gasfir.keldysh.rate_vs_theta`).  At **short wavelengths** (large
+:math:`\beta = a_1 a_2 \omega`), this analytic continuation breaks down before
+reaching :math:`\theta = \pi/2`, terminating at a cutoff phase
+:math:`\theta^* < \pi/2`.
+
+Because the saddle-point rate cannot be evaluated past :math:`\theta^*`, the
+cycle average truncates the integral at :math:`\theta^*`, and
+:func:`gasfir.keldysh.cycle_averaged_rate_with_bound` quantifies the breakdown
+by bounding the omitted fraction of the cycle average from the monotonic decay
+of :math:`\Gamma_\mathrm{SPA}(\theta)` away from :math:`\theta = 0`:
+
+.. math::
+    \mathrm{tail\_bound} = \frac{\Gamma_\mathrm{SPA}(\theta^*)\,\big(\pi/2 - \theta^*\big)}
+                                {\int_0^{\theta^*} \Gamma_\mathrm{SPA}(\theta)\,\mathrm{d}\theta}.
+
+Comparing two wavelengths shows this breakdown directly: at 800 nm,
+``tail_bound`` is negligible (:math:`< 10^{-3}`), whereas at 200 nm in argon
+(:math:`\beta \approx 2.8`) it reaches 20--40%.  By contrast, the **numerical
+grid integral** (:func:`~gasfir.observables.ionization_rate`) integrates
+directly along the real :math:`T` axis without analytic continuation or root
+finding, and therefore remains well-behaved at short wavelengths.
+
+3. Long wavelengths: single saddle vs. inter-cycle saddles
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+For a periodic field, the stationary-phase condition :math:`\partial_T\phi = 0`
+in principle possesses an infinite series of equivalent saddle points shifted by
+half optical cycles (:math:`\operatorname{Re} T_s \approx n\pi/\omega`,
+:math:`n = 0, 1, 2, \dots`).  The two times :math:`t \pm T` of the kernel are
+ionization times, so a saddle at :math:`\operatorname{Re} T \approx n\pi/\omega`
+pairs ionization bursts :math:`n` optical cycles apart.  These saddles describe
+interference between bursts, not returning trajectories; the kernel contains no
+rescattering.  A complete saddle-point evaluation
+would sum coherently over all of these saddle points, whose inter-cycle
+interference produces multiphoton **channel-closing oscillations** whenever the
+ponderomotively shifted threshold :math:`E_g + U_p` crosses an integer multiple
+of the photon energy (:math:`E_g + U_p = N\omega`).  The saddle-point routines
+in :mod:`gasfir.keldysh`, however, retain only the single :math:`n = 0` primary
+saddle and drop all :math:`n \ge 1` saddles.
+
+Conversely, for an idealized, infinitely long monochromatic wave the drift
+damping :math:`\xi_1(0, T) = A_0^2\sin^2(\omega T)` vanishes at every
+:math:`T_n = n\pi/\omega`, and the window around :math:`T_n` contributes to
+the direct real-axis :math:`T` integral with magnitude
+:math:`\propto T_n^{-(3/2 + a_4)}`.  The integral therefore converges
+absolutely only for :math:`a_4 > -1/2`.  For :math:`-3/2 < a_4 \le -1/2` it
+converges only through the oscillating phase between windows, and not at
+channel closings; for :math:`a_4 \le -3/2` (the alkali sets) it diverges.
+For a finite laser pulse, however, the pulse
+envelope cuts off the integral at large :math:`T`, while the real-axis
+integration across the half-cycles within the pulse **automatically accounts
+for the multi-cycle interference** that in a saddle-point treatment would come
+from summing the different saddle points.
+
+This explains why the three rate evaluations behave differently at long
+wavelengths:
+
+1. **Single-saddle approximation** (:math:`\Gamma_\mathrm{SPA}`): keeps only the
+   :math:`n = 0` primary imaginary saddle :math:`T_s = i\tau_s` and omits the
+   inter-cycle saddles near :math:`\operatorname{Re} T \approx n\pi/\omega`,
+   yielding the **smooth single-excursion envelope** without channel-closing
+   oscillations.
+2. **Unwindowed monochromatic real-axis integral**: integrates over the undamped
+   recurrence windows :math:`T_n = n\pi/\omega`, accumulating strong multi-cycle
+   channel-closing interferences (whereas restricting the real-:math:`T` integral
+   to the first half-cycle :math:`T \in [0, \pi/\omega]` isolates the :math:`n = 0`
+   excursion and matches :math:`\Gamma_\mathrm{SPA}` to ~1% at 2000 nm).
+3. **Finite laser pulse** (:mod:`gasfir.observables`): for any realistic pulse
+   (:mod:`gasfir.pulses`) with finite support :math:`[t_{\min}, t_{\max}]`, the
+   prefactor :math:`E(t+T)\,E(t-T)` cuts off the :math:`T` integral after the
+   finite number of optical cycles contained in the pulse envelope (and averages
+   over a time-dependent :math:`U_p(t)`), naturally regularizing the multi-cycle
+   sum and damping the channel-closing modulations to their physical finite-pulse
+   contrast.
+
+4. Field zero crossings: local saddle cutoff vs. non-local two-time window
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+In the saddle-point approximation, as the instantaneous field approaches a node
+(:math:`\theta \to \pi/2`, :math:`E(t) = E_0\cos\theta \to 0`), the tunneling
+time diverges (:math:`\operatorname{Im} T_s \to \infty`) and the local saddle
+rate vanishes exponentially.  :func:`~gasfir.keldysh.instantaneous_rate` sets
+the rate to zero once :math:`|E(t)| \le 10^{-2} E_0` (``FIELD_CUTOFF``), where
+it is exponentially negligible, and also returns zero for any saddle on the
+unphysical mirror branch (:math:`\operatorname{Im} T_s \le 0`).
+:func:`~gasfir.quasistatic.monochromatic_rate` has no cutoff; it returns zero
+only where :math:`E(t) = 0` exactly.
+
+By contrast, the numerical grid integral at ionization moment :math:`t` couples
+the electric field at the two endpoints :math:`t - T` and :math:`t + T` through
+the product :math:`E(t+T)\,E(t-T)`.  Even when the instantaneous field at the
+midpoint vanishes (:math:`E(t) = 0`), excursion half-times :math:`T > 0` reach
+into the adjacent half-cycles where :math:`E(t \pm T) \neq 0`, producing a
+small, non-local multiphoton rate at the field nodes that is absent from local
+saddle-point formulas.
+
 Implementation in :mod:`gasfir.keldysh`
 ---------------------------------------
 
@@ -421,6 +577,6 @@ the quarter cycle :math:`\theta \in [0, 0.995\,\pi/2]` by continuation in
 saddle continuation fails contribute zero, so the result omits the tail beyond
 the last converged phase :math:`\theta^*`; that tail grows with :math:`\beta`.
 :func:`~gasfir.keldysh.cycle_averaged_rate_with_bound` returns the same average
-together with a bound on the omitted fraction (see :doc:`model`).  See :doc:`../api/keldysh` for the full API.  The algebraic
+together with a bound on the omitted fraction.  See :doc:`../api/keldysh` for the full API.  The algebraic
 identities and limiting expansions above are symbolically verified with SymPy in
 ``derivations/keldysh_derivation.py``.
