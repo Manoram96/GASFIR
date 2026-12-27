@@ -35,8 +35,10 @@ dependencies = [
 [project.urls]
 Homepage = "https://gasfir.readthedocs.io"
 Documentation = "https://gasfir.readthedocs.io"
-Repository = "https://gitlab.mpcdf.mpg.de/gaf/gasfir.git"
-Changelog = "https://gitlab.mpcdf.mpg.de/gaf/gasfir/-/blob/main/CHANGELOG.md"
+Repository = "https://gitlab.mpcdf.mpg.de/gaf/gasfir"
+# The changelog in the docs, not on GitLab: GitLab's file pages ask anonymous
+# visitors to sign in, so a PyPI reader following that link hit a login page.
+Changelog = "https://gasfir.readthedocs.io/en/latest/changelog.html"
 
 [project.optional-dependencies]
 # Everything the retrieval pipeline imports lazily.  Each of these is imported

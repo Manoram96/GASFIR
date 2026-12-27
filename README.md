@@ -36,7 +36,7 @@ yields. It runs a global search (CMA-ES), a local fit (Levenberg–Marquardt) an
 MCMC sampling, checks the result on held-out pulses, and writes a corner plot,
 a trace plot, an error map and a LaTeX summary.
 
-[`CHANGELOG.md`](https://gitlab.mpcdf.mpg.de/gaf/gasfir/-/blob/main/CHANGELOG.md) tracks the release history.
+The [changelog](https://gasfir.readthedocs.io/en/latest/changelog.html) tracks the release history.
 
 ## Install
 
@@ -153,7 +153,9 @@ pulses left out of the fit. See
 On a CPU and on the same grid, an evaluation of the 51-pulse argon benchmark
 takes 1093 ms, against 1652 ms in GASFIR 1.x. The default `dT` of GASFIR 2 is
 half that of 1.x, so with default settings it takes 2254 ms
-([`benchmarks/RESULTS_v1_speedup.md`](https://gitlab.mpcdf.mpg.de/gaf/gasfir/-/blob/main/benchmarks/RESULTS_v1_speedup.md)).
+([Performance tuning](https://gasfir.readthedocs.io/en/latest/examples/performance.html#speed-against-gasfir-1-x)
+in the docs; the raw timings are in `benchmarks/RESULTS_v1_speedup.md` in the
+repository).
 
 On a GPU, one batch of 100 pulses (2 cycles, 400–1200 nm, 1e14 W/cm², argon,
 float64), timed as a fit evaluation on the MPCDF Raven cluster:
@@ -167,8 +169,8 @@ float64), timed as a fit evaluation on the MPCDF Raven cluster:
 The GPU run takes the same time with 1 or 18 host cores. On the shared CPU node,
 throughput stopped growing at about 5 cores (10.1 s), so against that node the
 A100 was about 90 times faster. The GPU needs full-rate float64; most
-consumer GPUs compute float64 at a small fraction of their float32 rate. Details:
-[`benchmarks/RESULTS_raven.md`](https://gitlab.mpcdf.mpg.de/gaf/gasfir/-/blob/main/benchmarks/RESULTS_raven.md).
+consumer GPUs compute float64 at a small fraction of their float32 rate. The
+full timings and caveats are in `benchmarks/RESULTS_raven.md` in the repository.
 
 ## The layered design
 
